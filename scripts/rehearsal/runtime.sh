@@ -14,7 +14,7 @@ case "$#:${1:-}" in
 esac
 
 platform=$(cd -- "$(dirname -- "$0")/../.." && pwd)
-backend_revision=dcb9bb8963594d25c5d6794d4a40a416c2d07c89
+backend_revision=9a7e749c228590bae37ab8afb0f98bc30fe5b87c
 work=$(mktemp -d)
 backend="$work/backend"
 model="$work/model"
@@ -27,12 +27,13 @@ diagnostics=("${manufacturing[@]}" -f compose.diagnostics.yaml)
 sales=(-f compose.yaml -f compose.manufacturing.yaml -f compose.sales.yaml)
 confirmation=("${manufacturing[@]}" -f compose.sales.yaml -f compose.sales-events.yaml)
 inventory=("${confirmation[@]}" -f compose.inventory.yaml)
+procurement=("${inventory[@]}" -f compose.procurement.yaml -f compose.procurement-approvals.yaml)
 
 cleanup() {
     local result=$?
     trap - EXIT
     if "$stack_started"; then
-        "${compose[@]}" --profile '*' "${inventory[@]}" -f compose.diagnostics.yaml \
+        "${compose[@]}" --profile '*' "${procurement[@]}" -f compose.diagnostics.yaml \
             down --volumes --remove-orphans || result=1
     fi
     if ((${#images[@]})); then
@@ -68,12 +69,15 @@ printf 'Public backend: %s\n' "$backend_revision"
 cmp "$platform/tests/integration/sales_drafts.py" "$backend/tests/integration/sales_drafts.py"
 
 cd "$model"
-cp -- "$platform"/compose{,.delivery,.manufacturing,.diagnostics,.sales,.sales-events,.inventory}.yaml .
+cp -- "$platform"/compose{,.delivery,.manufacturing,.diagnostics,.sales,.sales-events,.inventory,.procurement,.procurement-approvals}.yaml .
 ln -s -- "$platform/infrastructure" infrastructure
 COMPOSE_PROJECT_NAME="erp4us-rehearsal-$(openssl rand -hex 8)"
 export COMPOSE_PROJECT_NAME
 export ERP4US_MASTER_DATA_IMAGE="$COMPOSE_PROJECT_NAME-master-data"
 export ERP4US_HEARTBEAT_SECONDS=2
+# Synthetic policy from the same immutable backend revision as the tests.
+export ERP4US_PROCUREMENT_BUDGET_POLICY_FILE="$backend/contracts/examples/procurement/budget-policy-v1.json"
+test -f "$ERP4US_PROCUREMENT_BUDGET_POLICY_FILE"
 export ERP4US_ENV_FILE="$model/.env"
 export ERP4US_TEST_ENV_FILE="$ERP4US_ENV_FILE"
 export ERP4US_IDENTITY_DIR="$model/.dev-auth"
@@ -85,25 +89,25 @@ set -a
 source "$ERP4US_ENV_FILE"
 set +a
 
-# Hold all six loopback sockets until the allocation is complete so the
+# Hold all seven loopback sockets until the allocation is complete so the
 # separate Master Data restore gets a different port from the source stack.
 ports=$(python3 - <<'PY'
 from contextlib import ExitStack
 import socket
 
 with ExitStack() as stack:
-    listeners = [stack.enter_context(socket.socket()) for _ in range(6)]
+    listeners = [stack.enter_context(socket.socket()) for _ in range(7)]
     for listener in listeners:
         listener.bind(("127.0.0.1", 0))
     print(*(listener.getsockname()[1] for listener in listeners))
 PY
 )
 read -r ERP4US_PORT ERP4US_RESTORE_PORT ERP4US_MANUFACTURING_PORT \
-    ERP4US_DIAGNOSTICS_PORT ERP4US_SALES_PORT ERP4US_INVENTORY_PORT <<< "$ports"
+    ERP4US_DIAGNOSTICS_PORT ERP4US_SALES_PORT ERP4US_INVENTORY_PORT ERP4US_PROCUREMENT_PORT <<< "$ports"
 export ERP4US_PORT ERP4US_RESTORE_PORT ERP4US_MANUFACTURING_PORT \
-    ERP4US_DIAGNOSTICS_PORT ERP4US_SALES_PORT ERP4US_INVENTORY_PORT
+    ERP4US_DIAGNOSTICS_PORT ERP4US_SALES_PORT ERP4US_INVENTORY_PORT ERP4US_PROCUREMENT_PORT
 
-for stage in base delivery manufacturing diagnostics sales confirmation inventory; do
+for stage in base delivery manufacturing diagnostics sales confirmation inventory procurement; do
     printf 'Validate Compose model: %s\n' "$stage"
     case "$stage" in
         base)          "${compose[@]}" config --quiet ;;
@@ -113,13 +117,14 @@ for stage in base delivery manufacturing diagnostics sales confirmation inventor
         sales)         "${compose[@]}" "${sales[@]}" config --quiet ;;
         confirmation)  "${compose[@]}" "${confirmation[@]}" config --quiet ;;
         inventory)     "${compose[@]}" "${inventory[@]}" --profile seed config --quiet ;;
+        procurement)   "${compose[@]}" "${procurement[@]}" config --quiet ;;
     esac
 done
 if (($#)); then
     exit 0
 fi
 
-for owner in master-data article-delivery manufacturing diagnostics sales inventory; do
+for owner in master-data article-delivery manufacturing diagnostics sales inventory procurement; do
     image="$COMPOSE_PROJECT_NAME-$owner"
     printf 'Build owner image: %s\n' "$owner"
     docker buildx build --load --tag "$image" \
@@ -155,3 +160,9 @@ docker compose "${inventory[@]}" up --no-build -d inventory
 docker compose "${inventory[@]}" run --rm -T inventory-seed
 docker compose "${inventory[@]}" up --no-build -d inventory-worker
 python3 "$integration/sales_inventory.py"
+
+# Match the upstream explicit synthetic purchase proof without changing owner tests.
+docker compose "${procurement[@]}" up --no-build -d inventory-plan-relay procurement procurement-worker
+ERP4US_PROCUREMENT_E2E=1 ERP4US_PURCHASE_TERMS_E2E=1 ERP4US_PIPELINE_DIAGNOSTICS_E2E=1 \
+    ERP4US_BUDGET_APPROVAL_E2E=1 ERP4US_PURCHASE_ISSUANCE_E2E=1 \
+    python3 "$integration/material_plan.py"
