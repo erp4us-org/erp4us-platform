@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+case "$#:${1:-}" in
+    0:) compose=(docker compose) ;;
+    1:--check-config)
+        if command -v docker >/dev/null; then
+            compose=(docker compose)
+        else
+            compose=(docker-compose)
+        fi
+        ;;
+    *) printf 'Usage: %s [--check-config]\n' "$0" >&2; exit 2 ;;
+esac
+
+platform=$(cd -- "$(dirname -- "$0")/../.." && pwd)
+backend_revision=dcb9bb8963594d25c5d6794d4a40a416c2d07c89
+work=$(mktemp -d)
+backend="$work/backend"
+model="$work/model"
+images=()
+stack_started=false
+
+delivery=(-f compose.yaml -f compose.delivery.yaml)
+manufacturing=("${delivery[@]}" -f compose.manufacturing.yaml)
+diagnostics=("${manufacturing[@]}" -f compose.diagnostics.yaml)
+sales=(-f compose.yaml -f compose.manufacturing.yaml -f compose.sales.yaml)
+confirmation=("${manufacturing[@]}" -f compose.sales.yaml -f compose.sales-events.yaml)
+inventory=("${confirmation[@]}" -f compose.inventory.yaml)
+
+cleanup() {
+    local result=$?
+    trap - EXIT
+    if "$stack_started"; then
+        "${compose[@]}" --profile '*' "${inventory[@]}" -f compose.diagnostics.yaml \
+            down --volumes --remove-orphans || result=1
+    fi
+    if ((${#images[@]})); then
+        docker image rm "${images[@]}" >/dev/null || result=1
+    fi
+    rm -rf -- "$work" || result=1
+    exit "$result"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# These probes are for the local disposable stack only. Do not use a caller's
+# Docker context, Compose overrides, or registry credential configuration.
+unset COMPOSE_FILE COMPOSE_ENV_FILES COMPOSE_DISABLE_ENV_FILE COMPOSE_PROFILES \
+    COMPOSE_BIN DOCKER_CONTEXT BUILDX_BUILDER
+export DOCKER_HOST=unix:///var/run/docker.sock
+export DOCKER_CONFIG="$work/docker"
+mkdir -p "$DOCKER_CONFIG" "$backend" "$model"
+if (($# == 0)); then
+    docker compose version
+    docker buildx version
+fi
+
+# Fetch public source without prompting or loading user Git configuration.
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_TERMINAL_PROMPT=0
+git -C "$backend" init --quiet
+git -C "$backend" fetch --quiet --depth=1 \
+    https://github.com/erp4us-org/erp4us.git "$backend_revision"
+git -C "$backend" checkout --quiet --detach FETCH_HEAD
+test "$(git -C "$backend" rev-parse HEAD)" = "$backend_revision"
+printf 'Public backend: %s\n' "$backend_revision"
+cmp "$platform/tests/integration/sales_drafts.py" "$backend/tests/integration/sales_drafts.py"
+
+cd "$model"
+cp -- "$platform"/compose{,.delivery,.manufacturing,.diagnostics,.sales,.sales-events,.inventory}.yaml .
+ln -s -- "$platform/infrastructure" infrastructure
+COMPOSE_PROJECT_NAME="erp4us-rehearsal-$(openssl rand -hex 8)"
+export COMPOSE_PROJECT_NAME
+export ERP4US_MASTER_DATA_IMAGE="$COMPOSE_PROJECT_NAME-master-data"
+export ERP4US_HEARTBEAT_SECONDS=2
+export ERP4US_ENV_FILE="$model/.env"
+export ERP4US_TEST_ENV_FILE="$ERP4US_ENV_FILE"
+export ERP4US_IDENTITY_DIR="$model/.dev-auth"
+export ERP4US_TEST_IDENTITY_DIR="$ERP4US_IDENTITY_DIR"
+sh "$backend/scripts/init-dev.sh"
+# Export the generated values so any inherited DEV_* setting cannot win.
+set -a
+# shellcheck source=/dev/null
+source "$ERP4US_ENV_FILE"
+set +a
+
+# Hold all six loopback sockets until the allocation is complete so the
+# separate Master Data restore gets a different port from the source stack.
+ports=$(python3 - <<'PY'
+from contextlib import ExitStack
+import socket
+
+with ExitStack() as stack:
+    listeners = [stack.enter_context(socket.socket()) for _ in range(6)]
+    for listener in listeners:
+        listener.bind(("127.0.0.1", 0))
+    print(*(listener.getsockname()[1] for listener in listeners))
+PY
+)
+read -r ERP4US_PORT ERP4US_RESTORE_PORT ERP4US_MANUFACTURING_PORT \
+    ERP4US_DIAGNOSTICS_PORT ERP4US_SALES_PORT ERP4US_INVENTORY_PORT <<< "$ports"
+export ERP4US_PORT ERP4US_RESTORE_PORT ERP4US_MANUFACTURING_PORT \
+    ERP4US_DIAGNOSTICS_PORT ERP4US_SALES_PORT ERP4US_INVENTORY_PORT
+
+for stage in base delivery manufacturing diagnostics sales confirmation inventory; do
+    printf 'Validate Compose model: %s\n' "$stage"
+    case "$stage" in
+        base)          "${compose[@]}" config --quiet ;;
+        delivery)      "${compose[@]}" "${delivery[@]}" --profile operator config --quiet ;;
+        manufacturing) "${compose[@]}" "${manufacturing[@]}" --profile seed config --quiet ;;
+        diagnostics)   "${compose[@]}" "${diagnostics[@]}" config --quiet ;;
+        sales)         "${compose[@]}" "${sales[@]}" config --quiet ;;
+        confirmation)  "${compose[@]}" "${confirmation[@]}" config --quiet ;;
+        inventory)     "${compose[@]}" "${inventory[@]}" --profile seed config --quiet ;;
+    esac
+done
+if (($#)); then
+    exit 0
+fi
+
+for owner in master-data article-delivery manufacturing diagnostics sales inventory; do
+    image="$COMPOSE_PROJECT_NAME-$owner"
+    printf 'Build owner image: %s\n' "$owner"
+    docker buildx build --load --tag "$image" \
+        --file "$backend/services/$owner/Dockerfile" "$backend"
+    images+=("$image")
+done
+
+integration="$backend/tests/integration"
+python3 "$integration/identity_fixture.py"
+stack_started=true
+docker compose up --no-build --wait --wait-timeout 90
+python3 "$integration/smoke.py" --restart --outbox --units --restore
+python3 "$integration/partners.py"
+docker compose "${delivery[@]}" up --no-build -d
+python3 "$integration/delivery.py"
+python3 "$integration/config.py"
+
+docker compose "${manufacturing[@]}" up --no-build -d manufacturing
+docker compose "${manufacturing[@]}" run --rm -T manufacturing-seed
+docker compose "${manufacturing[@]}" run --rm -T manufacturing-seed
+docker compose "${manufacturing[@]}" run --rm -T master-data-seed
+docker compose "${manufacturing[@]}" run --rm -T master-data-seed
+python3 "$integration/manufacturing.py"
+python3 "$integration/preview_partners.py"
+docker compose "${diagnostics[@]}" up --no-build -d diagnostics
+python3 "$integration/diagnostics.py"
+
+docker compose "${sales[@]}" up --no-build -d sales
+python3 "$integration/sales_drafts.py"
+docker compose "${confirmation[@]}" up --no-build -d sales-relay
+python3 "$integration/sales_confirmation.py"
+docker compose "${inventory[@]}" up --no-build -d inventory
+docker compose "${inventory[@]}" run --rm -T inventory-seed
+docker compose "${inventory[@]}" up --no-build -d inventory-worker
+python3 "$integration/sales_inventory.py"
