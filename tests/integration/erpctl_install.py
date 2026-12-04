@@ -9,12 +9,12 @@ from pathlib import Path
 import shutil
 import socket
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import time
 import urllib.error
 import urllib.request
 
-from identity_fixture import ORGANIZATION, TENANT
 from erpctl_signing import new_key, sign_statement, write_trust_policy
 
 
@@ -52,13 +52,15 @@ def available_port():
 
 
 def identity_fixture(root):
-    fixture = str(Path(__file__).with_name("identity_fixture.py").resolve())
+    fixture = str(IDENTITY_FIXTURE)
+    env = {**os.environ, "ERP4US_TEST_IDENTITY_DIR": str(root / ".dev-auth")}
     subprocess.run(
         ["python3", fixture],
         cwd=root,
+        env=env,
         check=True,
     )
-    return command("python3", fixture, "token", cwd=root)
+    return subprocess.check_output(["python3", fixture, "token"], cwd=root, env=env).decode().strip()
 
 
 @contextmanager
@@ -382,7 +384,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--erpctl", type=Path, required=True)
     parser.add_argument("--master-data-image", required=True, help="already-built disposable image")
+    parser.add_argument("--identity-fixture", type=Path, required=True, help="synthetic fixture from pinned backend checkout")
     args = parser.parse_args()
+    IDENTITY_FIXTURE = args.identity_fixture.resolve(strict=True)
+    sys.path.insert(0, str(IDENTITY_FIXTURE.parent))
+    from identity_fixture import ORGANIZATION, TENANT
     if not shutil.which("docker"):
         parser.error("Docker with the Compose plugin is required")
     rehearse(args.erpctl.resolve(), args.master_data_image)
