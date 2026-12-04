@@ -14,7 +14,7 @@ case "$#:${1:-}" in
 esac
 
 platform=$(cd -- "$(dirname -- "$0")/../.." && pwd)
-backend_revision=9fa3c1aab138f59ef042e444b8640c7d00d77290
+backend_revision=8d772c3773f2af8b51f9cfa739e4ddfe67d553f9
 work=$(mktemp -d)
 backend="$work/backend"
 ui="$work/ui"
@@ -126,7 +126,7 @@ if (($#)); then
 fi
 
 # Browser proof must run the same immutable standalone UI candidate as reviewed.
-ui_revision=05ea4878fe10dcfe5a322fa8d0bb7ad97c6535a7
+ui_revision=3b2f12fb60dd76a298e61fcfdeaf35d81734bcfb
 git init --quiet "$ui"
 git -C "$ui" fetch --quiet --depth=1 https://github.com/erp4us-org/erp4us-ui.git "$ui_revision"
 git -C "$ui" checkout --quiet --detach FETCH_HEAD
