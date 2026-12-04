@@ -166,3 +166,13 @@ docker compose "${procurement[@]}" up --no-build -d inventory-plan-relay procure
 ERP4US_PROCUREMENT_E2E=1 ERP4US_PURCHASE_TERMS_E2E=1 ERP4US_PIPELINE_DIAGNOSTICS_E2E=1 \
     ERP4US_BUDGET_APPROVAL_E2E=1 ERP4US_PURCHASE_ISSUANCE_E2E=1 \
     python3 "$integration/material_plan.py"
+
+# Reuse the exact pinned Master Data build for the separate signed install proof.
+# Stop the earlier disposable stack before starting the CLI-owned projects.
+"${compose[@]}" --profile '*' "${procurement[@]}" -f compose.diagnostics.yaml down --volumes --remove-orphans
+stack_started=false
+(cd "$platform" && cargo build --locked -p erpctl)
+python3 "$platform/tests/integration/erpctl_install.py" \
+    --erpctl "$platform/target/debug/erpctl" \
+    --master-data-image "$ERP4US_MASTER_DATA_IMAGE" \
+    --identity-fixture "$integration/identity_fixture.py"

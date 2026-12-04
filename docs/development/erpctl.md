@@ -21,9 +21,12 @@ From a checkout containing `crates/erpctl`, use a disposable Linux amd64 develop
 
 ```sh
 cargo build --locked --release -p erpctl --bin erpctl
-docker --host unix:///var/run/docker.sock build -f services/master-data/Dockerfile -t erp4us-erpctl-rehearsal:local .
+git clone https://github.com/erp4us-org/erp4us.git /tmp/erp4us-install-proof-backend
+git -C /tmp/erp4us-install-proof-backend checkout --detach 9a7e749c228590bae37ab8afb0f98bc30fe5b87c
+docker --host unix:///var/run/docker.sock build -f /tmp/erp4us-install-proof-backend/services/master-data/Dockerfile -t erp4us-erpctl-rehearsal:local /tmp/erp4us-install-proof-backend
 python3 tests/integration/erpctl_install.py \
-  --erpctl target/release/erpctl --master-data-image erp4us-erpctl-rehearsal:local
+  --erpctl target/release/erpctl --master-data-image erp4us-erpctl-rehearsal:local \
+  --identity-fixture /tmp/erp4us-install-proof-backend/tests/integration/identity_fixture.py
 ```
 
 The script generates a temporary Ed25519 signer, synthetic identity fixtures and signed manifests, then pushes the locally built Master Data image to a temporary loopback registry. It exercises install and readiness, signed prefetch and update, recovery to the last committed release, and scoped backup and restore. It removes its disposable Compose projects, volumes and registry; local images and build cache can remain. The local build is just a fixture for this rehearsal: `erpctl install` itself consumes prebuilt digest-pinned images and does not build on the deployment host. No upstream release credentials, real customer data or public endpoint are needed.
@@ -152,4 +155,4 @@ Use `erpctl update status --recovery --output json` to inspect the marker withou
 
 ## CI build
 
-The existing Rust CI job compiles and exercises a Linux amd64 executable. On an explicitly dispatched CI run, a passing Rust job also saves it as `erpctl-linux-amd64-ci-only`. This archive is for review and diagnostics, not a signed platform release. It may exist even when a separate required check fails. Do not use it as an authorization or trust source, or deploy it to a public demo.
+The Platform Rust CI job compiles and exercises a Linux amd64 executable; the pinned runtime rehearsal is intended to exercise signed installation and recovery using a disposable signer and the pinned public backend. Neither workflow produces an official signed release or establishes a production trust root.
