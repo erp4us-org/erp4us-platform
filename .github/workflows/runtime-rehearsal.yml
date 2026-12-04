@@ -1,0 +1,23 @@
+name: Pinned runtime rehearsal
+
+on:
+  pull_request:
+    branches: [migration/platform-snapshot, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: runtime-rehearsal-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build pinned owner images and rehearse the disposable Compose stack
+        run: bash scripts/rehearsal/runtime.sh
