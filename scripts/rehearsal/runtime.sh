@@ -14,9 +14,10 @@ case "$#:${1:-}" in
 esac
 
 platform=$(cd -- "$(dirname -- "$0")/../.." && pwd)
-backend_revision=9a7e749c228590bae37ab8afb0f98bc30fe5b87c
+backend_revision=1c05ca999d63525412cbae7235f829e21c14c5ac
 work=$(mktemp -d)
 backend="$work/backend"
+ui="$work/ui"
 model="$work/model"
 images=()
 stack_started=false
@@ -69,7 +70,7 @@ printf 'Public backend: %s\n' "$backend_revision"
 cmp "$platform/tests/integration/sales_drafts.py" "$backend/tests/integration/sales_drafts.py"
 
 cd "$model"
-cp -- "$platform"/compose{,.delivery,.manufacturing,.diagnostics,.sales,.sales-events,.inventory,.procurement,.procurement-approvals}.yaml .
+cp -- "$platform"/compose{,.delivery,.manufacturing,.diagnostics,.sales,.sales-events,.inventory,.procurement,.procurement-approvals,.diagnostics-observer}.yaml .
 ln -s -- "$platform/infrastructure" infrastructure
 COMPOSE_PROJECT_NAME="erp4us-rehearsal-$(openssl rand -hex 8)"
 export COMPOSE_PROJECT_NAME
@@ -124,6 +125,16 @@ if (($#)); then
     exit 0
 fi
 
+# Browser proof uses the immutable, reviewed standalone UI main revision.
+ui_revision=ca21e197a13809173344dc2e898d57275990e5b6
+git init --quiet "$ui"
+git -C "$ui" fetch --quiet --depth=1 https://github.com/erp4us-org/erp4us-ui.git "$ui_revision"
+git -C "$ui" checkout --quiet --detach FETCH_HEAD
+test "$(git -C "$ui" rev-parse HEAD)" = "$ui_revision"
+printf 'Public UI: %s\n' "$ui_revision"
+(cd "$ui" && npm ci && npx playwright install --with-deps chromium)
+export ERP4US_DIAGNOSTICS_UI_DIR="$ui"
+
 for owner in master-data article-delivery manufacturing diagnostics sales inventory procurement; do
     image="$COMPOSE_PROJECT_NAME-$owner"
     printf 'Build owner image: %s\n' "$owner"
@@ -133,7 +144,10 @@ for owner in master-data article-delivery manufacturing diagnostics sales invent
 done
 
 integration="$backend/tests/integration"
+export ERP4US_DIAGNOSTICS_FIXTURE_DIR="$integration"
 python3 "$integration/identity_fixture.py"
+ERP4US_RUNTIME_DIAGNOSTICS_E2E=1 PYTHONPATH="$integration" \
+    python3 "$platform/tests/integration/prepare_runtime_diagnostics.py"
 stack_started=true
 docker compose up --no-build --wait --wait-timeout 90
 python3 "$integration/smoke.py" --restart --outbox --units --restore
@@ -151,6 +165,8 @@ python3 "$integration/manufacturing.py"
 python3 "$integration/preview_partners.py"
 docker compose "${diagnostics[@]}" up --no-build -d diagnostics
 python3 "$integration/diagnostics.py"
+ERP4US_RUNTIME_DIAGNOSTICS_E2E=1 PYTHONPATH="$integration" \
+    python3 "$platform/tests/integration/runtime_diagnostics.py"
 
 docker compose "${sales[@]}" up --no-build -d sales
 python3 "$integration/sales_drafts.py"
