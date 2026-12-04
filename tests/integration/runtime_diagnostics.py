@@ -138,7 +138,10 @@ def run(directory, project):
             status, next_page = request(f"{LOGS}?cursor={live['after_cursor']}", logs)
             assert status == 200 and not has_log(next_page, "manufacturing_listening")
 
-            # The browser proof belongs to the standalone UI candidate and is gated separately.
+            # The runner has verified the immutable standalone UI candidate.
+            subprocess.run(["npm", "run", "test:e2e", "--", "--workers=1", "--trace=off",
+                            "diagnostics-observer.spec.ts"],
+                           cwd=os.environ["ERP4US_DIAGNOSTICS_UI_DIR"], check=True, timeout=180)
             payload = (directory / "observation-v1.json").read_bytes()
             assert len(payload) <= 5 * 1024 * 1024 and all(canary not in payload for canary in CANARIES)
             assert any(row["code"] == "manufacturing_listening" for row in json.loads(payload)["logs"]["records"])

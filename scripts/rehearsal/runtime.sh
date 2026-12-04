@@ -17,6 +17,7 @@ platform=$(cd -- "$(dirname -- "$0")/../.." && pwd)
 backend_revision=9fa3c1aab138f59ef042e444b8640c7d00d77290
 work=$(mktemp -d)
 backend="$work/backend"
+ui="$work/ui"
 model="$work/model"
 images=()
 stack_started=false
@@ -124,6 +125,16 @@ if (($#)); then
     exit 0
 fi
 
+# Browser proof must run the same immutable standalone UI candidate as reviewed.
+ui_revision=05ea4878fe10dcfe5a322fa8d0bb7ad97c6535a7
+git init --quiet "$ui"
+git -C "$ui" fetch --quiet --depth=1 https://github.com/erp4us-org/erp4us-ui.git "$ui_revision"
+git -C "$ui" checkout --quiet --detach FETCH_HEAD
+test "$(git -C "$ui" rev-parse HEAD)" = "$ui_revision"
+printf 'Public UI: %s\n' "$ui_revision"
+(cd "$ui" && npm ci && npx playwright install --with-deps chromium)
+export ERP4US_DIAGNOSTICS_UI_DIR="$ui"
+
 for owner in master-data article-delivery manufacturing diagnostics sales inventory procurement; do
     image="$COMPOSE_PROJECT_NAME-$owner"
     printf 'Build owner image: %s\n' "$owner"
@@ -133,6 +144,7 @@ for owner in master-data article-delivery manufacturing diagnostics sales invent
 done
 
 integration="$backend/tests/integration"
+export ERP4US_DIAGNOSTICS_FIXTURE_DIR="$integration"
 python3 "$integration/identity_fixture.py"
 ERP4US_RUNTIME_DIAGNOSTICS_E2E=1 PYTHONPATH="$integration" \
     python3 "$platform/tests/integration/prepare_runtime_diagnostics.py"
