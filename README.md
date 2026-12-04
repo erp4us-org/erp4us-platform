@@ -22,10 +22,10 @@ git diff --exit-code -- Cargo.lock
 docker compose --env-file tests/quality/compose.env -f compose.yaml -f compose.delivery.yaml config --quiet
 ```
 
-These commands mirror the candidate baseline CI. Compose syntax verification alone is not a running-stack test. The additional source-pinned runtime rehearsal is staged separately in [PR #5](https://github.com/erp4us-org/erp4us-platform/pull/5); run its script only from a checkout containing that PR, on a disposable Docker host. See the [hosted rehearsal evidence](https://github.com/erp4us-org/erp4us-platform/actions/runs/47084845126).
+These commands mirror the candidate baseline CI. Compose syntax verification alone is not a running-stack test. The source-pinned runtime rehearsal has landed in [consolidation PR #7](https://github.com/erp4us-org/erp4us-platform/pull/7). It is executed by the required `rehearsal` check on pull requests into `main`; see the [successful consolidated rehearsal](https://github.com/erp4us-org/erp4us-platform/actions/runs/47277190844) and [post-merge Platform CI](https://github.com/erp4us-org/erp4us-platform/actions/runs/47280054251). Follow [the rehearsal guide](scripts/rehearsal/README.md) on a disposable Docker host only. The rehearsal is source-pinned, not a proof of a published artifact-only installation.
 
 ## Installation and migration status
 
 This is not yet a released standalone distribution. Continue using the [existing source quickstart](https://github.com/erp4us-org/erp4us#run-the-first-slice). Source rehearsal and a verified artifact-only installation are separate acceptance criteria. The latter must reference immutable, provenance-verified owner images and versioned manifests; do not treat mutable tags or staging source snapshots as releases. Final installation, update and recovery instructions follow the coordinated cutover.
 
-The initial source snapshot and its provenance are documented in [PR #1](https://github.com/erp4us-org/erp4us-platform/pull/1). Original paths and history remain upstream. See [LICENSE](LICENSE) and [SECURITY.md](SECURITY.md).
+The initial source snapshot and its provenance are documented in [PR #1](https://github.com/erp4us-org/erp4us-platform/pull/1). Original paths and history remain upstream. Contributions follow [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md), including DCO and required CI gates. Licensed under [Apache-2.0](LICENSE); see [SECURITY.md](SECURITY.md) for reporting.
