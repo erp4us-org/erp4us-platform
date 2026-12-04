@@ -1,12 +1,26 @@
 # ERP4US Platform
 
-Public integration, installation and lifecycle tooling for ERP4US. This repository is a migration candidate under [erp4us#190](https://github.com/erp4us-org/erp4us/issues/190); the existing monorepo remains authoritative until the coordinated cutover.
+ERP4US Platform integrates independently deployable ERP4US services and provides installation and lifecycle tooling. The initial public repository extractions have landed; the coordinated [migration and cutover](https://github.com/erp4us-org/erp4us/issues/190) are still in progress.
 
 ## Ownership
 
-- Compose and public installation orchestration, cross-service integration and lifecycle operations with `erpctl`.
-- Business services and requirements remain in [erp4us](https://github.com/erp4us-org/erp4us); reusable technical libraries and language-neutral contracts belong in [erp4us-sdk](https://github.com/erp4us-org/erp4us-sdk). The browser workspace belongs in [erp4us-ui](https://github.com/erp4us-org/erp4us-ui).
-- Private infrastructure is out of scope.
+- **Platform (this repository):** public Compose orchestration, cross-service integration rehearsals, and installation and lifecycle operations with `erpctl`.
+- **[erp4us](https://github.com/erp4us-org/erp4us):** business services, their domain contracts, product requirements and architecture decisions. Each service owns its business rules and data.
+- **[erp4us-sdk](https://github.com/erp4us-org/erp4us-sdk):** reusable technical libraries for messaging and identity, and shared protocol contracts.
+- **[erp4us-ui](https://github.com/erp4us-org/erp4us-ui):** the browser workspace and its compatibility tests.
+
+See the [architecture baseline](https://github.com/erp4us-org/erp4us/blob/main/docs/architecture/baseline.md) for how the services integrate through published interfaces.
+
+## Installation and migration status
+
+To try ERP4US today, use the [existing source quickstart](https://github.com/erp4us-org/erp4us#run-the-first-slice). The upstream source paths and quickstarts remain in use during migration. The [initial Platform snapshot](https://github.com/erp4us-org/erp4us-platform/pull/1) records its source provenance.
+
+The [signed rehearsal merged in PR #10](https://github.com/erp4us-org/erp4us-platform/pull/10) passed in the [PR runtime check](https://github.com/erp4us-org/erp4us-platform/actions/runs/47325894907) using backend revision `9a7e749c228590bae37ab8afb0f98bc30fe5b87c`. That run covered two separate paths:
+
+- **Source-pinned Compose runtime:** build the owner images from that exact backend revision and run a synthetic cross-service workflow through Procurement and explicit purchase issuance.
+- **Signed `erpctl` lifecycle:** install only the loopback Master Data development stack (Master Data and MongoDB). The fixture uses a disposable signer and puts the source-built Master Data image in a temporary loopback registry. It verifies digest-pinned install and readiness, signed prefetch and upgrade, recovery to the last committed release after a failed upgrade, and preservation of a scoped Article. It also checks backup tamper rejection and restore into a separate empty deployment on the same release. See the [`erpctl` operator guide](docs/development/erpctl.md) and [release manifest specification](docs/specifications/platform-release-manifest.md).
+
+`erpctl` consumes prebuilt images by digest without building on the deployment host. The rehearsal builds those fixtures from source and uses development trust. It does not qualify a standalone release or a production trust root. A clean-host installation of the complete platform using only published, immutable, provenance-verified artifacts and versioned signed manifests remains a cutover requirement.
 
 ## Development checks
 
@@ -22,10 +36,8 @@ git diff --exit-code -- Cargo.lock
 docker compose --env-file tests/quality/compose.env -f compose.yaml -f compose.delivery.yaml config --quiet
 ```
 
-These commands mirror the candidate baseline CI. Compose syntax verification alone is not a running-stack test. The source-pinned runtime rehearsal has landed in [consolidation PR #7](https://github.com/erp4us-org/erp4us-platform/pull/7). It is executed by the required `rehearsal` check on pull requests into `main`; see the [successful consolidated rehearsal](https://github.com/erp4us-org/erp4us-platform/actions/runs/47277190844) and [post-merge Platform CI](https://github.com/erp4us-org/erp4us-platform/actions/runs/47280054251). Follow [the rehearsal guide](scripts/rehearsal/README.md) on a disposable Docker host only. The rehearsal is source-pinned, not a proof of a published artifact-only installation.
+These commands cover the [Platform CI](https://github.com/erp4us-org/erp4us-platform/actions/runs/47329602604) static and offline checks. Compose syntax verification does not start a stack. The separate required `rehearsal` check runs on pull requests into `main`. Follow [the rehearsal guide](scripts/rehearsal/README.md) to run `bash scripts/rehearsal/runtime.sh` on a disposable Docker host.
 
-## Installation and migration status
+## Contributing and license
 
-This is not yet a released standalone distribution. Continue using the [existing source quickstart](https://github.com/erp4us-org/erp4us#run-the-first-slice). Source rehearsal and a verified artifact-only installation are separate acceptance criteria. The latter must reference immutable, provenance-verified owner images and versioned manifests; do not treat mutable tags or staging source snapshots as releases. Final installation, update and recovery instructions follow the coordinated cutover.
-
-The initial source snapshot and its provenance are documented in [PR #1](https://github.com/erp4us-org/erp4us-platform/pull/1). Original paths and history remain upstream. Contributions follow [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md), including DCO and required CI gates. Licensed under [Apache-2.0](LICENSE); see [SECURITY.md](SECURITY.md) for reporting.
+Follow [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md), including DCO sign-off and required CI checks. The project is licensed under [Apache-2.0](LICENSE). See [SECURITY.md](SECURITY.md) for vulnerability reporting.
