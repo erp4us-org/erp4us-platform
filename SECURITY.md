@@ -1,0 +1,3 @@
+# Security
+
+There are no supported production releases of this migration candidate. Use trusted local environments and synthetic data only. Report vulnerabilities privately via [ERP4US security advisories](https://github.com/erp4us-org/erp4us/security/advisories/new); if private reporting is unavailable, contact the maintainers privately rather than posting exploit details publicly. Include affected revision, impact and safe reproduction details, never live secrets or production data. See the [canonical threat model](https://github.com/erp4us-org/erp4us/blob/main/docs/architecture/threat-model.md).

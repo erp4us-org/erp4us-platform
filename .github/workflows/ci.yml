@@ -1,0 +1,49 @@
+name: Platform CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  erpctl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup show
+      - name: Verify committed dependency resolution
+        run: cargo metadata --locked --format-version 1 > /dev/null
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      - run: cargo build --locked -p erpctl
+      - name: Offline signing with disposable keys
+        run: python3 tests/integration/erpctl_signing.py --erpctl target/debug/erpctl
+      - name: Require committed standalone lock (no implicit lock changes)
+        if: always()
+        run: git diff --exit-code -- Cargo.lock
+  compose-syntax:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Validate base and delivery syntax only (no containers)
+        run: docker compose --env-file tests/quality/compose.env -f compose.yaml -f compose.delivery.yaml config --quiet
+  quality-gate:
+    needs: [erpctl, compose-syntax]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require successful static validation lanes
+        env:
+          ERPCTL_RESULT: ${{ needs.erpctl.result }}
+          COMPOSE_RESULT: ${{ needs.compose-syntax.result }}
+        run: |
+          test "$ERPCTL_RESULT" = success
+          test "$COMPOSE_RESULT" = success
