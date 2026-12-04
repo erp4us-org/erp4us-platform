@@ -1,10 +1,21 @@
 # Public repository cutover checklist
 
-**Decision at the 2026-12-04 audit: hold cutover.** The initial extractions and the backend SDK pin have landed. The combined Diagnostics proof ran on candidate revisions, and the complete distribution still needs a clean-host installation from public artifacts. Keep the existing source quickstarts, compatibility paths and CI gates until their replacements are accepted.
+**Development integration checkpoint, 2026-12-04:** initial extractions and locked SDK adoption have landed, and the final pinned source-built Diagnostics proof passed before Platform #11 was merged. Continue development in the owning repositories. The distribution cutover and retirement of retained compatibility paths are separate: no production release is accepted, and legacy paths stay available until their replacements are verified.
 
 Platform maintainers should use this checklist with the backend, UI and SDK owners before changing the authoritative paths or the public installation entry point. Record owners, exact revisions, test links and the go/no-go decision in [migration #190](https://github.com/erp4us-org/erp4us/issues/190). The [#213 audit](https://github.com/erp4us-org/erp4us/issues/213#issuecomment-7414236225) has the full path comparison and open PR inventory. This checklist does not authorize promotion or deployment.
 
-## Evidence at the audited revisions
+## Accepted development integration baseline
+
+| Owner | Accepted revision | Evidence |
+| --- | --- | --- |
+| Backend | `1c05ca999d63525412cbae7235f829e21c14c5ac` | Main CI passed; SDK consumption remains locked to `22a40011935fa0e6d8b0c04d86812ad3db9c18ae`. |
+| UI | `ca21e197a13809173344dc2e898d57275990e5b6` | [UI CI](https://github.com/erp4us-org/erp4us-ui/actions/runs/47409312309) and [compatibility](https://github.com/erp4us-org/erp4us-ui/actions/runs/47409312329) passed. |
+| SDK | `8067fd1fedffd57262c65827149d6d5cebdb5bd3` | [SDK CI](https://github.com/erp4us-org/erp4us-sdk/actions/runs/47383676552) and [consumer rehearsal](https://github.com/erp4us-org/erp4us-sdk/actions/runs/47383676774) passed; not a new consumer pin. |
+| Platform | `454c7d10dd5fd68f50b54dafa4c704c5ce320310` | [PR quality](https://github.com/erp4us-org/erp4us-platform/actions/runs/47418376404), [runtime rehearsal](https://github.com/erp4us-org/erp4us-platform/actions/runs/47418376464) on exact head `d12c726eaa52a227258f5f5d4cefbfff2a7a656e`, and [main CI](https://github.com/erp4us-org/erp4us-platform/actions/runs/47428135135) passed. |
+
+Public artifact-only installation, immutable distribution BOM and production signing are follow-up acceptance under [#144](https://github.com/erp4us-org/erp4us/issues/144), not required to continue development. No release or deletion is authorized. The remaining legacy PR deltas retain their original history and must be reconciled in their owning repositories; [#221](https://github.com/erp4us-org/erp4us/issues/221) begins the scoped Article provider handoff from #131. The historical audit below remains evidence, not the current pin set.
+
+## Evidence at the earlier audited revisions
 
 | Repository | Audited `main` SHA | What passed, and what it proves |
 | --- | --- | --- |
@@ -25,7 +36,7 @@ Platform maintainers should use this checklist with the backend, UI and SDK owne
 | `compose*.yaml`, `infrastructure/compose/`, `crates/erpctl/`, signing/install tooling | Platform owns public orchestration and lifecycle tooling. The ten root Compose files matched at the audit, but Platform's trust implementation has diverged from backend's retained `erpctl` copy. Replace affected source quickstarts, candidate checks and manifest references with tested Platform paths before removing them. See the [release manifest specification](../specifications/platform-release-manifest.md) and [erpctl guide](../development/erpctl.md). |
 | Diagnostics observer, overlays and cross-repo integration tests | Backend owns the provider and reusable identity fixture; UI owns decoder and browser behavior; Platform owns the opt-in observer and combined proof. Reconcile [backend #176](https://github.com/erp4us-org/erp4us/pull/176), [UI #9](https://github.com/erp4us-org/erp4us-ui/pull/9) and [Platform #11](https://github.com/erp4us-org/erp4us-platform/pull/11). Record which tests remain with each owner and which upstream fixtures Platform consumes by exact pin. |
 
-## Go/no-go checks
+## Distribution promotion and legacy path retirement checks
 
 - [ ] Give each remaining compatibility path and open PR delta an owner and disposition. Preserve original attribution, linked issues and DCO. Record what the ports supersede and preserve the original source PRs, including [backend #179](https://github.com/erp4us-org/erp4us/pull/179) for Platform's trust port.
 - [ ] Record one immutable compatibility set: backend, SDK Cargo revision and lock, accepted UI and Platform commits, service/UI/identity OCI digests by platform, and config/contract versions. Link the manifest and provenance. Align provider, UI and Platform in that order; check exact PR heads and the resulting main revisions wherever the workflows run.

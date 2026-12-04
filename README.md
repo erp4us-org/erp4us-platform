@@ -1,6 +1,6 @@
 # ERP4US Platform
 
-ERP4US Platform integrates independently deployable ERP4US services and provides installation and lifecycle tooling. The initial public repository extractions have landed; the coordinated [migration and cutover](https://github.com/erp4us-org/erp4us/issues/190) are still in progress.
+ERP4US Platform integrates independently deployable ERP4US services and provides installation and lifecycle tooling. The public repository extractions and coordinated source-built runtime integration have landed under [migration #190](https://github.com/erp4us-org/erp4us/issues/190). This is a development integration baseline, not a production distribution; retained legacy paths and outstanding owner handoffs are tracked separately.
 
 ## Ownership
 
@@ -20,7 +20,9 @@ The [signed rehearsal merged in PR #10](https://github.com/erp4us-org/erp4us-pla
 - **Source-pinned Compose runtime:** build the owner images from that exact backend revision and run a synthetic cross-service workflow through Procurement and explicit purchase issuance.
 - **Signed `erpctl` lifecycle:** install only the loopback Master Data development stack (Master Data and MongoDB). The fixture uses a disposable signer and puts the source-built Master Data image in a temporary loopback registry. It verifies digest-pinned install and readiness, signed prefetch and upgrade, recovery to the last committed release after a failed upgrade, and preservation of a scoped Article. It also checks backup tamper rejection and restore into a separate empty deployment on the same release. See the [`erpctl` operator guide](docs/development/erpctl.md) and [release manifest specification](docs/specifications/platform-release-manifest.md).
 
-`erpctl` consumes prebuilt images by digest without building on the deployment host. The rehearsal builds those fixtures from source and uses development trust. It does not qualify a standalone release or a production trust root. A clean-host installation of the complete platform using only published, immutable, provenance-verified artifacts and versioned signed manifests remains a cutover requirement.
+`erpctl` consumes prebuilt images by digest without building on the deployment host. The rehearsal builds those fixtures from source and uses development trust. It does not qualify a standalone release or a production trust root. A clean-host installation of the complete platform using only published, immutable, provenance-verified artifacts and versioned signed manifests remains a distribution acceptance requirement tracked in [#144](https://github.com/erp4us-org/erp4us/issues/144), not a blocker for continued development.
+
+The [Platform #11 runtime rehearsal](https://github.com/erp4us-org/erp4us-platform/actions/runs/47418376464) passed at `d12c726eaa52a227258f5f5d4cefbfff2a7a656e`, against backend `1c05ca999d63525412cbae7235f829e21c14c5ac` and UI `ca21e197a13809173344dc2e898d57275990e5b6`. It exercises the opt-in observer, scoped diagnostic API and live browser grant/redaction checks with synthetic data. Platform main [CI](https://github.com/erp4us-org/erp4us-platform/actions/runs/47428135135) passed after the merge; the runtime rehearsal remains PR-only. See the [cutover checklist](docs/migration/cutover-checklist.md) for the owner handoff and retained paths.
 
 ## Development checks
 
