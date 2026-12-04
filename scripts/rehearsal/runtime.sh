@@ -125,8 +125,8 @@ if (($#)); then
     exit 0
 fi
 
-# Browser proof must run the same immutable standalone UI candidate as reviewed.
-ui_revision=69fea706758dfa6323e00ce05fb60017030d4e1f
+# Browser proof uses the immutable, reviewed standalone UI main revision.
+ui_revision=ca21e197a13809173344dc2e898d57275990e5b6
 git init --quiet "$ui"
 git -C "$ui" fetch --quiet --depth=1 https://github.com/erp4us-org/erp4us-ui.git "$ui_revision"
 git -C "$ui" checkout --quiet --detach FETCH_HEAD
