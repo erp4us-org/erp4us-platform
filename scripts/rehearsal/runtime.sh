@@ -14,7 +14,7 @@ case "$#:${1:-}" in
 esac
 
 platform=$(cd -- "$(dirname -- "$0")/../.." && pwd)
-backend_revision=9a7e749c228590bae37ab8afb0f98bc30fe5b87c
+backend_revision=9fa3c1aab138f59ef042e444b8640c7d00d77290
 work=$(mktemp -d)
 backend="$work/backend"
 model="$work/model"
@@ -69,7 +69,7 @@ printf 'Public backend: %s\n' "$backend_revision"
 cmp "$platform/tests/integration/sales_drafts.py" "$backend/tests/integration/sales_drafts.py"
 
 cd "$model"
-cp -- "$platform"/compose{,.delivery,.manufacturing,.diagnostics,.sales,.sales-events,.inventory,.procurement,.procurement-approvals}.yaml .
+cp -- "$platform"/compose{,.delivery,.manufacturing,.diagnostics,.sales,.sales-events,.inventory,.procurement,.procurement-approvals,.diagnostics-observer}.yaml .
 ln -s -- "$platform/infrastructure" infrastructure
 COMPOSE_PROJECT_NAME="erp4us-rehearsal-$(openssl rand -hex 8)"
 export COMPOSE_PROJECT_NAME
@@ -134,6 +134,8 @@ done
 
 integration="$backend/tests/integration"
 python3 "$integration/identity_fixture.py"
+ERP4US_RUNTIME_DIAGNOSTICS_E2E=1 PYTHONPATH="$integration" \
+    python3 "$platform/tests/integration/prepare_runtime_diagnostics.py"
 stack_started=true
 docker compose up --no-build --wait --wait-timeout 90
 python3 "$integration/smoke.py" --restart --outbox --units --restore
@@ -151,6 +153,8 @@ python3 "$integration/manufacturing.py"
 python3 "$integration/preview_partners.py"
 docker compose "${diagnostics[@]}" up --no-build -d diagnostics
 python3 "$integration/diagnostics.py"
+ERP4US_RUNTIME_DIAGNOSTICS_E2E=1 PYTHONPATH="$integration" \
+    python3 "$platform/tests/integration/runtime_diagnostics.py"
 
 docker compose "${sales[@]}" up --no-build -d sales
 python3 "$integration/sales_drafts.py"
