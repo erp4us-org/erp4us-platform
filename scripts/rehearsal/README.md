@@ -91,3 +91,60 @@ Run the validator's positive and negative checks with
 The GitHub workflow runs the live rehearsal on a disposable hosted runner.
 Changes require a passing hosted live rehearsal before merge. This source-build
 lane does not qualify published artifacts, production trust or OIDC sign-in.
+
+## Current material allocation source rehearsal
+
+On a disposable Linux host with local Docker, Buildx, Compose v2, Node
+`24.22.3`, Git, OpenSSL and Python 3, run:
+
+```sh
+python3 scripts/rehearsal/material_allocation.py
+```
+
+The `material-allocation` job in the existing **Pinned runtime rehearsal**
+workflow runs this on a separate GitHub-hosted runner. The historical
+`rehearsal` check retains its own pins, command and coverage. For the new
+model-only check, run `python3 scripts/rehearsal/material_allocation.py --check-config`;
+standalone Compose v2 or later works without a daemon for this check.
+
+The runner checks out public Backend `771fe4fcf21a73ffab76887ab0de1a40af946d9a`
+and UI `c852d99310c256a5273e8166fcef16ce605837f2` by exact commit. It uses
+the Backend execution-proof Compose overlay and the UI's existing loopback
+proxy, which routes `/v1/inventory/**` to the real Inventory process. The
+overlay builds Inventory with `preview-execution-proof` and
+`preview-receiving-proof` and sets `ERP4US_PREVIEW_EXECUTION=1` and
+`ERP4US_INVENTORY_RECEIVING_PROOF=1`. The build stage starts `delivery-init`
+to provision the broker. Before starting the workers with `--no-build`, the
+runner checks that the worker dependency graph's project-local Inventory,
+Procurement and Article Delivery images exist. The planner comes from the
+approved `ERP4US_PREVIEW_MATERIAL_EVIDENCE_PROOF=1` fixture
+([Backend #258][allocation-policy]). Its existing grants are read-only and
+scoped to the synthetic NovaMotion
+tenant `ddcae139-c1e8-47d2-8b48-349cb6f30ce5` and organization
+`3e793fb5-75a7-45f6-8f66-45a58fcec674`. Inventory uses warehouse
+`49e7372b-0b8d-4363-b610-99ce38348825`; use a fresh, single-warehouse
+dataset because frozen history is organization-scoped.
+
+In the temporary UI checkout, the runner attaches the allocation probe to
+the pinned browser fixture after it issues the purchase for ten `NM-1000/A`.
+The probe checks **20 required / 8 held / 12 missing** while the issued
+purchase is still unreceived. A separate receiver posts six physical
+`NM-ENDPLATE` pieces. The planner then sees **20 required / 14 held / 6
+missing** and the same frozen response and **20 requested / 8 reserved / 12
+uncovered** on the exact order, line and plan. The probe also expects owner
+denials through the same proxy for a missing read grant and for mismatched
+tenant and organization selectors.
+
+`currentLeafAllocation` is passed to the disposable browser probe only.
+Keep isolated runtime activation pending a successful hosted proof.
+`purchaseSupplyEvidence` stays off; the setup uses actual receipt, so an
+issued purchase is never evidence of held stock. The observation does not
+qualify expected supply, allocation after consumption, build readiness or
+published artifacts.
+
+The private temporary workspace and unique Compose project are discarded
+on exit, including project volumes and project-tagged images. This fixture
+uses the pinned identity/browser ports `19443`/`14200` and owner ports
+`18180`, `18190`–`18194` on loopback; a live run fails early if any is in use.
+
+[allocation-policy]: https://github.com/erp4us-org/erp4us/pull/258
