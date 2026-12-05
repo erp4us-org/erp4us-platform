@@ -2,7 +2,7 @@
   "schema_version": 1,
   "scenario": "novamotion-source-rehearsal",
   "backend": {
-    "revision": "e1fb71341c6a00cd9951e82f03364633de3108c0",
+    "revision": "7b3542da1d2e4398f72553a64c78e19e5a080a42",
     "fixtures": [
       "scripts/init-dev.sh",
       "tests/integration/identity_fixture.py",
@@ -80,7 +80,18 @@
     },
     "supplier_confirmation_preview": {
       "status": "exercised",
-      "scope": "Read-only proposed EA quantity and delivery date for an issued synthetic purchase line, with scope and permission denials, unmatched references, and ambiguous or invalid input. The issued batch stays unchanged; no supplier confirmation is applied.",
+      "scope": "Read-only proposed EA quantity and delivery date for an issued synthetic purchase line, with scope and permission denials, unmatched references, and ambiguous or invalid input. The first preview leaves the confirmation at revision zero with no confirmed date.",
+      "backend_tests": [
+        "tests/integration/material_plan.py",
+        "tests/integration/procurement_handoff.py",
+        "tests/integration/procurement_terms.py",
+        "tests/integration/procurement_issuance.py",
+        "tests/integration/procurement_supplier_confirmation.py"
+      ]
+    },
+    "supplier_confirmation_apply": {
+      "status": "exercised",
+      "scope": "Explicit reviewed date update via Procurement HTTP for one issued line with unchanged EA quantity. Scope and permission denials, mismatched evidence, stale revisions and concurrent commands are checked. After restart the latest date persists, replay returns the original result, and the neighboring line and issued batch stay unchanged.",
       "backend_tests": [
         "tests/integration/material_plan.py",
         "tests/integration/procurement_handoff.py",

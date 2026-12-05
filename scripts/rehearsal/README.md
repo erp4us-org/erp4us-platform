@@ -46,9 +46,17 @@ the issuance test calls `procurement_supplier_confirmation.py` with the
 synthetic supplier, purchase order and line identifiers from the issued batch.
 The owner fixture checks the proposed EA quantity and delivery date, a
 quantity difference, permission and scope denials, unmatched references,
-ambiguous input and invalid dates or requests. It rereads the issued batch
-and verifies that it stayed unchanged. This stage covers preview only; the
-rehearsal does not apply a supplier confirmation.
+ambiguous input and invalid dates or requests. The initial preview leaves
+the confirmation at revision zero with no confirmed date.
+
+The same issuance test then calls `apply_dates` from the owner suite. It
+explicitly applies the reviewed date to one issued line with unchanged EA
+quantity and checks permission and tenant/organization denials, mismatched
+evidence, stale revisions and concurrent retries and updates. After restarting
+Procurement, it verifies that the latest date persists, replay still returns
+the original result, and the neighboring line and issued batch are unchanged.
+This proof uses the Procurement HTTP API. The supplier confirmation browser
+flow is tracked in [erp4us-ui#21](https://github.com/erp4us-org/erp4us-ui/issues/21).
 
 The observer and live diagnostic browser checks use the pinned UI. After
 shutting down the cross-service stack, the runner reuses the pinned Master Data

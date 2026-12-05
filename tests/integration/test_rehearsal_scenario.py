@@ -47,6 +47,7 @@ class RehearsalScenarioTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("manual_draft [exercised]", result.stdout)
         self.assertIn("supplier_confirmation_preview [exercised]", result.stdout)
+        self.assertIn("supplier_confirmation_apply [exercised]", result.stdout)
         self.assertIn("delivery [unsupported]", result.stdout)
 
     def test_rejects_mismatched_backend_or_ui_pin(self):
