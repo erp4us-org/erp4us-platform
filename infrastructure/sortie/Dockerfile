@@ -78,7 +78,13 @@ RUN set -eu; \
     rm -rf /usr/local/lib/node_modules/npm; \
     install -d /usr/local/lib/node_modules/npm; \
     tar -xzf /tmp/npm.tgz -C /usr/local/lib/node_modules/npm --strip-components=1 --no-same-owner; \
-    rm /tmp/npm.tgz
+    rm /tmp/npm.tgz; \
+    curl -fsSL --retry 3 -o /tmp/npm-tar.tgz https://registry.npmjs.org/tar/-/tar-7.5.24.tgz; \
+    echo 'c6720e7bb10839d1bc01261741b12ec0e5f46d16f15f5e5691ce6bae561d85f6  /tmp/npm-tar.tgz' | sha256sum -c -; \
+    rm -rf /usr/local/lib/node_modules/npm/node_modules/tar; \
+    install -d /usr/local/lib/node_modules/npm/node_modules/tar; \
+    tar -xzf /tmp/npm-tar.tgz -C /usr/local/lib/node_modules/npm/node_modules/tar --strip-components=1 --no-same-owner; \
+    rm /tmp/npm-tar.tgz
 
 # Install the browser revision selected by the UI lockfile's playwright-core.
 # Angular, Astro, Prettier and Playwright's test runner come from npm ci.
