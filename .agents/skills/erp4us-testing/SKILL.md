@@ -9,6 +9,8 @@ Required reading: [verification and testing](https://github.com/erp4us-org/erp4u
 2. Cover success and applicable denial, stale input, duplicate, outage and recovery. Use bounded assertions and isolated real dependencies at boundaries.
 3. Run changed suites and compare relevant exercised coverage, not just a global percentage.
 
+Prefer the [pinned Platform development image](../../../docs/development/sortie-images.md#platform-checkout) for the socket-free smoke suite. Follow the [native fallback and rehearsal instructions](../../../docs/development/sortie-images.md#native-platform-fallback) for unavailable images and live Docker tests. Record the checkout revision, exact commands and results; report image smoke, native checks and live rehearsal separately.
+
 Do not accept a fully mocked business E2E as proof of live owner behavior or claim unrun results.
 
 **Done:** evidence states its scope, fixtures, expected failures and remaining limitations.
