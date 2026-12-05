@@ -1,0 +1,84 @@
+name: Published development image adoption
+on:
+  pull_request:
+    paths:
+      - .github/workflows/agent-image-adoption.yml
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    # Only reviewed, immutable public candidate revisions from this organization.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: backend
+            repository: erp4us-org/erp4us
+            revision: 93614185291dd41549a8b69bcc330e8791bec744
+            document: docs/engineering/quality-gates.md
+            digest: sha256:56f9d522592d9a1b2792d3e3cd721bca9ace5080ea3cc47f84fb8e8137e134fe
+          - variant: sdk
+            repository: erp4us-org/erp4us-sdk
+            revision: a266303a535adb90881222a3b9c60d71bea6a933
+            document: README.md
+            digest: sha256:0f44ea1d67f731aed034ee17bd6b97712f6710da00e533bea92650bc305de7a3
+          - variant: platform
+            repository: erp4us-org/erp4us-platform
+            revision: ee7d66b3760e49368cafb64253d82d5ad3b3093e
+            document: docs/development/sortie-images.md
+            digest: sha256:451dbb18fb150d88e4d0236da9190f57216b3fa0de041dd75f2360e093a6ec0f
+    env:
+      IMAGE: ghcr.io/erp4us-org/erp4us-sortie-${ matrix.variant }@${ matrix.digest }
+      REVISION: ${ matrix.revision }
+      DOCUMENT: ${ matrix.document }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${ matrix.repository }
+          ref: ${ matrix.revision }
+          path: candidate
+          persist-credentials: false
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
+        with:
+          registry: ghcr.io
+          username: ${ github.actor }
+          password: ${ github.token }
+      - name: Run the exact documented checkout invocation
+        working-directory: candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$REVISION"
+          test "$(id -u)" -ne 0
+          test -O "$PWD"
+          # The document is from an immutable, inspected candidate commit.
+          # Fail closed on missing or ambiguous examples; do not rewrite commands.
+          export EXAMPLE="$RUNNER_TEMP/agent-image-adoption.sh"
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          document = Path(os.environ["DOCUMENT"]).read_text()
+          blocks = re.findall(r"^\x60\x60\x60sh[ \t]*\n(.*?)^\x60\x60\x60[ \t]*$", document, re.M | re.S)
+          matches = [block for block in blocks if os.environ["IMAGE"] in block
+                     and "docker pull" in block and "docker run" in block]
+          if len(matches) != 1:
+              raise SystemExit("Expected exactly one pinned checkout invocation")
+          Path(os.environ["EXAMPLE"]).write_text(matches[0])
+          PY
+          bash -n "$EXAMPLE"
+          printf 'Candidate: %s\nImage: %s\n' "$REVISION" "$IMAGE"
+          bash "$EXAMPLE"
+          printf 'Verified candidate: %s\n\nImage: %s\n' "$REVISION" "$IMAGE" >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove registry login
+        if: always()
+        run: docker logout ghcr.io
