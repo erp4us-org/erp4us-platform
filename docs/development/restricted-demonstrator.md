@@ -17,7 +17,7 @@ listeners. Use single-operator machines and a dedicated Docker daemon.
 
 The [source quickstart](https://github.com/erp4us-org/erp4us/blob/771fe4fcf21a73ffab76887ab0de1a40af946d9a/README.md#run-the-first-slice)
 uses a synthetic token issuer for the Master Data slice. The operator path below
-uses the Backend's existing `demo-start.sh` and `demo-reset.sh` and real Preview
+uses the Backend's existing `demo-start.sh` and real Preview
 Keycloak. Use the Backend overlay set from that checkout throughout; see the
 [Platform topology](container-topology.md) for the relationship between owners,
 workers and stores.
@@ -173,21 +173,21 @@ The two hosted suites establish the OIDC round trip on their respective
 loopback pairs. Record the operator smoke separately, including the actual SSH
 round trip if used; the hosted jobs did not exercise an SSH tunnel.
 
-## Stop, reseed and record
+## Reset preflight and stop
 
 1. Sign out and close the disposable browser profile, stop SSH forwarding (if
    used) and stop Angular with Ctrl-C.
-2. From the same Backend checkout and with the `preview` function above,
-   run `preview down`. This preserves volumes and the private workspace. To
-   resume, rerun the launcher and UI with the same configuration.
-3. Only for a throwaway dataset after confirming the dedicated daemon,
-   project and original Backend checkout, run
-   `sh scripts/demo-reset.sh --discard-preview-data`. It deletes **only**
-   `erp4us-preview` volumes and archives the old identity directory privately.
-   Keep the archive private until disposing of the workspace. Remove the
-   copied public config from the stopped standalone UI, then rerun the
-   start sequence from `demo-start.sh`, copy the fresh public config and
-   repeat health and browser smoke. Never use global Docker prune for reset.
+2. Keep the Compose containers present for the read-only reset preflight.
+   The project name alone is not proof of ownership: the launcher uses a
+   fixed name, and a Docker volume can also be attached to another project.
+3. From the same Backend checkout and with the `preview` function above,
+    run `preview down`. This preserves volumes and the private workspace. To
+    resume, rerun the launcher and UI with the same configuration.
+
+The operator preflight does not authorize deletion. A check of the current
+Docker state cannot prevent another process changing ownership or configuration
+between that check and the upstream reset. Use a fresh disposable daemon and
+workspace for a clean dataset; never use global Docker prune.
 
 For the operator record, measure checkout-to-ready and launcher-to-ready
 separately where possible, noting cold or reused build cache. Record disk
