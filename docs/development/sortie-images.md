@@ -56,14 +56,23 @@ The backend build uses the workflow's read-only token on the runner to
 pull and verify the upstream Java builder. Its package must grant Platform
 Actions read access if anonymous access is unavailable.
 For publishing, a maintainer separately approves and manually dispatches
-**Sortie development images** on `main`. Every target must pass smoke and the
-reused upstream vulnerability check before the publishing jobs can start.
-The publisher loads the same-run archived image, verifies its ID and source
-label, pushes it and pulls back by registry digest to compare its ID with
-the tested image. The job summary records the tag and `package@sha256:…`;
+**Sortie development images** on `main`. Choose `safe-four` to qualify and
+publish `base`, `backend`, `sdk` and `platform` while `frontend` is blocked.
+The default `all` scope requires all five targets. Every selected target
+must pass its build, non-root, provenance (where applicable), repository
+smoke and unchanged upstream vulnerability checks before any publishing
+job starts. PR CI still runs all five targets, including the frontend scan
+and both of its repository smoke suites.
+
+The publisher loads the image archive from the same run and attempt,
+verifies its ID and source label, then pushes it and pulls it back by
+registry digest to compare its ID with the tested image. The job summary
+records the tag and `package@sha256:…`;
 the workflow attests each digest. Smoke archives expire after one day.
-Review the successful run **as a set**: if a publication job fails, any tags
-already pushed in that run are unqualified. A rerun creates new tags.
+Review the successful run **as the selected set**: if a publication job
+fails, any tags already pushed in that attempt are unqualified. Start a new
+dispatch or rerun **all** jobs together so every publisher uses evidence
+from the current attempt.
 
 | Packages | Tag format |
 | --- | --- |
@@ -99,7 +108,13 @@ contract-test environment with uv.
 The `frontend` candidate still depends on npm's tar 7 API. Some findings
 have fixes only on the incompatible tar 8 line. Track the supported
 upgrade through [npm/cli#10404](https://github.com/npm/cli/issues/10404);
-these findings remain publication blockers under the exact-image gate.
+these findings block frontend publication under the exact-image gate.
+Directly overriding tar 7 with tar 8 breaks npm's package operations.
+An alternative must preserve `package-lock.json` semantics, `npm ci`
+and both repository smoke suites. The upstream tar 8 migration also
+requires coordinated changes in npm's package acquisition and native
+build dependencies; a downstream build needs its own review and full
+verification before adoption.
 
 Findings with no fixed version are separate from those blockers. The scan
 table for each candidate records them with an empty **Fixed Version** field.
@@ -162,9 +177,11 @@ still matches the checkout’s pins.
 ## Adoption checkpoint
 
 After publication and verification, the maintainer records the successful
-run, tags and digests in #25 and coordinates linked repository-local tasks
-for backend, UI, SDK and Platform (and website for the shared frontend
-variant). Those tasks update each repository's canonical `AGENTS.md` or
+run, selected targets, tags and digests in #25 and coordinates linked
+repository-local tasks for the verified variants. A successful `safe-four`
+run enables backend, SDK and Platform adoption; UI and website keep their
+native fallback until the shared frontend image has its own verified digest.
+Those tasks update each repository's canonical `AGENTS.md` or
 linked agent instructions through reviewed PRs. Each records the exact
 tag and digest, launch command, toolchain checks, dependency installation,
 owner test commands and fallback. The parent stays open until those PRs

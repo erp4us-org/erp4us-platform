@@ -5,6 +5,15 @@ on:
       - .github/workflows/sortie-images.yml
       - infrastructure/sortie/**
   workflow_dispatch:
+    inputs:
+      publication_scope:
+        description: Development image set to verify and publish
+        required: true
+        type: choice
+        default: all
+        options:
+          - all
+          - safe-four
 
 permissions:
   contents: read
@@ -24,8 +33,11 @@ jobs:
       attestations: read
     strategy:
       fail-fast: false
-      matrix:
+      matrix: &publication_matrix
         image: [base, backend, frontend, sdk, platform]
+        exclude:
+          # Only an explicit manual safe-four dispatch excludes frontend.
+          - image: ${{ github.event_name == 'workflow_dispatch' && inputs.publication_scope == 'safe-four' && 'frontend' || '' }}
     env:
       IMAGE: sortie-${{ matrix.image }}:check
       VARIANT: ${{ matrix.image }}
@@ -148,7 +160,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: github.event_name == 'workflow_dispatch'
         with:
-          name: sortie-image-${{ matrix.image }}
+          name: sortie-image-${{ matrix.image }}-attempt-${{ github.run_attempt }}
           path: image-evidence/
           retention-days: 1
           if-no-files-found: error
@@ -166,15 +178,14 @@ jobs:
       attestations: write
     strategy:
       fail-fast: false
-      matrix:
-        image: [base, backend, frontend, sdk, platform]
+      matrix: *publication_matrix
     env:
       IMAGE: sortie-${{ matrix.image }}:check
       PACKAGE: ghcr.io/erp4us-org/erp4us-sortie-${{ matrix.image }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: sortie-image-${{ matrix.image }}
+          name: sortie-image-${{ matrix.image }}-attempt-${{ github.run_attempt }}
           path: image-evidence
       - name: Load the exact smoke-tested image
         run: |
