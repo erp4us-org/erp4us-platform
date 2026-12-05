@@ -15,6 +15,8 @@ See the [current container topology](docs/development/container-topology.md) for
 
 To try ERP4US today, use the [existing source quickstart](https://github.com/erp4us-org/erp4us#run-the-first-slice). The upstream source paths and quickstarts remain in use during migration. The [initial Platform snapshot](https://github.com/erp4us-org/erp4us-platform/pull/1) records its source provenance.
 
+For an operator-only browser rehearsal with real Preview OIDC, follow the [restricted-access development demonstrator runbook](docs/development/restricted-demonstrator.md).
+
 The [signed rehearsal merged in PR #10](https://github.com/erp4us-org/erp4us-platform/pull/10) passed in the [PR runtime check](https://github.com/erp4us-org/erp4us-platform/actions/runs/47325894907) using backend revision `9a7e749c228590bae37ab8afb0f98bc30fe5b87c`. That run covered two separate paths:
 
 - **Source-pinned Compose runtime:** build the owner images from that exact backend revision and run a synthetic cross-service workflow through Procurement and explicit purchase issuance.
