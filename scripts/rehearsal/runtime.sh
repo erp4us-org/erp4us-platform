@@ -15,6 +15,7 @@ esac
 
 platform=$(cd -- "$(dirname -- "$0")/../.." && pwd)
 backend_revision=25f09bbabdee0be0c43333c34c549696082c9e05
+ui_revision=76824c7552bf8956f318e6b4f42a4c6dce64c537
 work=$(mktemp -d)
 backend="$work/backend"
 ui="$work/ui"
@@ -68,6 +69,18 @@ git -C "$backend" checkout --quiet --detach FETCH_HEAD
 test "$(git -C "$backend" rev-parse HEAD)" = "$backend_revision"
 printf 'Public backend: %s\n' "$backend_revision"
 cmp "$platform/tests/integration/sales_drafts.py" "$backend/tests/integration/sales_drafts.py"
+
+# Browser proof uses the immutable, reviewed standalone UI main revision.
+git init --quiet "$ui"
+git -C "$ui" fetch --quiet --depth=1 https://github.com/erp4us-org/erp4us-ui.git "$ui_revision"
+git -C "$ui" checkout --quiet --detach FETCH_HEAD
+test "$(git -C "$ui" rev-parse HEAD)" = "$ui_revision"
+printf 'Public UI: %s\n' "$ui_revision"
+
+scenario_report=$(python3 "$platform/scripts/rehearsal/validate_scenario.py" \
+    "$platform/scripts/rehearsal/scenario-v1.json" \
+    "$backend" "$backend_revision" "$ui" "$ui_revision")
+printf 'Validated synthetic scenario inventory: scenario-v1.json\n'
 
 cd "$model"
 cp -- "$platform"/compose{,.delivery,.manufacturing,.diagnostics,.sales,.sales-events,.inventory,.procurement,.procurement-approvals,.diagnostics-observer}.yaml .
@@ -125,13 +138,6 @@ if (($#)); then
     exit 0
 fi
 
-# Browser proof uses the immutable, reviewed standalone UI main revision.
-ui_revision=76824c7552bf8956f318e6b4f42a4c6dce64c537
-git init --quiet "$ui"
-git -C "$ui" fetch --quiet --depth=1 https://github.com/erp4us-org/erp4us-ui.git "$ui_revision"
-git -C "$ui" checkout --quiet --detach FETCH_HEAD
-test "$(git -C "$ui" rev-parse HEAD)" = "$ui_revision"
-printf 'Public UI: %s\n' "$ui_revision"
 (cd "$ui" && npm ci && npx playwright install --with-deps chromium)
 export ERP4US_DIAGNOSTICS_UI_DIR="$ui"
 
@@ -193,3 +199,5 @@ python3 "$platform/tests/integration/erpctl_install.py" \
     --erpctl "$platform/target/debug/erpctl" \
     --master-data-image "$ERP4US_MASTER_DATA_IMAGE" \
     --identity-fixture "$integration/identity_fixture.py"
+
+printf 'Synthetic business stages verified by the live checks:\n%s\n' "$scenario_report"
