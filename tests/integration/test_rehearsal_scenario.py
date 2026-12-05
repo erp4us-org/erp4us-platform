@@ -1,0 +1,72 @@
+"""Exercise the scenario validator CLI without Docker or external checkouts."""
+
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+REHEARSAL = Path(__file__).resolve().parents[2] / "scripts/rehearsal"
+
+
+class RehearsalScenarioTests(unittest.TestCase):
+    def setUp(self):
+        work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.inventory = work / "scenario.json"
+        self.scenario = json.loads((REHEARSAL / "scenario-v1.json").read_text(encoding="utf-8"))
+        backend = work / "backend"
+        ui = work / "ui"
+        self.command = [
+            sys.executable, str(REHEARSAL / "validate_scenario.py"), str(self.inventory),
+            str(backend), self.scenario["backend"]["revision"],
+            str(ui), self.scenario["ui"]["revision"],
+        ]
+        backend_paths = set(self.scenario["backend"]["fixtures"])
+        backend_paths.update(seed["source"] for seed in self.scenario["seeds"].values())
+        for stage in self.scenario["stages"].values():
+            backend_paths.update(stage.get("backend_tests", []))
+        for root, paths in ((backend, backend_paths), (ui, self.scenario["ui"]["fixtures"])):
+            for path in paths:
+                fixture = root / path
+                fixture.parent.mkdir(parents=True, exist_ok=True)
+                fixture.touch()
+        self.backend = backend
+        self.ui = ui
+
+    def validate(self):
+        self.inventory.write_text(json.dumps(self.scenario), encoding="utf-8")
+        return subprocess.run(self.command, capture_output=True, text=True, check=False)
+
+    def test_valid_inventory_describes_exercised_and_unsupported_stages(self):
+        result = self.validate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("manual_draft [exercised]", result.stdout)
+        self.assertIn("delivery [unsupported]", result.stdout)
+
+    def test_rejects_mismatched_backend_or_ui_pin(self):
+        for name in ("backend", "ui"):
+            with self.subTest(source=name):
+                original = self.scenario[name]["revision"]
+                self.scenario[name]["revision"] = "0" * 40
+                result = self.validate()
+                self.scenario[name]["revision"] = original
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, "")
+                self.assertIn(f"{name}.revision does not match rehearsal pin", result.stderr)
+
+    def test_rejects_missing_seed_owner_test_or_ui_fixture(self):
+        for root, path in (
+            (self.backend, self.scenario["seeds"]["inventory-seed"]["source"]),
+            (self.backend, "tests/integration/procurement_manual_preview.py"),
+            (self.ui, "tests/diagnostics-observer.spec.ts"),
+        ):
+            with self.subTest(path=path):
+                fixture = root / path
+                fixture.unlink()
+                result = self.validate()
+                fixture.touch()
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, "")
+                self.assertIn(f"missing or out-of-checkout source file: {path}", result.stderr)

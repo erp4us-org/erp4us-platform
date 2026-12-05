@@ -42,6 +42,8 @@ jobs:
         run: |
           docker compose --env-file tests/quality/compose.env -f compose.yaml -f compose.delivery.yaml -f compose.manufacturing.yaml -f compose.diagnostics.yaml -f compose.diagnostics-observer.yaml config --quiet
           python3 -m unittest discover -s tests/integration -p test_preview_observer.py
+      - name: Validate synthetic rehearsal inventory checks
+        run: python3 -m unittest discover -s tests/integration -p test_rehearsal_scenario.py
   quality-gate:
     needs: [erpctl, compose-syntax]
     if: ${{ always() }}

@@ -1,0 +1,97 @@
+{
+  "schema_version": 1,
+  "scenario": "novamotion-source-rehearsal",
+  "backend": {
+    "revision": "25f09bbabdee0be0c43333c34c549696082c9e05",
+    "fixtures": [
+      "scripts/init-dev.sh",
+      "tests/integration/identity_fixture.py",
+      "contracts/examples/procurement/budget-policy-v1.json"
+    ]
+  },
+  "ui": {
+    "revision": "76824c7552bf8956f318e6b4f42a4c6dce64c537",
+    "fixtures": [
+      "package-lock.json",
+      "tests/diagnostics-observer.spec.ts"
+    ]
+  },
+  "seeds": {
+    "master-data-seed": {
+      "command": "seed-preview-partners",
+      "source": "services/master-data/src/partners.rs"
+    },
+    "manufacturing-seed": {
+      "command": "seed-preview",
+      "source": "services/manufacturing/src/main.rs"
+    },
+    "inventory-seed": {
+      "command": "seed-preview",
+      "source": "services/inventory/src/preview.rs"
+    }
+  },
+  "stages": {
+    "customer": {
+      "status": "exercised",
+      "scope": "Scoped synthetic customer and supplier directory, bounded reads, partner seed replay and scope denial.",
+      "backend_tests": ["tests/integration/partners.py", "tests/integration/preview_partners.py"]
+    },
+    "article": {
+      "status": "exercised",
+      "scope": "Article registration and lookup, outbox recovery, and broker delivery/replay of article events.",
+      "backend_tests": ["tests/integration/smoke.py", "tests/integration/delivery.py"]
+    },
+    "bom": {
+      "status": "exercised",
+      "scope": "Scoped seeded catalog and exact multilevel BOM explosion.",
+      "backend_tests": ["tests/integration/manufacturing.py"]
+    },
+    "order": {
+      "status": "exercised",
+      "scope": "Priced Sales draft and confirmed order event; supplier-only partner rejection.",
+      "backend_tests": ["tests/integration/sales_drafts.py", "tests/integration/sales_confirmation.py"]
+    },
+    "inventory": {
+      "status": "exercised",
+      "scope": "Seeded opening balances, replay-safe reservations, and exact net material shortages.",
+      "backend_tests": ["tests/integration/sales_inventory.py", "tests/integration/material_plan.py"]
+    },
+    "procurement": {
+      "status": "exercised",
+      "scope": "Shortage handoff to a single planned draft, terms, budget approval and explicit purchase issuance.",
+      "backend_tests": [
+        "tests/integration/material_plan.py",
+        "tests/integration/procurement_handoff.py",
+        "tests/integration/procurement_terms.py",
+        "tests/integration/procurement_approval.py",
+        "tests/integration/procurement_issuance.py"
+      ]
+    },
+    "manual_draft": {
+      "status": "exercised",
+      "scope": "Read-only preview, separate draft save, restart/reload, scoped denials and no purchase issuance.",
+      "backend_tests": [
+        "tests/integration/material_plan.py",
+        "tests/integration/procurement_handoff.py",
+        "tests/integration/procurement_manual_drafts.py",
+        "tests/integration/procurement_manual_preview.py"
+      ]
+    },
+    "purchase_receipt": {
+      "status": "unsupported",
+      "scope": "No purchase receipt or partial receipt is posted by this rehearsal."
+    },
+    "production": {
+      "status": "unsupported",
+      "scope": "The material plan calculates make quantities; subassembly and final production are not executed."
+    },
+    "quality": {
+      "status": "unsupported",
+      "scope": "No quality inspection or disposition is performed."
+    },
+    "delivery": {
+      "status": "unsupported",
+      "scope": "No sales fulfilment, partial shipment or customer shipment is performed."
+    }
+  }
+}

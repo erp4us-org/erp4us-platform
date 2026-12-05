@@ -6,9 +6,14 @@ On a disposable Linux host with local Docker, Buildx, Compose v2, Git, OpenSSL a
 bash scripts/rehearsal/runtime.sh
 ```
 
-The runner fetches backend candidate `25f09bbabdee0be0c43333c34c549696082c9e05`
-and checks that its Sales draft fixture matches Platform's imported #188 fixture.
-It builds seven local owner images from that checkout and runs the **Platform**
+[`scenario-v1.json`](scenario-v1.json) records the exact public backend and UI
+commits, synthetic fixtures, seed commands and owner test entry points. The
+runner checks both fetched commits against the inventory, checks that the
+referenced source files exist and verifies that the pinned Sales draft fixture
+matches Platform's imported #188 fixture. Update the inventory and the runner
+together when changing a pin or the exercised scope.
+
+The runner builds seven local owner images from that checkout and runs the **Platform**
 Compose files with those images. The upstream integration tests run unchanged,
 including the synthetic seed order, supplier-only rejection, Master Data
 restart and restore, broker outage, Sales-to-Inventory reservation and replay,
@@ -24,10 +29,19 @@ draft, and the same draft reloads after a Procurement restart. They cover
 permission and scope denials and verify that a manual draft has no planned
 proposal or purchase order, even after an explicit issuance attempt.
 
-The observer and live diagnostic browser checks use UI candidate
-`76824c7552bf8956f318e6b4f42a4c6dce64c537`. After shutting down the
-cross-service stack, the runner reuses the pinned Master Data build for a
-separate `erpctl` signed installation proof with disposable keys.
+The observer and live diagnostic browser checks use the pinned UI. After
+shutting down the cross-service stack, the runner reuses the pinned Master Data
+build for a separate `erpctl` signed installation proof with disposable keys.
+
+The inventory's `exercised` status describes what a successful live run tests;
+the runner prints the stage report only after the live checks pass. An
+`unsupported` stage is outside this rehearsal's coverage. Article event delivery
+through JetStream is tested, but customer shipment, purchase receipts (including
+partial receipts), production execution and quality inspection are outside the
+rehearsal. This does not complete the order-to-delivery acceptance in
+[erp4us#152](https://github.com/erp4us-org/erp4us/issues/152). A future public
+demo depends on the visitor isolation and server-side policies in
+[erp4us#150](https://github.com/erp4us-org/erp4us/issues/150).
 
 The runner uses a unique project, temporary synthetic credentials, available
 loopback ports and project-specific local image tags. The ports are selected
@@ -38,10 +52,13 @@ Data restore test cleans up its own separate project. Do not run this against
 a shared or production daemon.
 
 For static validation without container startup, use
-`bash scripts/rehearsal/runtime.sh --check-config`. It verifies the backend
-source pin, fixture parity and Compose models, and can use standalone Compose v2
-(`docker-compose`) when the Docker CLI is absent.
+`bash scripts/rehearsal/runtime.sh --check-config`. It fetches both pinned
+checkouts, validates the inventory and fixture parity, and renders the Compose
+models without starting containers or installing UI dependencies. It can use
+standalone Compose v2 (`docker-compose`) when the Docker CLI is absent.
+Run the validator's positive and negative checks with
+`python3 -m unittest discover -s tests/integration -p test_rehearsal_scenario.py`.
 
 The GitHub workflow runs the live rehearsal on a disposable hosted runner.
-The candidate pins require a passing Platform rehearsal. This source-build
+Changes require a passing hosted live rehearsal before merge. This source-build
 lane does not qualify published artifacts, production trust or OIDC sign-in.
