@@ -26,7 +26,7 @@ The [Platform #11 runtime rehearsal](https://github.com/erp4us-org/erp4us-platfo
 
 ## Development checks
 
-Read [AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md). Use the pinned Rust toolchain, a disposable development environment, and synthetic fixtures. From the repository root:
+Read [AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md). Prefer the [digest-pinned Platform development image](docs/development/sortie-images.md#platform-checkout) for static and offline checks. For [native validation](docs/development/sortie-images.md#native-platform-fallback), use the pinned Rust toolchain, a disposable development environment, and synthetic fixtures. From the repository root:
 
 ```sh
 cargo fmt --all -- --check
@@ -40,7 +40,7 @@ docker compose --env-file tests/quality/compose.env -f compose.yaml -f compose.d
 
 These commands cover the [Platform CI](https://github.com/erp4us-org/erp4us-platform/actions/runs/47329602604) static and offline checks. Compose syntax verification does not start a stack. The separate required `rehearsal` check runs on pull requests into `main`. Follow [the rehearsal guide](scripts/rehearsal/README.md) to run `bash scripts/rehearsal/runtime.sh` on a disposable Docker host.
 
-See [development and test images](docs/development/sortie-images.md) for the candidate toolchains, verification workflow and adoption checkpoint.
+See [development and test images](docs/development/sortie-images.md) for the toolchain inventory, publication evidence and adoption checkpoint.
 
 ## Contributing and license
 

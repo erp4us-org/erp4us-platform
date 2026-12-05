@@ -1,6 +1,6 @@
 # Development and test images
 
-This is the candidate workflow for [Platform #25](https://github.com/erp4us-org/erp4us-platform/issues/25).
+This workflow was developed for [Platform #25](https://github.com/erp4us-org/erp4us-platform/issues/25).
 It provides Linux amd64 toolchains for running repository checks from an
 existing checkout, independent of editor or automation framework.
 
@@ -130,49 +130,121 @@ the pins, and again before publication.
 
 ## Running tests from an existing checkout
 
-Use these settings in a container runtime that supports the repository's
-checks.
+### Platform checkout
 
-| Setting | Platform agent example | Website agent example |
-| --- | --- | --- |
-| Image pin | `ghcr.io/erp4us-org/erp4us-sortie-platform@sha256:<verified-platform-digest>` | `ghcr.io/erp4us-org/erp4us-sortie-frontend@sha256:<verified-frontend-digest>` |
-| Checkout | Assigned Platform checkout → `/workspace`, read/write | Assigned website checkout → `/workspace`, read/write |
-| Start | `/bin/bash` (or the approved agent entry command), working directory `/workspace` | Same; allow at least 1 GiB shared memory for Chromium |
-| Identity | UID:GID `10001:10001`, or match the non-root owner of the checkout | Same |
-| First checks | `rustc -V; cargo fmt --version; cargo clippy --version; docker compose version` | `node -v; npm -v; npm ci; npm run verify` |
-| Docker daemon | None by default; opt in for a live rehearsal in a disposable runner | None |
+Prefer the Linux amd64 Platform image for static and offline checks. The
+[successful `safe-four` dispatch](https://github.com/erp4us-org/erp4us-platform/actions/runs/47545474634)
+on `main` at `46ec6438e3fb8923c23819daf91456eb89803b00` passed the selected
+base, backend, SDK and Platform checks and all four publisher jobs. See
+the [Platform smoke job](https://github.com/erp4us-org/erp4us-platform/actions/runs/47545474634/job/145753006312)
+for the exact-image scan and fixture checks, and the
+[Platform publisher](https://github.com/erp4us-org/erp4us-platform/actions/runs/47545474634/job/145754394803)
+for the registry pull-back and attestation of the tested image. The
+[base publisher](https://github.com/erp4us-org/erp4us-platform/actions/runs/47545474634/job/145754394764)
+verified base manifest `sha256:9bb090ccdfd426ecbfc336daa0c4ed0d4cef8d40e6d09525890f5d8efcc081b4`.
+The source tag for both is `source-46ec6438e3fb8923c23819daf91456eb89803b00-run-47545474634-1`.
+Use the Platform manifest subject digest below. The frontend image remains
+outside this publication; UI and website use their native instructions.
 
-Equivalent interactive launch for a checkout owned by the current non-root
-user (set `IMAGE` to a reviewed digest):
+Run from the root of the assigned Platform checkout on a disposable runner
+as its non-root owner. The checkout needs self-contained Git metadata
+and no credentials or real fixture data. The runner must map the selected
+UID/GID to a non-root identity with write access to the mount; use the
+native fallback if the mount cannot satisfy these requirements.
 
 ```sh
-test "$(id -u)" -ne 0
-docker run --rm -it --init --shm-size=1g --user "$(id -u):$(id -g)" \
-  --env HOME=/tmp/agent-home \
-  --mount "type=bind,src=$PWD,dst=/workspace" "$IMAGE" \
-  /bin/bash -ec 'mkdir -p "$HOME"; exec /bin/bash'
+(
+  set -eu
+  test "$(id -u)" -ne 0
+  IMAGE='ghcr.io/erp4us-org/erp4us-sortie-platform@sha256:451dbb18fb150d88e4d0236da9190f57216b3fa0de041dd75f2360e093a6ec0f'
+  docker pull --platform linux/amd64 "$IMAGE"
+  docker run --rm --init --pull=never --platform linux/amd64 \
+    --user "$(id -u):$(id -g)" --workdir /workspace \
+    --mount "type=bind,src=$PWD,dst=/workspace" "$IMAGE" \
+    /bin/bash -euc '
+      id
+      test "$(id -u)" -ne 0
+      test -w /workspace
+      test ! -S /var/run/docker.sock
+      HOME=$(mktemp -d /tmp/platform-home.XXXXXX)
+      CARGO_HOME="$HOME/.cargo"
+      export HOME CARGO_HOME
+      mkdir -p "$CARGO_HOME"
+      git rev-parse HEAD
+      rustup show active-toolchain
+      rustc --version
+      cargo fmt --version
+      cargo clippy --version
+      cargo fetch --locked
+      bash infrastructure/sortie/smoke.sh platform
+    '
+)
 ```
+
+The image supplies Rust, native build tools, Python, OpenSSL and the Docker
+CLI with Compose and Buildx. Cargo needs network access to fetch the public
+dependencies pinned in `Cargo.lock`. The Python fixture tests use the
+standard library. The smoke script checks
+the Rust version against `rust-toolchain.toml`, runs locked metadata, fmt,
+Clippy, tests and the `erpctl` build, tests offline signing with disposable
+keys, checks Docker CLI/plugin versions and both synthetic Compose models,
+runs the observer and rehearsal inventory fixture tests, and checks that
+`Cargo.lock` stays unchanged. Compose syntax checks need no daemon.
+
+The writable home and Cargo downloads are discarded with the container;
+`target/` stays local to the checkout and should not be staged. If reusing
+downloads, use a separate disposable cache for this checkout, architecture,
+toolchain and lockfile, without credentials or build outputs.
 
 Pull images from the runner, using anonymous reads for public packages or a
 short-lived package-read credential held by the runner. Smoke checks use
-public inputs and require no runtime credentials. Keep repository write
-operations on the host. Never mount a host home, credential store or another
-checkout, and never cache or log tokens. Keep npm/Cargo/Maven access based
-on public pinned inputs.
+public inputs and require no runtime credentials. Commit and push on the
+host. Never mount a host home, credential store or another checkout, and
+never cache or log tokens. Keep npm/Cargo/Maven access based on public
+pinned inputs.
+
+### Native Platform fallback
+
+If Docker, the verified digest or registry access is unavailable, use a
+disposable native runner. Install the Rust toolchain and components from
+[`rust-toolchain.toml`](../../rust-toolchain.toml), native build tools and
+OpenSSL development headers, Git, Python 3 and OpenSSL. Use a writable,
+disposable Cargo home, run `rustup show` and `cargo fetch --locked`, then
+follow the [`erpctl` and `compose-syntax` jobs in Platform CI](../../.github/workflows/ci.yml)
+from the checkout root with the documented synthetic inputs. A trusted
+standalone `docker-compose` can run the same `config --quiet` checks
+without a daemon; record its version and any checks you could not run.
+Record the checkout revision (`git rev-parse HEAD`), commands and results.
+A native run does not verify the GHCR pull or container launch.
 
 Docker daemon access grants control of its host. For live checks, provision
 a dedicated disposable VM or a per-agent isolated daemon, with a unique
-Compose project and synthetic fixtures. For scripts that use loopback and
-bind mounts, prefer running directly in the disposable VM. If using a
-container on that VM, match required checkout and scratch paths on both
-sides of the daemon and provide loopback connectivity explicitly. Never
-use a shared host socket, an unauthenticated daemon, or `--privileged` as
-the default. Tear down the fixture project and daemon when the task ends.
+Compose project and synthetic fixtures. Prefer running
+`bash scripts/rehearsal/runtime.sh` directly on the disposable host because
+the [live rehearsal](../../scripts/rehearsal/README.md) uses loopback and
+bind mounts. Never use a shared host socket, an unauthenticated daemon or
+`--privileged` as the default. Tear down the fixture project and daemon
+when the task ends. The separate required PR rehearsal still supplies live
+runtime evidence.
 
-If an image, verified digest or registry pull is unavailable, use the
-owner repository’s native toolchain pins and documented checks on a
-disposable runner. An earlier qualified digest is also an option if it
-still matches the checkout’s pins.
+### Website checkout
+
+Until a frontend digest qualifies, use the website's native toolchain. With
+a verified frontend digest, set `IMAGE` to that digest and run from the
+assigned website checkout as its non-root owner:
+
+```sh
+(
+  set -eu
+  test "$(id -u)" -ne 0
+  docker run --rm -it --init --shm-size=1g --user "$(id -u):$(id -g)" \
+    --env HOME=/tmp/agent-home \
+    --mount "type=bind,src=$PWD,dst=/workspace" "$IMAGE" \
+    /bin/bash -ec 'mkdir -p "$HOME"; exec /bin/bash'
+)
+```
+
+In the container, run `node -v`, `npm -v`, `npm ci` and `npm run verify`.
 
 ## Adoption checkpoint
 
