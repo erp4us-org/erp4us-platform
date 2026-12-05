@@ -2,7 +2,7 @@
   "schema_version": 1,
   "scenario": "novamotion-source-rehearsal",
   "backend": {
-    "revision": "25f09bbabdee0be0c43333c34c549696082c9e05",
+    "revision": "e1fb71341c6a00cd9951e82f03364633de3108c0",
     "fixtures": [
       "scripts/init-dev.sh",
       "tests/integration/identity_fixture.py",
@@ -10,7 +10,7 @@
     ]
   },
   "ui": {
-    "revision": "76824c7552bf8956f318e6b4f42a4c6dce64c537",
+    "revision": "d3b5a1083785571715d729001871fe0c6ec694a9",
     "fixtures": [
       "package-lock.json",
       "tests/diagnostics-observer.spec.ts"
@@ -75,6 +75,17 @@
         "tests/integration/procurement_handoff.py",
         "tests/integration/procurement_manual_drafts.py",
         "tests/integration/procurement_manual_preview.py"
+      ]
+    },
+    "supplier_confirmation_preview": {
+      "status": "exercised",
+      "scope": "Read-only proposed EA quantity and delivery date for an issued synthetic purchase line, with scope and permission denials, unmatched references, and ambiguous or invalid input. The issued batch stays unchanged; no supplier confirmation is applied.",
+      "backend_tests": [
+        "tests/integration/material_plan.py",
+        "tests/integration/procurement_handoff.py",
+        "tests/integration/procurement_terms.py",
+        "tests/integration/procurement_issuance.py",
+        "tests/integration/procurement_supplier_confirmation.py"
       ]
     },
     "purchase_receipt": {
