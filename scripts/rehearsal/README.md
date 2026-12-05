@@ -29,6 +29,16 @@ draft, and the same draft reloads after a Procurement restart. They cover
 permission and scope denials and verify that a manual draft has no planned
 proposal or purchase order, even after an explicit issuance attempt.
 
+After those owner checks, the runner executes the pinned UI's unchanged
+`tests/manual-purchase-live.spec.ts` against the same Master Data and
+Procurement services. The synthetic user previews English and German requests
+and checks that neither preview writes a draft, then explicitly saves a
+non-binding draft, verifies that a read from another organization is denied,
+and reopens it in the workspace. The owner checks above supply the separate
+permission and no-issuance evidence. The UI checkout sits inside the
+temporary backend checkout so the test can find its relative identity
+fixture; the Angular proxy uses the rehearsal's loopback owner ports.
+
 With the budget approval and purchase issuance flags enabled, the same
 `material_plan.py` run reaches `procurement_issuance.py` through
 `procurement_handoff.py` and `procurement_terms.py`. After explicit issuance,
