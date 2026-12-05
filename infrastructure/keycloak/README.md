@@ -34,7 +34,7 @@ isolated local daemon, Node `24.22.3`, Python 3, OpenSSL and the Playwright
 Chromium system dependencies. Run from the Platform checkout root:
 
 ```sh
-image='ghcr.io/erp4us-org/preview-keycloak@sha256:6516ee25d7eb95cc6eaf222eace815333314d8f52ddae74fcbcaf7d6d1cd9520'
+image=$(sh tests/integration/keycloak-theme.sh --print-image)
 gh attestation verify "oci://$image" --repo erp4us-org/erp4us \
   --signer-workflow erp4us-org/erp4us/.github/workflows/publish-preview-identity.yml \
   --source-ref refs/heads/main --source-digest 014ce2eae7cfba52aae415027e45597f6591be14 \
@@ -59,6 +59,10 @@ return, and native required password update. New sign-in captures go to
 `tests/integration/keycloak-theme/test-results/`. This does not exchange the
 code, send recovery mail, complete a password change, or exercise the UI
 session, MFA, passkeys, expiry or screen readers.
+
+The [optional hosted rehearsal](../../.github/workflows/keycloak-theme-rehearsal.yml)
+runs the same recipe on pull requests that touch it. It is separate from the
+existing required Platform checks.
 
 ## Adoption
 

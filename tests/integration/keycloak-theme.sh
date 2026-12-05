@@ -8,6 +8,11 @@ browser="$root/tests/integration/keycloak-theme"
 
 # Backend's published amd64 Preview candidate (Keycloak 26.8.2, patched Guava).
 image=ghcr.io/erp4us-org/preview-keycloak@sha256:6516ee25d7eb95cc6eaf222eace815333314d8f52ddae74fcbcaf7d6d1cd9520
+case "$#:${1-}" in
+    0:) ;;
+    1:--print-image) printf '%s\n' "$image"; exit ;;
+    *) echo "Usage: $0 [--print-image]" >&2; exit 2 ;;
+esac
 port=${ERP4US_THEME_PORT:-29443}
 callback_port=${ERP4US_THEME_CALLBACK_PORT:-29444}
 for candidate in "$port" "$callback_port"; do
