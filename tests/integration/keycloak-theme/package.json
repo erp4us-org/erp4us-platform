@@ -1,0 +1,10 @@
+{
+  "name": "erp4us-keycloak-theme-rehearsal",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.0",
+    "@playwright/test": "1.65.1"
+  }
+}
