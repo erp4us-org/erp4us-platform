@@ -40,6 +40,8 @@ docker compose --env-file tests/quality/compose.env -f compose.yaml -f compose.d
 
 These commands cover the [Platform CI](https://github.com/erp4us-org/erp4us-platform/actions/runs/47329602604) static and offline checks. Compose syntax verification does not start a stack. The separate required `rehearsal` check runs on pull requests into `main`. Follow [the rehearsal guide](scripts/rehearsal/README.md) to run `bash scripts/rehearsal/runtime.sh` on a disposable Docker host.
 
+See [Sortie development images](docs/development/sortie-images.md) for the candidate toolchain images, smoke workflow and adoption checkpoint.
+
 ## Contributing and license
 
 Follow [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md), including DCO sign-off and required CI checks. The project is licensed under [Apache-2.0](LICENSE). See [SECURITY.md](SECURITY.md) for vulnerability reporting.
