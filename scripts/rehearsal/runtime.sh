@@ -14,7 +14,7 @@ case "$#:${1:-}" in
 esac
 
 platform=$(cd -- "$(dirname -- "$0")/../.." && pwd)
-backend_revision=1c05ca999d63525412cbae7235f829e21c14c5ac
+backend_revision=25f09bbabdee0be0c43333c34c549696082c9e05
 work=$(mktemp -d)
 backend="$work/backend"
 ui="$work/ui"
@@ -126,7 +126,7 @@ if (($#)); then
 fi
 
 # Browser proof uses the immutable, reviewed standalone UI main revision.
-ui_revision=ca21e197a13809173344dc2e898d57275990e5b6
+ui_revision=76824c7552bf8956f318e6b4f42a4c6dce64c537
 git init --quiet "$ui"
 git -C "$ui" fetch --quiet --depth=1 https://github.com/erp4us-org/erp4us-ui.git "$ui_revision"
 git -C "$ui" checkout --quiet --detach FETCH_HEAD
@@ -177,7 +177,8 @@ docker compose "${inventory[@]}" run --rm -T inventory-seed
 docker compose "${inventory[@]}" up --no-build -d inventory-worker
 python3 "$integration/sales_inventory.py"
 
-# Match the upstream explicit synthetic purchase proof without changing owner tests.
+# At this pin, the terms flag also runs the upstream manual draft and preview
+# suites, including separate save, restart/reload, scoped denial and no issuance.
 docker compose "${procurement[@]}" up --no-build -d inventory-plan-relay procurement procurement-worker
 ERP4US_PROCUREMENT_E2E=1 ERP4US_PURCHASE_TERMS_E2E=1 ERP4US_PIPELINE_DIAGNOSTICS_E2E=1 \
     ERP4US_BUDGET_APPROVAL_E2E=1 ERP4US_PURCHASE_ISSUANCE_E2E=1 \
