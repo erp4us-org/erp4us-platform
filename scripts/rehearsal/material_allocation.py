@@ -140,12 +140,21 @@ def rehearse(work, backend, ui, check_config):
         execution.run([*compose, "up", "--build", "-d", "preview-identity"], env, timeout=900)
         execution.run(["python3", "scripts/preview-identity.py", "configure-execution",
                        env["ERP4US_IDENTITY_DIR"]], env, timeout=120)
+        # The worker dependencies share the delivery image built by delivery-init.
         execution.run([*compose, "up", "--build", "-d", "master-data", "manufacturing",
-                       "sales", "sales-relay", "inventory", "procurement"], env, timeout=2400)
+                       "sales", "sales-relay", "inventory", "procurement", "delivery-init"],
+                      env, timeout=2400)
         for seed in ("manufacturing-seed", "master-data-seed", "inventory-seed"):
             execution.run([*compose, "run", "--rm", "-T", seed], env, timeout=120)
-        execution.run([*compose, "up", "--no-build", "-d", "inventory-worker",
-                       "inventory-plan-relay", "procurement-worker"], env, timeout=180)
+        workers = ("inventory-worker", "inventory-plan-relay", "procurement-worker")
+        worker_images = subprocess.check_output(
+            [*compose, "config", "--images", *workers], cwd=backend, env=env, text=True, timeout=30,
+        ).splitlines()
+        local_images = sorted({image for image in worker_images
+                               if image.startswith(f"{env['COMPOSE_PROJECT_NAME']}-")})
+        execution.run(["docker", "image", "inspect", "--format", "{{.RepoTags}}", *local_images],
+                      env, timeout=30)
+        execution.run([*compose, "up", "--no-build", "-d", *workers], env, timeout=180)
         npm("run", "test:e2e", "--", "--workers=1", "--trace=off", "--grep",
             "production user saves and confirms a priced order",
             "tests/platform-material-allocation.spec.ts", timeout=540)

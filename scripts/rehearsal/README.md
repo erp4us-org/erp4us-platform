@@ -113,9 +113,13 @@ the Backend execution-proof Compose overlay and the UI's existing loopback
 proxy, which routes `/v1/inventory/**` to the real Inventory process. The
 overlay builds Inventory with `preview-execution-proof` and
 `preview-receiving-proof` and sets `ERP4US_PREVIEW_EXECUTION=1` and
-`ERP4US_INVENTORY_RECEIVING_PROOF=1`. The planner comes from the approved
-`ERP4US_PREVIEW_MATERIAL_EVIDENCE_PROOF=1` fixture ([Backend #258][allocation-policy]).
-Its existing grants are read-only and scoped to the synthetic NovaMotion
+`ERP4US_INVENTORY_RECEIVING_PROOF=1`. The build stage starts `delivery-init`
+to provision the broker. Before starting the workers with `--no-build`, the
+runner checks that the worker dependency graph's project-local Inventory,
+Procurement and Article Delivery images exist. The planner comes from the
+approved `ERP4US_PREVIEW_MATERIAL_EVIDENCE_PROOF=1` fixture
+([Backend #258][allocation-policy]). Its existing grants are read-only and
+scoped to the synthetic NovaMotion
 tenant `ddcae139-c1e8-47d2-8b48-349cb6f30ce5` and organization
 `3e793fb5-75a7-45f6-8f66-45a58fcec674`. Inventory uses warehouse
 `49e7372b-0b8d-4363-b610-99ce38348825`; use a fresh, single-warehouse
