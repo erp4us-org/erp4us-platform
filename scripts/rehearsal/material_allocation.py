@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""Rehearse the combined Inventory browser read in a disposable execution realm."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from uuid import uuid4
+
+
+HERE = Path(__file__).resolve().parent
+BACKEND = "771fe4fcf21a73ffab76887ab0de1a40af946d9a"
+UI = "c852d99310c256a5273e8166fcef16ce605837f2"
+
+
+def checkout(work, repo, revision):
+    dest = work / repo
+    git_env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    git_env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull, GIT_TERMINAL_PROMPT="0")
+    commands = [
+        ["git", "init", "--quiet", str(dest)],
+        ["git", "-C", str(dest), "fetch", "--quiet", "--depth=1",
+         f"https://github.com/erp4us-org/{repo}.git", revision],
+        ["git", "-C", str(dest), "checkout", "--quiet", "--detach", "FETCH_HEAD"],
+    ]
+    for command in commands:
+        subprocess.run(command, env=git_env, check=True, timeout=120)
+    if subprocess.check_output(["git", "-C", dest, "rev-parse", "HEAD"], text=True).strip() != revision:
+        raise RuntimeError(f"Unexpected {repo} checkout revision")
+    print(f"Public {repo}: {revision}", flush=True)
+    return dest
+
+
+def prepare_spec(ui):
+    tests = ui / "tests"
+    # Keep upstream login, order, netting and issuance assertions. Attach this
+    # proof after issuance, without editing the checked-out upstream sources.
+    spec = (tests / "preview-signin.spec.ts").read_text()
+    insertions = [
+        ("test.use({ ignoreHTTPSErrors:", "import { verifyMaterialAllocation } from './platform-material-allocation';\n\n"
+         "test.use({ ignoreHTTPSErrors:"),
+        ("    | 'production'\n", "    | 'material-evidence-planner'\n    | 'production'\n"),
+        ("    | 'sales-dispatcher',\n) {", "    | 'sales-dispatcher',\n  allocationProof = false,\n) {"),
+        ("route.fulfill({ json: config })",
+         "route.fulfill({ json: { ...config, currentLeafAllocation: allocationProof, purchaseSupplyEvidence: false } })"),
+        ("    if (receiptProbe) {", "    await verifyMaterialAllocation(browser, login, origin, id, line.id);\n"
+         "    if (receiptProbe) {"),
+    ]
+    for anchor, replacement in insertions:
+        if spec.count(anchor) != 1:
+            raise RuntimeError("The pinned browser fixture no longer has the expected insertion point")
+        spec = spec.replace(anchor, replacement)
+    (tests / "platform-material-allocation.spec.ts").write_text(spec)
+    shutil.copyfile(HERE / "material-allocation.ts", tests / "platform-material-allocation.ts")
+
+
+def execution_environment(work, backend, execution, stock_credentials, stock_users):
+    env = {name: value for name, value in os.environ.items()
+           if not name.startswith(("DEV_", "COMPOSE_", "ERP4US_", "DOCKER_", "BUILDX_"))}
+    project = f"erp4us-allocation-{uuid4().hex[:12]}"
+    identity = work / "identity"
+    env.update(execution.PORTS)
+    env.update(
+        CI="1",
+        COMPOSE_PROJECT_NAME=project,
+        COMPOSE_PARALLEL_LIMIT="1",
+        DOCKER_HOST="unix:///var/run/docker.sock",
+        DOCKER_CONFIG=str(work / "docker"),
+        NPM_CONFIG_USERCONFIG=os.devnull,
+        NPM_CONFIG_GLOBALCONFIG=str(work / "npm-global.conf"),
+        ERP4US_IDENTITY_DIR=str(identity),
+        ERP4US_ENV_FILE=str(work / "compose.env"),
+        ERP4US_MASTER_DATA_IMAGE=f"{project}-master-data",
+        ERP4US_PROCUREMENT_BUDGET_POLICY_FILE=str(backend / "contracts/examples/procurement/budget-policy-v1.json"),
+        ERP4US_REAL_OIDC_E2E="1",
+        ERP4US_EXECUTION_E2E="1",
+        ERP4US_PURCHASE_TERMS_E2E="1",
+        ERP4US_PREVIEW_BUDGET_APPROVALS="1",
+        ERP4US_BUDGET_APPROVAL_E2E="1",
+        ERP4US_PREVIEW_PURCHASE_ISSUANCE="1",
+        ERP4US_PURCHASE_ISSUANCE_E2E="1",
+        ERP4US_PREVIEW_RECEIVING="1",
+        ERP4US_PREVIEW_MATERIAL_EVIDENCE_PROOF="1",
+    )
+    execution.run(["sh", "scripts/init-dev.sh"], env, timeout=30)
+    execution.run(["python3", "scripts/preview-identity.py", "prepare-execution", str(identity)], env, timeout=30)
+    policy = json.loads((identity / "identity-policy.json").read_text())
+    for key, permission in (
+        ("ERP4US_MFG_COMPLETER_ACTOR_ID", "manufacturing.production-run.complete"),
+        ("ERP4US_SALES_DISPATCHER_ACTOR_ID", "sales.order.dispatch"),
+    ):
+        [env[key]] = [entry["actor_id"] for entry in policy["principals"].values()
+                    if any(permission in grant["permissions"] for grant in entry["grants"])]
+
+    # The upstream overlay requires its scoped execution broker inputs even
+    # when only the reservation and plan workers are started.
+    credentials = stock_credentials()
+    env.update({f"ERP4US_NATS_{name.upper()}": value for name, value in credentials.items()})
+    marker = "    # Isolated execution fixture appends its scoped users here."
+    config = (backend / "infrastructure/compose/article-nats.conf").read_text()
+    before, tail = config.split(marker)
+    users = ",\n".join(f"    {json.dumps(user)}" for user in stock_users(credentials))
+    broker = work / "execution-nats.conf"
+    broker.write_text(before.rstrip() + ",\n" + users + tail)
+    broker.chmod(0o444)
+    env["ERP4US_EXECUTION_NATS_CONFIG"] = str(broker)
+    return env
+
+
+def rehearse(work, backend, ui, check_config):
+    sys.path.insert(0, str(backend / "tests/integration"))
+    import execution_browser as execution
+    from fixture_stock_broker import stock_credentials, stock_users
+
+    if not check_config:
+        execution.fresh_ports()
+    env = execution_environment(work, backend, execution, stock_credentials, stock_users)
+    compose = ["docker", "compose"]
+    if check_config and not shutil.which("docker"):
+        compose = ["docker-compose"]
+    compose += ["--env-file", env["ERP4US_ENV_FILE"]]
+    for path in execution.FILES:
+        compose += ["-f", path]
+    execution.run([*compose, "config", "--quiet"], env, timeout=30)
+    if check_config:
+        return
+
+    def npm(*args, timeout):
+        subprocess.run(["npm", *args], cwd=ui, env=env, check=True, timeout=timeout)
+
+    npm("ci", timeout=300)
+    npm("run", "typecheck:tests", timeout=90)
+    npm("exec", "--", "playwright", "install", "--with-deps", "chromium", timeout=300)
+    try:
+        execution.run([*compose, "up", "--build", "-d", "preview-identity"], env, timeout=900)
+        execution.run(["python3", "scripts/preview-identity.py", "configure-execution",
+                       env["ERP4US_IDENTITY_DIR"]], env, timeout=120)
+        # The worker dependencies share the delivery image built by delivery-init.
+        execution.run([*compose, "up", "--build", "-d", "master-data", "manufacturing",
+                       "sales", "sales-relay", "inventory", "procurement", "delivery-init"],
+                      env, timeout=2400)
+        for seed in ("manufacturing-seed", "master-data-seed", "inventory-seed"):
+            execution.run([*compose, "run", "--rm", "-T", seed], env, timeout=120)
+        workers = ("inventory-worker", "inventory-plan-relay", "procurement-worker")
+        worker_images = subprocess.check_output(
+            [*compose, "config", "--images", *workers], cwd=backend, env=env, text=True, timeout=30,
+        ).splitlines()
+        local_images = sorted({image for image in worker_images
+                               if image.startswith(f"{env['COMPOSE_PROJECT_NAME']}-")})
+        execution.run(["docker", "image", "inspect", "--format", "{{.RepoTags}}", *local_images],
+                      env, timeout=30)
+        execution.run([*compose, "up", "--no-build", "-d", *workers], env, timeout=180)
+        npm("run", "test:e2e", "--", "--workers=1", "--trace=off", "--grep",
+            "production user saves and confirms a priced order",
+            "tests/platform-material-allocation.spec.ts", timeout=540)
+    finally:
+        try:
+            execution.run([*compose, "down", "--volumes", "--remove-orphans"], env, timeout=180)
+        finally:
+            images = subprocess.check_output(
+                ["docker", "image", "ls", "--filter", f"reference={env['COMPOSE_PROJECT_NAME']}-*",
+                 "--format", "{{.Repository}}:{{.Tag}}"], env=env, text=True, timeout=30,
+            ).splitlines()
+            if images:
+                execution.run(["docker", "image", "rm", *images], env, timeout=60)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check-config", action="store_true", help="render the pinned Compose model only")
+    args = parser.parse_args()
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
+    with TemporaryDirectory(prefix="erp4us-allocation-") as directory:
+        work = Path(directory)
+        backend = checkout(work, "erp4us", BACKEND)
+        ui = checkout(work, "erp4us-ui", UI)
+        prepare_spec(ui)
+        rehearse(work, backend, ui, args.check_config)
+
+
+if __name__ == "__main__":
+    main()
