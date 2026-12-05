@@ -2,13 +2,14 @@ FROM ghcr.io/erp4us-org/erp4us-builder-java@sha256:3136b51f2ac5a04861df7bab5b66f
 FROM rust:1.100.0-bookworm@sha256:ade39a710ef85f3506cffcfec3e8a24ba090badef1dff2fb798f71d878833fea AS rust
 RUN rustup component add --toolchain 1.100.0 rustfmt clippy
 FROM docker:29.10.1-cli@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25 AS docker-cli
+FROM python:3.13-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS debian-ca
 
 FROM debian:13.8-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS base
 # Bootstrap HTTPS before installing Debian's own CA bundle. APT still verifies
 # the snapshot metadata against the Debian archive keyring.
-COPY --from=docker-cli /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=debian-ca /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY debian.sources /etc/apt/sources.list.d/debian.sources
-RUN apt-get update \
+RUN apt-get update --error-on=any \
     && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends ca-certificates curl git openssl python3 \
     && rm -rf /var/lib/apt/lists/* \
@@ -22,7 +23,7 @@ CMD ["/bin/bash"]
 
 FROM base AS rust-agent
 USER root
-RUN apt-get update \
+RUN apt-get update --error-on=any \
     && apt-get install -y --no-install-recommends build-essential libssl-dev pkg-config \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=rust /usr/local/rustup /usr/local/rustup
@@ -65,17 +66,17 @@ FROM base AS frontend
 USER root
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright/browsers NODE_PATH=/opt/playwright ASTRO_TELEMETRY_DISABLED=1
 RUN set -eu; \
-    apt-get update; \
+    apt-get update --error-on=any; \
     apt-get install -y --no-install-recommends xz-utils; \
     rm -rf /var/lib/apt/lists/*; \
     curl -fsSL --retry 3 -o /tmp/node.tar.xz https://nodejs.org/dist/v24.22.3/node-v24.22.3-linux-x64.tar.xz; \
     echo '4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb  /tmp/node.tar.xz' \
         | sha256sum -c -; \
-    tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 --no-same-owner; \
+    tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 --no-same-owner \
+        --exclude='*/bin/corepack' --exclude='*/lib/node_modules/corepack' --exclude='*/lib/node_modules/npm'; \
     rm /tmp/node.tar.xz; \
     curl -fsSL --retry 3 -o /tmp/npm.tgz https://registry.npmjs.org/npm/-/npm-11.21.3.tgz; \
     echo 'ee5fc68e724c4bdba38db9d96d9c661d4e736e4be7001ae44d2fbbaa52159514  /tmp/npm.tgz' | sha256sum -c -; \
-    rm -rf /usr/local/lib/node_modules/npm; \
     install -d /usr/local/lib/node_modules/npm; \
     tar -xzf /tmp/npm.tgz -C /usr/local/lib/node_modules/npm --strip-components=1 --no-same-owner; \
     rm /tmp/npm.tgz; \
