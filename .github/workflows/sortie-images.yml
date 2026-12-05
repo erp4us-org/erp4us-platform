@@ -1,0 +1,207 @@
+name: Sortie development images
+on:
+  pull_request:
+    paths:
+      - .github/workflows/sortie-images.yml
+      - infrastructure/sortie/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sortie-images-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  smoke:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    permissions:
+      contents: read
+      packages: read
+      attestations: read
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [base, backend, frontend, sdk, platform]
+    env:
+      IMAGE: sortie-${{ matrix.image }}:check
+      VARIANT: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: matrix.image == 'backend' || github.event_name == 'workflow_dispatch'
+        with:
+          repository: erp4us-org/erp4us
+          ref: 98fd25239bc1ccca49e5798a1162d5b804ea2cc4
+          path: .inputs/backend
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: matrix.image == 'sdk'
+        with:
+          repository: erp4us-org/erp4us-sdk
+          ref: b8f1f45e00a50b940be25dce859513b65331630f
+          path: .inputs/sdk
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: matrix.image == 'frontend'
+        with:
+          repository: erp4us-org/erp4us-ui
+          ref: 27371f5a45aebc9d4c5ad3c9ba711f34f2977ffc
+          path: .inputs/ui
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: matrix.image == 'frontend'
+        with:
+          repository: erp4us-org/erp4us-org.github.io
+          ref: c031c1445a382762fbd28f374c0774d46085d93b
+          path: .inputs/website
+          persist-credentials: false
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
+        if: matrix.image == 'backend'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Verify the upstream Java builder producer
+        if: matrix.image == 'backend'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          builder=ghcr.io/erp4us-org/erp4us-builder-java@sha256:3136b51f2ac5a04861df7bab5b66f74e96ede4481bc082065fa18cec9a765d36
+          grep -Fx "FROM $builder AS java" infrastructure/sortie/Dockerfile
+          gh attestation verify "oci://$builder" --repo erp4us-org/erp4us \
+            --signer-workflow erp4us-org/erp4us/.github/workflows/java-builder.yml \
+            --source-ref refs/heads/main --source-digest 003d1d1d865b5f655993987dcbd449b3d074a3c3 \
+            --cert-oidc-issuer https://token.actions.githubusercontent.com \
+            --predicate-type https://slsa.dev/provenance/v1 --deny-self-hosted-runners
+      - name: Build and verify image defaults
+        run: |
+          docker buildx build --load --platform linux/amd64 --target "$VARIANT" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --tag "$IMAGE" infrastructure/sortie
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}} {{.Config.User}}' "$IMAGE")" \
+            = 'linux/amd64 10001:10001'
+          docker run --rm --network none "$IMAGE" bash -euc '
+            test "$(id -u)" = 10001
+            test -w "$HOME"
+            test -w /workspace
+            test ! -S /var/run/docker.sock
+            git --version
+            python3 --version
+          '
+      - name: Run repository smoke checks in the candidate
+        if: matrix.image != 'base'
+        shell: bash
+        run: |
+          network=()
+          case "$VARIANT" in
+            backend)
+              sh .inputs/backend/infrastructure/builders/java/smoke.sh "$IMAGE"
+              suites=(backend)
+              ;;
+            frontend) suites=(ui website) ;;
+            sdk)
+              suites=(sdk)
+              broker_image=nats:2.12.15-alpine@sha256:b270f5e2428354c0335612694d7dd2fb588148e567a5757fdff325ef9c9332e6
+              grep -Fx "image=$broker_image" .inputs/sdk/tests/integration/messaging.sh
+              broker_network=$(docker network create "sortie-sdk-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT")
+              cleanup() {
+                if [[ -n "${broker:-}" ]]; then docker rm -f "$broker"; fi
+                docker network rm "$broker_network"
+              }
+              trap cleanup EXIT
+              broker=$(docker run -d --network "$broker_network" --network-alias broker "$broker_image" -js -m 8222)
+              for attempt in {1..30}; do
+                if docker exec "$broker" wget -q -O /dev/null 'http://127.0.0.1:8222/healthz?js-enabled-only=true'; then
+                  break
+                fi
+                if [[ "$attempt" == 30 ]]; then docker logs "$broker"; exit 1; fi
+                sleep 1
+              done
+              network=(--network "$broker_network" -e NATS_TEST_URL=nats://broker:4222)
+              ;;
+            platform) suites=(platform) ;;
+          esac
+          for suite in "${suites[@]}"; do
+            checkout="$GITHUB_WORKSPACE/.inputs/$suite"
+            if [[ "$suite" == platform ]]; then checkout="$GITHUB_WORKSPACE"; fi
+            docker run --rm --init --shm-size=1g --user "$(id -u):$(id -g)" -e HOME=/tmp/agent-home \
+              "${network[@]}" \
+              --mount "type=bind,src=$checkout,dst=/workspace" \
+              --mount "type=bind,src=$GITHUB_WORKSPACE/infrastructure/sortie,dst=/smoke,readonly" \
+              "$IMAGE" bash -euc 'mkdir -p "$HOME"; exec bash /smoke/smoke.sh "$@"' -- "$suite"
+          done
+      - name: Scan the exact development image before publication
+        if: github.event_name == 'workflow_dispatch'
+        run: sh .inputs/backend/scripts/scan-preview-identity.sh "$IMAGE" "$RUNNER_TEMP/scan"
+      - name: Export the tested image for the publisher
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          mkdir image-evidence
+          docker image inspect --format '{{.Id}}' "$IMAGE" > image-evidence/image-id
+          docker save "$IMAGE" > image-evidence/image.tar
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: sortie-image-${{ matrix.image }}
+          path: image-evidence/
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    # A maintainer dispatches the reviewed workflow on main; a PR never publishes.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [base, backend, frontend, sdk, platform]
+    env:
+      IMAGE: sortie-${{ matrix.image }}:check
+      PACKAGE: ghcr.io/erp4us-org/erp4us-sortie-${{ matrix.image }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: sortie-image-${{ matrix.image }}
+          path: image-evidence
+      - name: Load the exact smoke-tested image
+        run: |
+          docker load -i image-evidence/image.tar
+          test "$(docker image inspect --format '{{.Id}}' "$IMAGE")" = "$(cat image-evidence/image-id)"
+          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE")" = "$GITHUB_SHA"
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Push and verify the remote digest
+        id: registry
+        shell: bash
+        run: |
+          tag="$PACKAGE:source-$GITHUB_SHA-run-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          docker tag "$IMAGE" "$tag"
+          docker push "$tag"
+          digest=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$tag" | grep -Ex 'sha256:[0-9a-f]{64}')
+          docker pull --platform linux/amd64 "$PACKAGE@$digest"
+          test "$(docker image inspect --format '{{.Id}}' "$PACKAGE@$digest")" = "$(cat image-evidence/image-id)"
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+          printf 'Tag: %s\n\nDigest: %s@%s\n' "$tag" "$PACKAGE" "$digest" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-name: ${{ env.PACKAGE }}
+          subject-digest: ${{ steps.registry.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
