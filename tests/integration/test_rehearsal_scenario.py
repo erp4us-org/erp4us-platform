@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -16,12 +17,14 @@ class RehearsalScenarioTests(unittest.TestCase):
         work = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.inventory = work / "scenario.json"
         self.scenario = json.loads((REHEARSAL / "scenario-v1.json").read_text(encoding="utf-8"))
+        runtime = (REHEARSAL / "runtime.sh").read_text(encoding="utf-8")
+        runtime_pins = dict(re.findall(r"^(backend|ui)_revision=([a-f0-9]{40})$", runtime, re.MULTILINE))
         backend = work / "backend"
         ui = work / "ui"
         self.command = [
             sys.executable, str(REHEARSAL / "validate_scenario.py"), str(self.inventory),
-            str(backend), self.scenario["backend"]["revision"],
-            str(ui), self.scenario["ui"]["revision"],
+            str(backend), runtime_pins["backend"],
+            str(ui), runtime_pins["ui"],
         ]
         backend_paths = set(self.scenario["backend"]["fixtures"])
         backend_paths.update(seed["source"] for seed in self.scenario["seeds"].values())
@@ -43,6 +46,7 @@ class RehearsalScenarioTests(unittest.TestCase):
         result = self.validate()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("manual_draft [exercised]", result.stdout)
+        self.assertIn("supplier_confirmation_preview [exercised]", result.stdout)
         self.assertIn("delivery [unsupported]", result.stdout)
 
     def test_rejects_mismatched_backend_or_ui_pin(self):
@@ -60,6 +64,7 @@ class RehearsalScenarioTests(unittest.TestCase):
         for root, path in (
             (self.backend, self.scenario["seeds"]["inventory-seed"]["source"]),
             (self.backend, "tests/integration/procurement_manual_preview.py"),
+            (self.backend, "tests/integration/procurement_supplier_confirmation.py"),
             (self.ui, "tests/diagnostics-observer.spec.ts"),
         ):
             with self.subTest(path=path):

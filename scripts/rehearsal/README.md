@@ -29,6 +29,17 @@ draft, and the same draft reloads after a Procurement restart. They cover
 permission and scope denials and verify that a manual draft has no planned
 proposal or purchase order, even after an explicit issuance attempt.
 
+With the budget approval and purchase issuance flags enabled, the same
+`material_plan.py` run reaches `procurement_issuance.py` through
+`procurement_handoff.py` and `procurement_terms.py`. After explicit issuance,
+the issuance test calls `procurement_supplier_confirmation.py` with the
+synthetic supplier, purchase order and line identifiers from the issued batch.
+The owner fixture checks the proposed EA quantity and delivery date, a
+quantity difference, permission and scope denials, unmatched references,
+ambiguous input and invalid dates or requests. It rereads the issued batch
+and verifies that it stayed unchanged. This stage covers preview only; the
+rehearsal does not apply a supplier confirmation.
+
 The observer and live diagnostic browser checks use the pinned UI. After
 shutting down the cross-service stack, the runner reuses the pinned Master Data
 build for a separate `erpctl` signed installation proof with disposable keys.
