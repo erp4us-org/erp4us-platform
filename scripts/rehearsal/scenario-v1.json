@@ -10,10 +10,11 @@
     ]
   },
   "ui": {
-    "revision": "d3b5a1083785571715d729001871fe0c6ec694a9",
+    "revision": "27371f5a45aebc9d4c5ad3c9ba711f34f2977ffc",
     "fixtures": [
       "package-lock.json",
-      "tests/diagnostics-observer.spec.ts"
+      "tests/diagnostics-observer.spec.ts",
+      "tests/manual-purchase-live.spec.ts"
     ]
   },
   "seeds": {
@@ -69,7 +70,7 @@
     },
     "manual_draft": {
       "status": "exercised",
-      "scope": "Read-only preview, separate draft save, restart/reload, scoped denials and no purchase issuance.",
+      "scope": "English and German browser previews leave no draft; explicit save stores a nonbinding draft that can be reopened, with a wrong-organization read denied. Owner checks cover permission and scope denials, restart/reload and no purchase issuance.",
       "backend_tests": [
         "tests/integration/material_plan.py",
         "tests/integration/procurement_handoff.py",

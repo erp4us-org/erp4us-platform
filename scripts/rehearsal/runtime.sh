@@ -15,10 +15,11 @@ esac
 
 platform=$(cd -- "$(dirname -- "$0")/../.." && pwd)
 backend_revision=e1fb71341c6a00cd9951e82f03364633de3108c0
-ui_revision=d3b5a1083785571715d729001871fe0c6ec694a9
+ui_revision=27371f5a45aebc9d4c5ad3c9ba711f34f2977ffc
 work=$(mktemp -d)
 backend="$work/backend"
-ui="$work/ui"
+# The UI's live purchase test resolves the backend identity fixture from cwd: '..'.
+ui="$backend/ui-candidate"
 model="$work/model"
 images=()
 stack_started=false
@@ -103,21 +104,21 @@ set -a
 source "$ERP4US_ENV_FILE"
 set +a
 
-# Hold all seven loopback sockets until the allocation is complete so the
-# separate Master Data restore gets a different port from the source stack.
+# Hold the loopback sockets until allocation is complete so the browser server
+# and the separate Master Data restore get distinct ports from the source stack.
 ports=$(python3 - <<'PY'
 from contextlib import ExitStack
 import socket
 
 with ExitStack() as stack:
-    listeners = [stack.enter_context(socket.socket()) for _ in range(7)]
+    listeners = [stack.enter_context(socket.socket()) for _ in range(8)]
     for listener in listeners:
         listener.bind(("127.0.0.1", 0))
     print(*(listener.getsockname()[1] for listener in listeners))
 PY
 )
 read -r ERP4US_PORT ERP4US_RESTORE_PORT ERP4US_MANUFACTURING_PORT \
-    ERP4US_DIAGNOSTICS_PORT ERP4US_SALES_PORT ERP4US_INVENTORY_PORT ERP4US_PROCUREMENT_PORT <<< "$ports"
+    ERP4US_DIAGNOSTICS_PORT ERP4US_SALES_PORT ERP4US_INVENTORY_PORT ERP4US_PROCUREMENT_PORT ui_port <<< "$ports"
 export ERP4US_PORT ERP4US_RESTORE_PORT ERP4US_MANUFACTURING_PORT \
     ERP4US_DIAGNOSTICS_PORT ERP4US_SALES_PORT ERP4US_INVENTORY_PORT ERP4US_PROCUREMENT_PORT
 
@@ -190,6 +191,10 @@ docker compose "${procurement[@]}" up --no-build -d inventory-plan-relay procure
 ERP4US_PROCUREMENT_E2E=1 ERP4US_PURCHASE_TERMS_E2E=1 ERP4US_PIPELINE_DIAGNOSTICS_E2E=1 \
     ERP4US_BUDGET_APPROVAL_E2E=1 ERP4US_PURCHASE_ISSUANCE_E2E=1 \
     python3 "$integration/material_plan.py"
+
+# Use the existing owner ports and the same disposable issuer as the HTTP proofs.
+CI=1 ERP4US_REAL_OIDC_E2E=0 ERP4US_MANUAL_DRAFT_E2E=1 ERP4US_PLAYWRIGHT_FIXTURE_PORT="$ui_port" \
+    npm --prefix "$ui" run test:e2e -- --workers=1 --trace=off tests/manual-purchase-live.spec.ts
 
 # Reuse the exact pinned Master Data build for the separate signed install proof.
 # Stop the earlier disposable stack before starting the CLI-owned projects.

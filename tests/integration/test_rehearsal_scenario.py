@@ -66,6 +66,7 @@ class RehearsalScenarioTests(unittest.TestCase):
             (self.backend, "tests/integration/procurement_manual_preview.py"),
             (self.backend, "tests/integration/procurement_supplier_confirmation.py"),
             (self.ui, "tests/diagnostics-observer.spec.ts"),
+            (self.ui, "tests/manual-purchase-live.spec.ts"),
         ):
             with self.subTest(path=path):
                 fixture = root / path
