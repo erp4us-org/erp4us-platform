@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""Rehearse the upstream destructive reset on its own disposable hosted runner."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+import time
+
+from material_allocation import checkout
+from reset_preflight import (
+    BACKEND, DOCKER, LABEL, PROJECT, Inventory, Refused, clean_environment,
+    compose_model, preflight,
+)
+
+
+ISSUER = "https://127.0.0.1:9443/realms/erp4us-preview"
+MARKER = "/data/db/.platform-reset-reseed-fixture"
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def run_launcher(backend, env, action, *args, timeout):
+    # Launcher diagnostics may contain private fixture values.
+    result = subprocess.run(
+        ["sh", f"scripts/demo-{action}.sh", *args], cwd=backend, env=env, timeout=timeout,
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    require(result.returncode == 0, f"Pinned demo-{action}.sh failed (exit {result.returncode})")
+
+
+def smoke(backend, env):
+    curl = ["curl", "-fsS", "--noproxy", "*", "--max-time", "5"]
+    # Readiness is bounded even when an owner has not started listening yet.
+    for port in (8080, 8090, 8092):
+        subprocess.run(
+            [*curl, "--retry", "12", "--retry-connrefused", "--retry-max-time", "45",
+             "-o", os.devnull, f"http://127.0.0.1:{port}/health/ready"],
+            env=env, check=True, timeout=55,
+        )
+    discovery = json.loads(subprocess.check_output(
+        [*curl, "--cacert", str(backend / ".erp4us-preview/provider/localhost.crt"),
+         f"{ISSUER}/.well-known/openid-configuration"],
+        env=env, timeout=10,
+    ))
+    browser = json.loads((backend / "ui/public/demo-oidc.json").read_text())
+    expected = {"issuer": ISSUER, "clientId": "erp4us-workspace"}
+    require(browser == expected and discovery["issuer"] == ISSUER, "Unexpected default Preview realm or browser config")
+
+
+def require_denied(backend, project, reason):
+    try:
+        preflight(backend, project, "default")
+    except Refused as error:
+        require(reason in str(error), f"Preflight refused for the wrong reason: {error}")
+    else:
+        raise RuntimeError("Preflight incorrectly accepted an unsafe target")
+
+
+def require_empty(inventory):
+    require(not inventory.docker("ps", "--all", "--quiet").strip(), "The disposable daemon has containers")
+    require(not inventory.docker("volume", "ls", "--quiet").strip(), "The disposable daemon has volumes")
+    require(not inventory.docker("network", "ls", "--quiet", "--filter", f"label={LABEL}project={PROJECT}").strip(),
+            "The Preview project already has a network")
+
+
+def rehearse(backend, env):
+    inventory = Inventory(backend, env)
+    require_empty(inventory)
+    mongo_image = compose_model(backend, env)["services"]["mongo"]["image"]
+    for cycle in (1, 2):
+        start = time.monotonic()
+        run_launcher(backend, env, "start", timeout=2400)
+        smoke(backend, env)
+        preflight(backend, PROJECT, "default")
+        require_denied(backend, PROJECT + "-wrong", "select project")
+
+        mongo = f"{PROJECT}-mongo-1"
+        # Test for the absence of a persistent synthetic artifact without reading
+        # database data or credentials.
+        inventory.docker("exec", mongo, "test", "!", "-e", MARKER)
+        inventory.docker("exec", mongo, "touch", MARKER)
+        inventory.docker("exec", mongo, "test", "-f", MARKER)
+        print(f"Cycle {cycle}: pinned seed jobs, owner readiness and default OIDC smoke passed "
+              f"({time.monotonic() - start:.0f}s including build)", flush=True)
+
+        foreign = inventory.docker(
+            "create", "--mount", f"type=volume,source={PROJECT}_mongo-data,target=/data/db",
+            mongo_image, "true",
+        ).strip()
+        try:
+            require_denied(backend, PROJECT, "foreign container attachment")
+            inventory.docker("exec", mongo, "test", "-f", MARKER)
+        finally:
+            inventory.docker("rm", "--volumes", foreign)
+        preflight(backend, PROJECT, "default")
+        run_launcher(backend, env, "reset", "--discard-preview-data", timeout=180)
+        require_empty(inventory)
+        require(not (backend / ".erp4us-preview").exists(), "Reset left active identity files")
+        require(not (backend / "ui/public/demo-oidc.json").exists(), "Reset left the old browser config")
+        require(len(list(backend.glob(".erp4us-preview-archive-*/identity"))) == cycle,
+                "Reset did not archive this cycle's private identity")
+        print(f"Cycle {cycle}: wrong project and shared volume refused; Preview stores removed", flush=True)
+
+
+def main():
+    require(os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted",
+            "Run only in the dedicated GitHub-hosted reset/reseed job")
+    with TemporaryDirectory(prefix="erp4us-reset-") as directory:
+        work = Path(directory).resolve()
+        backend = checkout(work, "erp4us", BACKEND)
+        env = dict(clean_environment(), DOCKER_HOST=DOCKER[-1], DOCKER_CONFIG=str(work / "docker"),
+                   COMPOSE_PARALLEL_LIMIT="2")
+        rehearse(backend, env)
+
+
+if __name__ == "__main__":
+    main()

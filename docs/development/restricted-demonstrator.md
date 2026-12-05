@@ -67,6 +67,8 @@ set -e
 umask 077
 demo=$(mktemp -d "${TMPDIR:-/tmp}/erp4us-operator.XXXXXX")
 cd "$demo"
+# Keep the root private; source bind mounts must be readable by container users.
+umask 022
 
 checkout() {
     git init -q "$1"
@@ -177,9 +179,23 @@ round trip if used; the hosted jobs did not exercise an SSH tunnel.
 
 1. Sign out and close the disposable browser profile, stop SSH forwarding (if
    used) and stop Angular with Ctrl-C.
-2. Keep the Compose containers present for the read-only reset preflight.
-   The project name alone is not proof of ownership: the launcher uses a
-   fixed name, and a Docker volume can also be attached to another project.
+2. Keep the Compose containers present and run the read-only preflight from
+   the Platform checkout, using the same Backend checkout as the launcher:
+
+   ```sh
+   python3 scripts/rehearsal/reset_preflight.py --backend "$demo/erp4us" \
+       --project erp4us-preview --profile default
+   ```
+
+   `default` means no active Compose profiles; the upstream launcher runs the
+   seed jobs explicitly. The tool uses the local Unix socket and fixed,
+   revision-checked Compose overlays. It checks project, working directory,
+   overlays, service mounts and actual Engine ownership of the MongoDB,
+   JetStream and Keycloak named volumes. It refuses detached or extra project
+   volumes, custom/external stores, unexpected mounts and foreign attachments
+   (including stopped containers). It does not read the generated env file or
+   credentials. A refusal is a stop condition; after `down` there are no
+   containers to corroborate volume ownership.
 3. From the same Backend checkout and with the `preview` function above,
     run `preview down`. This preserves volumes and the private workspace. To
     resume, rerun the launcher and UI with the same configuration.
@@ -188,6 +204,13 @@ The operator preflight does not authorize deletion. A check of the current
 Docker state cannot prevent another process changing ownership or configuration
 between that check and the upstream reset. Use a fresh disposable daemon and
 workspace for a clean dataset; never use global Docker prune.
+
+The [hosted reset rehearsal](../../scripts/rehearsal/README.md#restricted-source-reset-and-reseed)
+exercises the upstream reset on a fresh isolated runner. For an operator
+reset on a retained host, exclusive lifecycle control and an independent
+registration tying the disposable deployment and dataset to that host remain
+unqualified. The rehearsal does not install a timer or qualify SSH/browser
+acceptance, visitor isolation or `erpctl` update.
 
 For the operator record, measure checkout-to-ready and launcher-to-ready
 separately where possible, noting cold or reused build cache. Record disk
@@ -216,7 +239,7 @@ The development toolchain images and the hosted test images likewise do not
 constitute a platform distribution.
 
 - [ ] Operator: record the pinned local start, loopback bindings, browser
-  acceptance and denial, stop and clean reseed. If a separate host is reviewed,
+  acceptance and denial, read-only reset preflight and stop. If a separate host is reviewed,
   repeat through the SSH forward and measure its resources under the actual
   demo workload. Hosting acceptance stays with [Backend #155](https://github.com/erp4us-org/erp4us/issues/155).
 - [ ] Distribution owners: qualify a complete clean-host install with
