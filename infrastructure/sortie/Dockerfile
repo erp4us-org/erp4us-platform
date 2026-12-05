@@ -3,6 +3,35 @@ FROM rust:1.100.0-bookworm@sha256:ade39a710ef85f3506cffcfec3e8a24ba090badef1dff2
 RUN rustup component add --toolchain 1.100.0 rustfmt clippy
 FROM docker:29.10.1-cli@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25 AS docker-cli
 
+FROM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS platform-plugins
+ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=mod \
+    GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org
+
+# Rebuild the official release sources until published binaries include the
+# go-archive (Buildx) and x/net (Compose) security updates.
+WORKDIR /src/buildx
+RUN set -eu; \
+    revision=334b63fe2bb0f0e89a8fd067704a0d113f57ec25; \
+    curl -fsSL --retry 3 "https://codeload.github.com/docker/buildx/tar.gz/$revision" -o /tmp/buildx.tgz; \
+    echo '86db4fecb0ca6ebddfbc00a28de2b922c11777168262d87687ad4d89b4d72cb4  /tmp/buildx.tgz' | sha256sum -c -; \
+    tar -xzf /tmp/buildx.tgz --strip-components=1 --no-same-owner; \
+    go get github.com/moby/go-archive@v0.3.3; \
+    go build -trimpath -ldflags "-s -w -X github.com/docker/buildx/version.Version=v0.39.1+erp4us.1 \
+        -X github.com/docker/buildx/version.Revision=$revision -X github.com/docker/buildx/version.Package=github.com/docker/buildx" \
+        -o /out/bin/docker-buildx ./cmd/buildx; \
+    install -Dm0644 LICENSE /out/licenses/docker-buildx/LICENSE
+
+WORKDIR /src/compose
+RUN set -eu; \
+    revision=60046ef6022f64924562cb01806aaee0353ea5a1; \
+    curl -fsSL --retry 3 "https://codeload.github.com/docker/compose/tar.gz/$revision" -o /tmp/compose.tgz; \
+    echo '186a0cd4ba95a5a9b98f4768d86d3ea29b9e8d96ec09df0eec50f4bf6be8deaf  /tmp/compose.tgz' | sha256sum -c -; \
+    tar -xzf /tmp/compose.tgz --strip-components=1 --no-same-owner; \
+    go get golang.org/x/net@v0.62.0; \
+    make build VERSION=v5.8.1+erp4us.1 DESTDIR=/out/bin; \
+    install -Dm0644 LICENSE /out/licenses/docker-compose/LICENSE; \
+    install -Dm0644 NOTICE /out/licenses/docker-compose/NOTICE
+
 FROM debian:13.8-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS base
 COPY debian.sources /etc/apt/sources.list.d/debian.sources
 COPY debian-snapshot.sha256 /etc/apt/debian-snapshot.sha256
@@ -52,17 +81,9 @@ RUN set -eu; \
 USER 10001:10001
 
 FROM rust-agent AS platform
-USER root
 COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
-COPY --from=docker-cli /usr/local/libexec/docker/cli-plugins/docker-buildx /usr/local/libexec/docker/cli-plugins/docker-buildx
-RUN set -eu; \
-    curl -fsSL --retry 3 -o /tmp/docker-compose \
-        https://github.com/docker/compose/releases/download/v5.8.1/docker-compose-linux-x86_64; \
-    echo 'cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359  /tmp/docker-compose' \
-        | sha256sum -c -; \
-    install -m 0755 /tmp/docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose; \
-    rm /tmp/docker-compose
-USER 10001:10001
+COPY --from=platform-plugins /out/bin/ /usr/local/libexec/docker/cli-plugins/
+COPY --from=platform-plugins /out/licenses/ /usr/local/share/licenses/
 
 FROM base AS frontend
 USER root

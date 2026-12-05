@@ -95,8 +95,10 @@ jobs:
             git --version
             python3 --version
           '
+      - name: Scan the exact development image
+        run: sh .inputs/backend/scripts/scan-preview-identity.sh "$IMAGE" "$RUNNER_TEMP/scan"
       - name: Run repository smoke checks in the candidate
-        if: matrix.image != 'base'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.image != 'base' }}
         shell: bash
         run: |
           network=()
@@ -137,9 +139,6 @@ jobs:
               --mount "type=bind,src=$GITHUB_WORKSPACE/infrastructure/sortie,dst=/smoke,readonly" \
               "$IMAGE" bash -euc 'mkdir -p "$HOME"; exec bash /smoke/smoke.sh "$@"' -- "$suite"
           done
-      - name: Scan the exact development image
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: sh .inputs/backend/scripts/scan-preview-identity.sh "$IMAGE" "$RUNNER_TEMP/scan"
       - name: Export the tested image for the publisher
         if: github.event_name == 'workflow_dispatch'
         run: |

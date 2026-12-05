@@ -10,9 +10,9 @@ existing checkout, independent of editor or automation framework.
 | --- | --- | --- |
 | `base` | Digest-pinned Debian 13.8 slim, Python 3.13, Git, Bash, curl and OpenSSL | Image architecture, UID, writable home/workspace and no default Docker socket; Git and Python start |
 | `backend` | The [attested Java/Maven CI builder](https://github.com/erp4us-org/erp4us/actions/runs/47127995878), digest `sha256:3136b51f2ac5a04861df7bab5b66f74e96ede4481bc082065fa18cec9a765d36` (Temurin 21.0.13.1+2, Maven 3.9.16 with the upstream Guava fix); reuse the backend service builds' pinned Rust 1.100.0 image with rustfmt and Clippy | Upstream Java/Maven smoke including offline Maven validation, `scripts/quality/check.sh --rust` |
-| `frontend` | Node 24.22.3 from both `.nvmrc` files with checksummed npm 11.21.3; UI locks Playwright 1.65.1 and supplies Chromium's revision; `npm ci` supplies Angular, Astro and Prettier from each checkout | UI format, lint, test typing, build and browser fixtures; website format, lint, unit tests, Astro check, fixture build, links and Chromium playback of both recordings in English and German |
+| `frontend` | Node 24.22.3 from both `.nvmrc` files with checksummed npm 11.21.3 and its compatible tar 7.5.24 update; UI locks Playwright 1.65.1 and supplies Chromium's revision; `npm ci` supplies Angular, Astro and Prettier from each checkout | UI format, lint, test typing, build and browser fixtures; website format, lint, unit tests, Astro check, fixture build, links and Chromium playback of both recordings in English and German |
 | `sdk` | Same Rust 1.100.0 per SDK `rust-toolchain.toml`; Python with checksummed uv 0.13.13 for the disposable contract-test environment; Docker CLI for the repo's opt-in local broker harness | Locked resolution, format, Clippy, tests, real isolated JetStream and Python contract checks |
-| `platform` | Same Rust 1.100.0 per Platform `rust-toolchain.toml`, Docker CLI 29.10.1 and Buildx 0.39.1 from the same official image, checksummed Compose v5.8.1; Python and OpenSSL for integration tooling | Platform CI's locked Rust checks, offline signing, both Compose syntax checks and Python fixture tests |
+| `platform` | Same Rust 1.100.0 per Platform `rust-toolchain.toml`, official Docker CLI 29.10.1, Buildx 0.39.1 and Compose v5.8.1 rebuilt from checksummed upstream source; Python and OpenSSL for integration tooling | Platform CI's locked Rust checks, offline signing, both Compose syntax checks and Python fixture tests |
 
 The backend's other OCI images are product/runtime artifacts or intermediate
 service build stages. Preview Keycloak is a runtime fixture, not a toolchain.
@@ -23,9 +23,15 @@ in the [workflow](../../.github/workflows/sortie-images.yml). Platform uses
 the candidate tree itself. Playwright's installer fetches its pinned browser
 revision; the package bytes are verified against the UI lockfile. Debian
 upgrades and installs use the same signed dated snapshot for all targets.
+APT validates the archive signatures and the build checksums the three
+signed metadata files before installing packages, including over HTTP.
 The shared base installs the common tools; only the Rust variants install
 native build tools. Source revision and dependency pins define the toolchain;
 use the published digest when the exact image bytes matter.
+
+The Platform plugins use Go 1.27.4 and update `github.com/moby/go-archive`
+in Buildx and `golang.org/x/net` in Compose. Return to official binaries
+when compatible releases include the fixes and pass the same checks.
 
 The smoke check is intentionally scoped to the image. Existing required CI,
 including the full [Platform runtime rehearsal](../../scripts/rehearsal/README.md)
@@ -81,6 +87,31 @@ and isolated from other trust contexts. Invalidate on toolchain, architecture
 or lockfile changes. Cache downloads only; never share credentials, `.env`,
 `node_modules` or build outputs between repositories. Refresh image and
 dependency pins via the existing [maintenance policy](https://github.com/erp4us-org/.github/blob/main/docs/dependency-maintenance.md).
+
+## Vulnerability evidence
+
+The [failed publication run](https://github.com/erp4us-org/erp4us-platform/actions/runs/47532076707)
+reported available fixes in Debian PAM, Python tooling, npm and the Docker
+tools. The slimmer Debian base uses distribution Python and leaves pip and
+its bundled dependencies out of the images. The SDK creates its disposable
+contract-test environment with uv.
+
+The `frontend` candidate still depends on npm's tar 7 API. Some findings
+have fixes only on the incompatible tar 8 line. Track the supported
+upgrade through [npm/cli#10404](https://github.com/npm/cli/issues/10404);
+these findings remain publication blockers under the exact-image gate.
+
+Findings with no fixed version are separate from those blockers. The scan
+table for each candidate records them with an empty **Fixed Version** field.
+For example, the [first Trixie base scan](https://github.com/erp4us-org/erp4us-platform/actions/runs/47537315323/job/145727527824)
+reported 91 HIGH findings with no fixed version and no CRITICAL findings.
+Examples from that candidate run include Git CVE-2026-105437 in the base,
+Linux headers CVE-2026-139281 in the Rust variants, and libxml2
+CVE-2026-6653 in the browser variant. See the candidate scan tables for
+the full inventory and check the new scan when reviewing an updated pin.
+Use scoped, disposable checkouts and test data for these development tools.
+The Platform maintainer reviews the outstanding findings when refreshing
+the pins, and again before publication.
 
 ## Running tests from an existing checkout
 
