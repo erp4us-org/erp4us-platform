@@ -25,8 +25,8 @@ case "$variant" in
             : "${NATS_TEST_URL:?isolated SDK smoke broker required}"
             docker --version
             cargo test --locked --workspace --test broker -- --ignored
-            python3 -m venv "$HOME/contracts"
-            "$HOME/contracts/bin/pip" install -r tests/contracts/requirements.txt
+            uv venv --python /usr/bin/python3 "$HOME/contracts"
+            uv pip install --python "$HOME/contracts/bin/python" -r tests/contracts/requirements.txt
             "$HOME/contracts/bin/python" tests/contracts/check.py
             "$HOME/contracts/bin/python" -B tests/contracts/test_article_reader.py -v
         else
