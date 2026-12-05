@@ -22,24 +22,21 @@ and the [restricted demonstrator's Backend pin](../../docs/development/restricte
 use the same Keycloak `26.8.2` source (`e514445f9dcdabc5bdcf67cab56c1e49655de067`)
 with Guava `33.8.0-jre` as [Platform's source recipe](../preview-identity/Dockerfile).
 The Backend realm generator leaves the login theme unset and uses its own
-public S256 client and exact UI callback. The rehearsal below uses the
-[Backend's existing amd64 image pin](https://github.com/erp4us-org/erp4us/blob/84e961df58de69b873a94ce130df63568457efd0/infrastructure/preview-identity-image.json),
-not the historical unpatched upstream image. Image qualification remains in
+public S256 client and exact UI callback. The rehearsal builds the existing
+Platform source recipe and starts the exact local image it built. The
+[Backend's published amd64 digest](https://github.com/erp4us-org/erp4us/blob/84e961df58de69b873a94ce130df63568457efd0/infrastructure/preview-identity-image.json)
+requires registry access; the source rehearsal needs no registry login and
+provides no evidence about the published artifact. Image qualification remains in
 [Backend #121](https://github.com/erp4us-org/erp4us/issues/121).
 
 ## Disposable browser rehearsal
 
 On a dedicated Linux amd64 development host, use Docker Engine 28+ with an
-isolated local daemon, Node `24.22.3`, Python 3, OpenSSL and the Playwright
-Chromium system dependencies. Run from the Platform checkout root:
+isolated local daemon and space for the Keycloak source build, Node
+`24.22.3`, Python 3, OpenSSL and the Playwright Chromium system dependencies.
+Run from the Platform checkout root:
 
 ```sh
-image=$(sh tests/integration/keycloak-theme.sh --print-image)
-gh attestation verify "oci://$image" --repo erp4us-org/erp4us \
-  --signer-workflow erp4us-org/erp4us/.github/workflows/publish-preview-identity.yml \
-  --source-ref refs/heads/main --source-digest 014ce2eae7cfba52aae415027e45597f6591be14 \
-  --predicate-type https://slsa.dev/provenance/v1 --deny-self-hosted-runners
-docker pull --platform linux/amd64 "$image"
 (cd tests/integration/keycloak-theme && npm ci && npx --no-install playwright install chromium)
 sh tests/integration/keycloak-theme.sh
 ```
@@ -48,9 +45,10 @@ The script starts a fresh `theme-check` realm at `127.0.0.1:29443`, with a
 test callback at `127.0.0.1:29444`. Set `ERP4US_THEME_PORT` and
 `ERP4US_THEME_CALLBACK_PORT` to use other free ports. The run uses generated
 synthetic passwords and a disposable TLS certificate; it removes its own
-container, anonymous volumes and fixture files. Only the test browser
-accepts the disposable certificate. It never uses the demonstrator's
-project, realm, accounts, volumes or routes.
+container, anonymous volumes, temporary image tag and fixture files. Docker
+may retain its build cache. Only the test browser accepts the disposable
+certificate. It never uses the demonstrator's project, realm, accounts,
+volumes or routes.
 
 The browser cases check desktop English sign-in and local assets, rejected
 credentials and successful S256 authorization-code redirect with matching

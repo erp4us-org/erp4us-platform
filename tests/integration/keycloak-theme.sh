@@ -6,13 +6,6 @@ root=$(CDPATH='' cd "$(dirname "$0")/../.." && pwd)
 theme="$root/infrastructure/keycloak/themes/erp4us-v1"
 browser="$root/tests/integration/keycloak-theme"
 
-# Backend's published amd64 Preview candidate (Keycloak 26.8.2, patched Guava).
-image=ghcr.io/erp4us-org/preview-keycloak@sha256:6516ee25d7eb95cc6eaf222eace815333314d8f52ddae74fcbcaf7d6d1cd9520
-case "$#:${1-}" in
-    0:) ;;
-    1:--print-image) printf '%s\n' "$image"; exit ;;
-    *) echo "Usage: $0 [--print-image]" >&2; exit 2 ;;
-esac
 port=${ERP4US_THEME_PORT:-29443}
 callback_port=${ERP4US_THEME_CALLBACK_PORT:-29444}
 for candidate in "$port" "$callback_port"; do
@@ -29,13 +22,16 @@ if [ ! -x "$browser/node_modules/.bin/playwright" ]; then
     echo 'Install the locked browser dependencies first (see infrastructure/keycloak/README.md).' >&2
     exit 1
 fi
-docker image inspect "$image" >/dev/null
 origin="https://127.0.0.1:$port"
 fixture=$(mktemp -d "${TMPDIR:-/tmp}/erp4us-theme.XXXXXX")
+image="erp4us-theme-rehearsal:${fixture##*.}"
 cleanup() {
     status=$?
     if [ -s "$fixture/container.cid" ]; then
         docker rm -fv "$(cat "$fixture/container.cid")" >/dev/null || status=1
+    fi
+    if docker image inspect "$image" >/dev/null 2>&1; then
+        docker image rm "$image" >/dev/null || status=1
     fi
     rm -f "$fixture/container.cid" "$fixture/tls.crt" "$fixture/tls.key" \
         "$fixture/theme-check-realm.json" || status=1
@@ -45,6 +41,8 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+docker build --platform linux/amd64 --tag "$image" "$root/infrastructure/preview-identity"
+image_id=$(docker image inspect --format '{{.Id}}' "$image")
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=127.0.0.1' \
     -addext 'subjectAltName=IP:127.0.0.1' -keyout "$fixture/tls.key" -out "$fixture/tls.crt" 2>/dev/null
 
@@ -93,7 +91,7 @@ docker run -d --pull never --platform linux/amd64 --cidfile "$fixture/container.
     --mount "type=bind,src=$fixture/tls.crt,dst=/opt/keycloak/theme-check.crt,readonly" \
     --mount "type=bind,src=$fixture/tls.key,dst=/opt/keycloak/theme-check.key,readonly" \
     --mount "type=bind,src=$fixture/theme-check-realm.json,dst=/opt/keycloak/data/import/theme-check-realm.json,readonly" \
-    "$image" start-dev --import-realm --hostname="$origin" --http-enabled=false \
+    "$image_id" start-dev --import-realm --hostname="$origin" --http-enabled=false \
     --https-certificate-file=/opt/keycloak/theme-check.crt \
     --https-certificate-key-file=/opt/keycloak/theme-check.key >/dev/null
 

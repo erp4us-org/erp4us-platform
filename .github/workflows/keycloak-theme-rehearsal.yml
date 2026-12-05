@@ -4,6 +4,7 @@ on:
     paths:
       - .github/workflows/keycloak-theme-rehearsal.yml
       - infrastructure/keycloak/**
+      - infrastructure/preview-identity/**
       - tests/integration/keycloak-theme.sh
       - tests/integration/keycloak-theme/**
 
@@ -13,7 +14,7 @@ permissions:
 jobs:
   keycloak-theme:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -22,21 +23,6 @@ jobs:
         with:
           node-version: '24.22.3'
           package-manager-cache: false
-      - name: Read the disposable provider pin
-        id: provider
-        run: |
-          image=$(sh tests/integration/keycloak-theme.sh --print-image)
-          printf 'image=%s\n' "$image" >> "$GITHUB_OUTPUT"
-      - name: Verify and pull the Backend provider
-        env:
-          IMAGE: ${{ steps.provider.outputs.image }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh attestation verify "oci://$IMAGE" --repo erp4us-org/erp4us \
-            --signer-workflow erp4us-org/erp4us/.github/workflows/publish-preview-identity.yml \
-            --source-ref refs/heads/main --source-digest 014ce2eae7cfba52aae415027e45597f6591be14 \
-            --predicate-type https://slsa.dev/provenance/v1 --deny-self-hosted-runners
-          docker pull --platform linux/amd64 "$IMAGE"
       - name: Install locked Playwright dependencies
         working-directory: tests/integration/keycloak-theme
         run: |
