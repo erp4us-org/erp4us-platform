@@ -14,7 +14,7 @@ case "$#:${1:-}" in
 esac
 
 platform=$(cd -- "$(dirname -- "$0")/../.." && pwd)
-backend_revision=e1fb71341c6a00cd9951e82f03364633de3108c0
+backend_revision=7b3542da1d2e4398f72553a64c78e19e5a080a42
 ui_revision=27371f5a45aebc9d4c5ad3c9ba711f34f2977ffc
 work=$(mktemp -d)
 backend="$work/backend"
@@ -186,7 +186,8 @@ python3 "$integration/sales_inventory.py"
 
 # The terms flag also runs the manual draft and preview suites. With budget
 # approval and issuance enabled, procurement_terms.py runs procurement_issuance.py,
-# which exercises the supplier confirmation preview against the issued batch.
+# which exercises supplier confirmation preview and explicit date application,
+# including replay after Procurement restarts.
 docker compose "${procurement[@]}" up --no-build -d inventory-plan-relay procurement procurement-worker
 ERP4US_PROCUREMENT_E2E=1 ERP4US_PURCHASE_TERMS_E2E=1 ERP4US_PIPELINE_DIAGNOSTICS_E2E=1 \
     ERP4US_BUDGET_APPROVAL_E2E=1 ERP4US_PURCHASE_ISSUANCE_E2E=1 \
