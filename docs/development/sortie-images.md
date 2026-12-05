@@ -1,18 +1,18 @@
-# Sortie development and test images
+# Development and test images
 
 This is the candidate workflow for [Platform #25](https://github.com/erp4us-org/erp4us-platform/issues/25).
-It provides Linux amd64 development toolchains. ERP4US product images, releases,
-deployments and runner adoption have their own approval paths.
+It provides Linux amd64 toolchains for running repository checks from an
+existing checkout, independent of editor or automation framework.
 
 ## Inventory and pins
 
 | Target / GHCR package suffix | Inputs reused | Image smoke checks |
 | --- | --- | --- |
-| `base` | Digest-pinned Python 3.13 Bookworm builder (Git, Bash, curl, OpenSSL and native build tools) | Image architecture, UID, writable home/workspace and no default Docker socket; Git and Python start |
+| `base` | Digest-pinned Debian 13.8 slim, Python 3.13, Git, Bash, curl and OpenSSL | Image architecture, UID, writable home/workspace and no default Docker socket; Git and Python start |
 | `backend` | The [attested Java/Maven CI builder](https://github.com/erp4us-org/erp4us/actions/runs/47127995878), digest `sha256:3136b51f2ac5a04861df7bab5b66f74e96ede4481bc082065fa18cec9a765d36` (Temurin 21.0.13.1+2, Maven 3.9.16 with the upstream Guava fix); reuse the backend service builds' pinned Rust 1.100.0 image with rustfmt and Clippy | Upstream Java/Maven smoke including offline Maven validation, `scripts/quality/check.sh --rust` |
-| `frontend` | Node 24.22.3 from both `.nvmrc` files; UI locks Playwright 1.65.1 and supplies Chromium's revision; `npm ci` supplies Angular, Astro and Prettier from each checkout | UI format, lint, test typing, build and browser fixtures; website format, lint, unit tests, Astro check, fixture build, links and Chromium playback of both recordings in English and German |
-| `sdk` | Same Rust 1.100.0 per SDK `rust-toolchain.toml`; Python for contract checks; Docker CLI for the repo's opt-in local broker harness | Locked resolution, format, Clippy, tests, real isolated JetStream and Python contract checks |
-| `platform` | Same Rust 1.100.0 per Platform `rust-toolchain.toml`, Docker CLI 29.5.2 and Buildx 0.34.1 from the same official image, checksummed Compose v2.40.3; Python and OpenSSL for integration tooling | Platform CI's locked Rust checks, offline signing, both Compose syntax checks and Python fixture tests |
+| `frontend` | Node 24.22.3 from both `.nvmrc` files with checksummed npm 11.21.3; UI locks Playwright 1.65.1 and supplies Chromium's revision; `npm ci` supplies Angular, Astro and Prettier from each checkout | UI format, lint, test typing, build and browser fixtures; website format, lint, unit tests, Astro check, fixture build, links and Chromium playback of both recordings in English and German |
+| `sdk` | Same Rust 1.100.0 per SDK `rust-toolchain.toml`; Python with checksummed uv 0.13.13 for the disposable contract-test environment; Docker CLI for the repo's opt-in local broker harness | Locked resolution, format, Clippy, tests, real isolated JetStream and Python contract checks |
+| `platform` | Same Rust 1.100.0 per Platform `rust-toolchain.toml`, Docker CLI 29.10.1 and Buildx 0.39.1 from the same official image, checksummed Compose v5.8.1; Python and OpenSSL for integration tooling | Platform CI's locked Rust checks, offline signing, both Compose syntax checks and Python fixture tests |
 
 The backend's other OCI images are product/runtime artifacts or intermediate
 service build stages. Preview Keycloak is a runtime fixture, not a toolchain.
@@ -21,10 +21,11 @@ setup, and installed Chromium in UI CI. Platform uses hosted Rust and Docker.
 The source revisions that back this inventory and the smoke tests are pinned
 in the [workflow](../../.github/workflows/sortie-images.yml). Platform uses
 the candidate tree itself. Playwright's installer fetches its pinned browser
-revision; the package bytes are verified against the UI lockfile and Debian's
-signed dated snapshot fixes the browser library resolution. Source revision
-and dependency pins define the toolchain; use the published digest when the
-exact image bytes matter.
+revision; the package bytes are verified against the UI lockfile. Debian
+upgrades and installs use the same signed dated snapshot for all targets.
+The shared base installs the common tools; only the Rust variants install
+native build tools. Source revision and dependency pins define the toolchain;
+use the published digest when the exact image bytes matter.
 
 The smoke check is intentionally scoped to the image. Existing required CI,
 including the full [Platform runtime rehearsal](../../scripts/rehearsal/README.md)
@@ -40,8 +41,10 @@ docker buildx build --platform linux/amd64 --load --target platform \
 docker run --rm --network none sortie-platform:check bash -ec 'id; rustc -V; docker compose version'
 ```
 
-The PR workflow uses read-only permissions. Each target is built and checked
-on its own GitHub-hosted VM. The SDK broker uses a disposable Docker network;
+The PR workflow uses read-only permissions. Each target is built, smoke-tested
+and scanned by local image ID on its own GitHub-hosted VM. The same pinned
+upstream gate rejects HIGH and CRITICAL findings with an available fix.
+The SDK broker uses a disposable Docker network;
 the smoke containers do not receive a host daemon socket or GitHub token.
 The backend build uses the workflow's read-only token on the runner to
 pull and verify the upstream Java builder. Its package must grant Platform
@@ -79,11 +82,10 @@ or lockfile changes. Cache downloads only; never share credentials, `.env`,
 `node_modules` or build outputs between repositories. Refresh image and
 dependency pins via the existing [maintenance policy](https://github.com/erp4us-org/.github/blob/main/docs/dependency-maintenance.md).
 
-## Sortie configuration examples
+## Running tests from an existing checkout
 
-Use the following as a mapping for the runner's container configuration. The
-exact Sortie configuration syntax and runtime wiring must be verified by
-the operator during the separately reviewed adoption.
+Use these settings in a container runtime that supports the repository's
+checks.
 
 | Setting | Platform agent example | Website agent example |
 | --- | --- | --- |
@@ -107,12 +109,10 @@ docker run --rm -it --init --shm-size=1g --user "$(id -u):$(id -g)" \
 
 Pull images from the runner, using anonymous reads for public packages or a
 short-lived package-read credential held by the runner. Smoke checks use
-public inputs and require no runtime credentials. If Sortie needs GitHub
-write operations, prefer its host-side integration or inject a short-lived,
-repository-scoped credential at runtime only. Give it rights to the assigned
-branch and PR as supported by repository protections; never mount a host
-home, credential store or another checkout, and never cache or log tokens.
-Keep npm/Cargo/Maven access based on public pinned inputs.
+public inputs and require no runtime credentials. Keep repository write
+operations on the host. Never mount a host home, credential store or another
+checkout, and never cache or log tokens. Keep npm/Cargo/Maven access based
+on public pinned inputs.
 
 Docker daemon access grants control of its host. For live checks, provision
 a dedicated disposable VM or a per-agent isolated daemon, with a unique
@@ -137,7 +137,5 @@ variant). Those tasks update each repository's canonical `AGENTS.md` or
 linked agent instructions through reviewed PRs. Each records the exact
 tag and digest, launch command, toolchain checks, dependency installation,
 owner test commands and fallback. The parent stays open until those PRs
-and a separate Sortie runtime change are reviewed and a real disposable
-agent run verifies the selected digest, mounts, non-root identity,
-credential scope, relevant smoke checks and fallback. Platform #25
-does not edit the other repositories or switch any actual runner.
+are reviewed and a disposable test invocation verifies the selected digest,
+mounts, non-root identity, isolation, relevant smoke checks and fallback.

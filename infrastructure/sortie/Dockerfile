@@ -1,10 +1,18 @@
 FROM ghcr.io/erp4us-org/erp4us-builder-java@sha256:3136b51f2ac5a04861df7bab5b66f74e96ede4481bc082065fa18cec9a765d36 AS java
 FROM rust:1.100.0-bookworm@sha256:ade39a710ef85f3506cffcfec3e8a24ba090badef1dff2fb798f71d878833fea AS rust
 RUN rustup component add --toolchain 1.100.0 rustfmt clippy
-FROM docker:29.5.2-cli@sha256:9ba8e32bfc35a2c7ae2feb1e3241b2778ae21dee80f4dcd31d04e1cfdea86ea2 AS docker-cli
+FROM docker:29.10.1-cli@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25 AS docker-cli
 
-FROM python:3.13-bookworm@sha256:24350ce1cdf71fde4eb3d42047cb2e822b461d9ec32308138e0fec7d450c4135 AS base
-RUN groupadd --gid 10001 agent \
+FROM debian:13.8-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS base
+# Bootstrap HTTPS before installing Debian's own CA bundle. APT still verifies
+# the snapshot metadata against the Debian archive keyring.
+COPY --from=docker-cli /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY debian.sources /etc/apt/sources.list.d/debian.sources
+RUN apt-get update \
+    && apt-get upgrade -y \
+    && apt-get install -y --no-install-recommends ca-certificates curl git openssl python3 \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 10001 agent \
     && useradd --uid 10001 --gid 10001 --create-home --shell /bin/bash agent \
     && install -d -o 10001 -g 10001 /workspace
 ENV HOME=/home/agent CI=true PYTHONDONTWRITEBYTECODE=1
@@ -13,9 +21,14 @@ USER 10001:10001
 CMD ["/bin/bash"]
 
 FROM base AS rust-agent
+USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential libssl-dev pkg-config \
+    && rm -rf /var/lib/apt/lists/*
 COPY --from=rust /usr/local/rustup /usr/local/rustup
 COPY --from=rust /usr/local/cargo/bin /usr/local/cargo/bin
 ENV PATH=/usr/local/cargo/bin:$PATH RUSTUP_HOME=/usr/local/rustup
+USER 10001:10001
 
 FROM rust-agent AS backend
 COPY --from=java /opt/build-jdk /opt/build-jdk
@@ -25,14 +38,24 @@ ENV JAVA_HOME=/opt/build-jdk \
 
 FROM rust-agent AS sdk
 COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
-
-FROM sdk AS platform
 USER root
+RUN set -eu; \
+    curl -fsSL --retry 3 -o /tmp/uv.tar.gz \
+        https://github.com/astral-sh/uv/releases/download/0.13.13/uv-x86_64-unknown-linux-musl.tar.gz; \
+    echo '926d1122d4033fc7ff0d710d65430d98fdb2fad1fd527ee7fb78ad244910a271  /tmp/uv.tar.gz' | sha256sum -c -; \
+    tar -xzf /tmp/uv.tar.gz -C /usr/local/bin --strip-components=1 --no-same-owner \
+        uv-x86_64-unknown-linux-musl/uv; \
+    rm /tmp/uv.tar.gz
+USER 10001:10001
+
+FROM rust-agent AS platform
+USER root
+COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=docker-cli /usr/local/libexec/docker/cli-plugins/docker-buildx /usr/local/libexec/docker/cli-plugins/docker-buildx
 RUN set -eu; \
     curl -fsSL --retry 3 -o /tmp/docker-compose \
-        https://github.com/docker/compose/releases/download/v2.40.3/docker-compose-linux-x86_64; \
-    echo 'dba9d98e1ba5bfe11d88c99b9bd32fc4a0624a30fafe68eea34d61a3e42fd372  /tmp/docker-compose' \
+        https://github.com/docker/compose/releases/download/v5.8.1/docker-compose-linux-x86_64; \
+    echo 'cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359  /tmp/docker-compose' \
         | sha256sum -c -; \
     install -m 0755 /tmp/docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose; \
     rm /tmp/docker-compose
@@ -42,11 +65,20 @@ FROM base AS frontend
 USER root
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright/browsers NODE_PATH=/opt/playwright ASTRO_TELEMETRY_DISABLED=1
 RUN set -eu; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends xz-utils; \
+    rm -rf /var/lib/apt/lists/*; \
     curl -fsSL --retry 3 -o /tmp/node.tar.xz https://nodejs.org/dist/v24.22.3/node-v24.22.3-linux-x64.tar.xz; \
     echo '4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb  /tmp/node.tar.xz' \
         | sha256sum -c -; \
     tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 --no-same-owner; \
-    rm /tmp/node.tar.xz
+    rm /tmp/node.tar.xz; \
+    curl -fsSL --retry 3 -o /tmp/npm.tgz https://registry.npmjs.org/npm/-/npm-11.21.3.tgz; \
+    echo 'ee5fc68e724c4bdba38db9d96d9c661d4e736e4be7001ae44d2fbbaa52159514  /tmp/npm.tgz' | sha256sum -c -; \
+    rm -rf /usr/local/lib/node_modules/npm; \
+    install -d /usr/local/lib/node_modules/npm; \
+    tar -xzf /tmp/npm.tgz -C /usr/local/lib/node_modules/npm --strip-components=1 --no-same-owner; \
+    rm /tmp/npm.tgz
 
 # Install the browser revision selected by the UI lockfile's playwright-core.
 # Angular, Astro, Prettier and Playwright's test runner come from npm ci.
@@ -58,12 +90,6 @@ RUN set -eu; \
     install -d /opt/playwright/playwright-core; \
     tar -xzf /tmp/playwright.tgz -C /opt/playwright/playwright-core --strip-components=1 --no-same-owner; \
     rm /tmp/playwright.tgz; \
-    rm -f /etc/apt/sources.list /etc/apt/sources.list.d/debian.sources; \
-    printf '%s\n' \
-        'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/20261204T000000Z/ bookworm main' \
-        'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/20261204T000000Z/ bookworm-updates main' \
-        'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian-security/20261204T000000Z/ bookworm-security main' \
-        > /etc/apt/sources.list; \
     node /opt/playwright/playwright-core/cli.js install --with-deps chromium; \
     rm -rf /var/lib/apt/lists/*
 USER 10001:10001

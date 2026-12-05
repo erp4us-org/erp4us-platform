@@ -34,7 +34,6 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        if: matrix.image == 'backend' || github.event_name == 'workflow_dispatch'
         with:
           repository: erp4us-org/erp4us
           ref: 98fd25239bc1ccca49e5798a1162d5b804ea2cc4
@@ -80,6 +79,7 @@ jobs:
             --cert-oidc-issuer https://token.actions.githubusercontent.com \
             --predicate-type https://slsa.dev/provenance/v1 --deny-self-hosted-runners
       - name: Build and verify image defaults
+        id: build
         run: |
           docker buildx build --load --platform linux/amd64 --target "$VARIANT" \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
@@ -137,8 +137,8 @@ jobs:
               --mount "type=bind,src=$GITHUB_WORKSPACE/infrastructure/sortie,dst=/smoke,readonly" \
               "$IMAGE" bash -euc 'mkdir -p "$HOME"; exec bash /smoke/smoke.sh "$@"' -- "$suite"
           done
-      - name: Scan the exact development image before publication
-        if: github.event_name == 'workflow_dispatch'
+      - name: Scan the exact development image
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: sh .inputs/backend/scripts/scan-preview-identity.sh "$IMAGE" "$RUNNER_TEMP/scan"
       - name: Export the tested image for the publisher
         if: github.event_name == 'workflow_dispatch'
