@@ -9,7 +9,7 @@ ERP4US Platform integrates independently deployable ERP4US services and provides
 - **[erp4us-sdk](https://github.com/erp4us-org/erp4us-sdk):** reusable technical libraries for messaging and identity, and shared protocol contracts.
 - **[erp4us-ui](https://github.com/erp4us-org/erp4us-ui):** the browser workspace and its compatibility tests.
 
-See the [architecture baseline](https://github.com/erp4us-org/erp4us/blob/main/docs/architecture/baseline.md) for how the services integrate through published interfaces.
+See the [current container topology](docs/development/container-topology.md) for the source-pinned development stack and the [architecture baseline](https://github.com/erp4us-org/erp4us/blob/main/docs/architecture/baseline.md) for the logical ERP target.
 
 ## Installation and migration status
 
