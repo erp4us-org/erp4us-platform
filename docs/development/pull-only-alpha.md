@@ -1,6 +1,6 @@
 # Pull-only development alpha qualification
 
-Status: producer inventory and acceptance plan for [Platform #68](https://github.com/erp4us-org/erp4us-platform/issues/68). A complete pull-only candidate has not been assembled. For today's operator-only workflow, use the [restricted source rehearsal](restricted-demonstrator.md) ([Platform #65](https://github.com/erp4us-org/erp4us-platform/pull/65)).
+Status: producer inventory and acceptance plan for [Platform #68](https://github.com/erp4us-org/erp4us-platform/issues/68). [Platform #70](https://github.com/erp4us-org/erp4us-platform/issues/70) adds authenticated bundle validation and a same-run OCI fixture rehearsal. A complete pull-only product candidate has not been assembled. For today's operator-only workflow, use the [restricted source rehearsal](restricted-demonstrator.md) ([Platform #65](https://github.com/erp4us-org/erp4us-platform/pull/65)).
 
 ## Producer intake
 
@@ -10,7 +10,7 @@ Start with the exact source combination in the [Platform scenario](../../scripts
 |---|---|---|
 | Master Data, Article Delivery, Inventory, Procurement, Manufacturing, Sales and Diagnostics | [Backend main CI](https://github.com/erp4us-org/erp4us/actions/runs/47679636289) passed the amd64 matrix, Compose, OIDC and aggregate gates at the scenario revision. The seven runtime archives are short-lived same-run transfer artifacts. The [Backend inventory](https://github.com/erp4us-org/erp4us/blob/8a4e0c15dfb205e547fd6530769a40a1453aed0b/docs/development/public-artifact-inventory.md) distinguishes shared-action SPDX/provenance evidence for four services from the three remaining runtime builds. | Coordinate with [Backend #144](https://github.com/erp4us-org/erp4us/issues/144). Supply the approved registry reference per service and exact-image scan, SBOM, provenance and successful owner CI evidence. Seed, init, relay and worker containers must reuse their owner's image digest. |
 | Configured Preview Keycloak | [Publisher run](https://github.com/erp4us-org/erp4us/actions/runs/47141478750) produced amd64 `ghcr.io/erp4us-org/preview-keycloak@sha256:6516ee25d7eb95cc6eaf222eace815333314d8f52ddae74fcbcaf7d6d1cd9520` at `014ce2eae7cfba52aae415027e45597f6591be14`. The [identity pin](https://github.com/erp4us-org/erp4us/blob/8a4e0c15dfb205e547fd6530769a40a1453aed0b/infrastructure/preview-identity-image.json) matches both publishing input blobs at the scenario revision; the [OIDC consumer job](https://github.com/erp4us-org/erp4us/actions/runs/47679636289/job/146178317500) passed. The upstream inventory reports anonymous pull authorization returned HTTP 401. | Backend and the package owner confirm approved operator read access on the clean host, provenance, SBOM, and a fresh exact-digest scan. Platform provides the restricted realm and client configuration using disposable local credentials. The Java builder and the source-only identity recipe are excluded from the runtime set. |
-| Standalone browser workspace | [UI CI](https://github.com/erp4us-org/erp4us-ui/actions/runs/47685266961) builds Angular, and [compatibility CI](https://github.com/erp4us-org/erp4us-ui/actions/runs/47685267009) exercises it against the pinned backend. Neither publishes a UI OCI image; the [development proxy](https://github.com/erp4us-org/erp4us-ui/blob/6cf37585e9379ed1472c4e923084235a9bc130ed/proxy.cjs) routes to host loopback owner ports. | A UI maintainer needs to open and link an issue in `erp4us-ui` for a static runtime with same-origin owner routing, SPA navigation, and restricted OIDC runtime configuration. Supply the immutable amd64 image and exact CI, scan, SBOM and provenance evidence. No Node or npm on the operator host. |
+| Standalone browser workspace | [UI CI](https://github.com/erp4us-org/erp4us-ui/actions/runs/47685266961) builds Angular, and [compatibility CI](https://github.com/erp4us-org/erp4us-ui/actions/runs/47685267009) exercises it against the pinned backend. Neither publishes a UI OCI image; the [development proxy](https://github.com/erp4us-org/erp4us-ui/blob/6cf37585e9379ed1472c4e923084235a9bc130ed/proxy.cjs) routes to host loopback owner ports. | [UI #65](https://github.com/erp4us-org/erp4us-ui/issues/65) tracks the static runtime with same-origin owner routing, SPA navigation and restricted OIDC runtime configuration. Supply the immutable amd64 image and exact CI, scan, SBOM and provenance evidence. No Node or npm on the operator host. |
 | MongoDB and NATS | The [base](../../compose.yaml) and [delivery](../../compose.delivery.yaml) models pin upstream image indexes. The Backend inventory observed each index resolving anonymously and listing amd64. The [dedicated advisory run](https://github.com/erp4us-org/erp4us/actions/runs/46506578332) at these pins failed. | Verify the selected amd64 child digest and upstream source/provenance, and require passing fresh advisory results for each exact runtime and initializer before acceptance. An index response alone does not establish pullability or qualify its child image. |
 
 Use the existing Backend lifecycle, installation and data issues [#140](https://github.com/erp4us-org/erp4us/issues/140), [#145](https://github.com/erp4us-org/erp4us/issues/145), [#152](https://github.com/erp4us-org/erp4us/issues/152) and [#153](https://github.com/erp4us-org/erp4us/issues/153) for owner work. Coordinate links on Platform #68; Platform does not implement the missing producer workflows.
@@ -19,8 +19,38 @@ Use the existing Backend lifecycle, installation and data issues [#140](https://
 
 - Use `0.1.0-alpha.N`, with increasing positive decimal integers and no leading zero, in the existing `nightly` channel for development qualification. Keep each version bound to one exact manifest and image set. Requalify changed bytes as a new candidate. Advertise `amd64` only after a real `linux/amd64` clean-host run.
 - Use the [`erpctl` release manifest](../specifications/platform-release-manifest.md) for the version, exact Platform commit, image versions and digest references, compatible architecture, owner database schemas, protocol versions, seed version and declared predecessor paths. Give the first clean-install candidate an empty `upgrade_paths`. Use only fully qualified `repository@sha256:…` references and match every rendered Compose service and one-shot job to its designated manifest image. No tag fallback, source override or artifact substitution.
-- Before shipping a bundle, bind the reviewed Compose template and its static inputs, the `erpctl` binary, and the per-image provenance and compatibility inventory to the authenticated release. This inventory needs the producer repository and exact source revision, producer workflow and successful run/attempt, platform manifest digest (and index digest where used), and matching SBOM and scan evidence. Record the SDK lock and fixture revisions, owner migration identifiers, compatibility constraints, required free space and rollback decision. Manifest v1 has no structured fields for those additional bindings or free-space requirements. Use the existing [release trust review](../rfc/platform-release-trust.md) to agree on the versioned authenticated encoding before adding a full-stack provider; free-form release notes or an adjacent unsigned checksum do not enforce it.
+- The [schema 2 alpha bundle](../specifications/platform-release-manifest.md#schema-2-authenticated-pull-only-alpha-bundle) binds the Compose model, image roles, `erpctl`, producer inventory and free-space declaration to the signed manifest. It selects direct amd64 platform manifests; static fixture inputs reside in the pinned images. Before product qualification, review the actual producer evidence and record the SDK lock and fixture revisions, owner migration identifiers, compatibility constraints and rollback decision under [#68](https://github.com/erp4us-org/erp4us-platform/issues/68).
 - Reuse `erpctl release verify` with an independently pinned policy and signed release statement. The existing provider intentionally accepts only `mongo` and `master-data`. Its `update plan` verifies a direct declared path, `update download` prefetches supported deployment images, and `update install` only applies schema-preserving Master Data changes. See [the CLI guide](erpctl.md#deployment-and-update-strategy). None of these commands currently qualifies a full-stack rollout, backup, restore or demo reset.
+
+## Authenticated fixture rehearsal
+
+Use the [existing trust RFC](../rfc/platform-release-trust.md) and supply the
+policy SHA-256 independently. From a private, operator-controlled directory
+with a trusted verifier:
+
+```sh
+erpctl release verify-bundle --manifest manifest.json --signature statement.json \
+  --trust-policy policy.json --trust-sha256 "$TRUST_SHA256" \
+  --bundle bundle --compose-output verified.compose.json --output json
+```
+
+Only use `verified.compose.json` with Compose. Choose a fresh project name,
+pass `--env-file /dev/null`, one explicit `-f` and `-p`, and use an isolated
+daemon. Run `config --quiet` and check host architecture and free space
+before pull. A denied verification does not create the snapshot. An
+existing destination is preserved.
+
+Platform CI runs the offline positive and negative checks with disposable
+keys. The `alpha-bundle` job in [Pinned runtime rehearsal](../../.github/workflows/runtime-rehearsal.yml)
+produces two amd64 fixtures in the same attempt, pushes them to a disposable
+loopback registry and removes their local image references. It verifies the
+signed bundle and runs Compose `pull`, validates platform, digest reference
+and image IDs, starts with `up -d --no-build --pull never`, checks successful
+seed exit and loopback HTTP readback from a project-owned volume, verifies
+stop preserves the volume, and tears down with `down --volumes`. The job
+reports loopback pull and startup separately. This fixture exercise does
+not establish a clean operator registry pull, real OIDC/UI/business
+behavior, or upgrade/recovery qualification.
 
 ## Clean-host rehearsal
 

@@ -1,4 +1,4 @@
-# Platform release manifest v1 (proposed)
+# Platform release manifest (proposed)
 
 An operator needs to select one compatible release, not resolve independent service tags. This is the proposed metadata boundary for the deployment lifecycle ([#142](https://github.com/erp4us-org/erp4us/issues/142), [PLT-002](../requirements/catalog/PLT.yaml)). Review the release trust and publishing policy separately in [#143](https://github.com/erp4us-org/erp4us/issues/143) and [#144](https://github.com/erp4us-org/erp4us/issues/144). This format does not authorize publishing, installing or running code.
 
@@ -33,6 +33,60 @@ The example is synthetic and cannot be deployed. `--sha256 <hex>` compares the r
 To check a detached Ed25519 signature, pass `--signature <file> --public-key <hex>`. The public key is the 32-byte raw, independently provisioned pin represented in lowercase hex. The signature is exactly 64 raw bytes and signs the ASCII domain `erp4us-release-manifest-v1` followed by a NUL and the 32 raw SHA-256 bytes of the exact JSON file. This command checks a signature without evaluating the [release trust policy](../rfc/platform-release-trust.md). JSON distinguishes `digest_checked` and `signature_checked`; either can be false.
 
 Successful JSON goes to stdout; execution errors go to stderr with `code` and `message`. Exit codes: `0` success, `1` internal/output failure, `2` argument usage error (standard CLI diagnostics), `3` input I/O, `4` digest or signature mismatch, `5` incompatible release, `6` invalid manifest, digest or signature input. Commands are read-only and non-interactive.
+
+## Schema 2: authenticated pull-only alpha bundle
+
+[Platform #70](https://github.com/erp4us-org/erp4us-platform/issues/70) uses
+manifest schema `2` for `nightly` `0.1.0-alpha.N`, where `N` is a positive
+decimal unsigned 64-bit integer without leading zeros. It retains all v1
+fields, requires `compatible_architectures: ["amd64"]` and an empty
+`upgrade_paths`, and adds the required `alpha_bundle` object below. Schema 1
+cannot contain this object. Schema 2 does not authorize the existing
+`erpctl` install or update provider.
+
+| `alpha_bundle` field | Meaning |
+|---|---|
+| `schema_version` | Integer `1`, the bundle profile version. |
+| `compose_sha256`, `inventory_sha256`, `erpctl_sha256` | Lowercase hex SHA-256 of the exact bytes of `compose.json`, `inventory.json`, and `erpctl` in the bundle directory. JSON files are each limited to 1 MiB; the binary must be nonempty and at most 128 MiB. |
+| `minimum_free_bytes` | Positive integer; minimum free bytes the operator checks on the target store before pull. |
+| `services` | List of `{service, image_role}` objects. Every Compose service has one unique binding to an `images[].service` role and every image role is used. Several services can intentionally reuse one role, e.g. an owner and its seed job. |
+
+`inventory.json` has `schema_version: 1` and an `images` list with one record
+per manifest image role. Each record requires `image_role`, a fully qualified
+`source_repository` such as `github.com/erp4us-org/erp4us-platform`, a
+40-digit lowercase hex `source_revision`, a nonempty ASCII `workflow` without
+spaces, a positive integer `run_id` and `run_attempt`, and `evidence`.
+Evidence is either `{"kind":"fixture","build_metadata_sha256":"…"}` or
+`{"kind":"candidate","provenance_sha256":"…","sbom_sha256":"…","scan_sha256":"…"}`.
+The digests are 64 lowercase hex characters. The inventory and manifest
+jointly bind producer evidence claims to each image reference; the verifier
+does not retrieve those documents or assert that CI ran, the scan passed, or
+an image is available. Fixture evidence cannot qualify a product release.
+
+`compose.json` is a strict, self-contained JSON subset of Compose. Top-level
+keys are `services` and optional `volumes`. Services use `image` (the exact
+manifest `repository@digest` for their role), `platform: "linux/amd64"`,
+and optionally `command` (string array), `depends_on` (map to
+`{condition: "service_started"}` or `{condition: "service_completed_successfully"}`),
+`ports` (long form `host_ip`, numeric `target`, decimal string `published`),
+and `volumes` (long form `{type: "volume", source, target}`). Every published
+port explicitly binds to `127.0.0.1` or `::1`. Each mount names a declared
+project-local volume with an empty definition (`{}`); mount targets are
+absolute container paths. The default project network is implicit. Unknown
+keys, duplicate object keys and Compose interpolation are rejected. There
+are no host paths, includes, overlays, env files, externally managed volumes
+or networks, or Compose build instructions. Static inputs needed by a
+fixture are carried inside the digest-pinned images. Image behavior and
+operator Docker configuration remain outside the Compose model check.
+
+`erpctl release verify-bundle` verifies the [existing signed statement and
+operator pin](../rfc/platform-release-trust.md) before opening the bound
+files. New error codes are `bundle_io` (3), `bundle_digest_mismatch` (4) and
+`invalid_bundle` (6). It reports the authenticated manifest digest and
+minimum free bytes, and can write a validated Compose snapshot to a new file.
+Use a private working directory and an independently trusted `erpctl`;
+the bundled executable is hashed, never invoked by the verifier. See the
+[rehearsal runbook](../development/pull-only-alpha.md#authenticated-fixture-rehearsal).
 
 ## Rehearse signing offline
 

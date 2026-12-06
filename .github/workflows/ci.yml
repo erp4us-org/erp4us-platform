@@ -22,6 +22,8 @@ jobs:
       - run: cargo build --locked -p erpctl
       - name: Offline signing with disposable keys
         run: python3 tests/integration/erpctl_signing.py --erpctl target/debug/erpctl
+      - name: Verify alpha bundle bindings and deny unsafe Compose models
+        run: python3 tests/integration/erpctl_alpha_bundle.py --erpctl target/debug/erpctl
       - name: Require committed standalone lock (no implicit lock changes)
         if: always()
         run: git diff --exit-code -- Cargo.lock
