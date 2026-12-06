@@ -14,8 +14,9 @@ from uuid import uuid4
 
 
 HERE = Path(__file__).resolve().parent
-BACKEND = "771fe4fcf21a73ffab76887ab0de1a40af946d9a"
-UI = "c852d99310c256a5273e8166fcef16ce605837f2"
+SCENARIO = json.loads((HERE / "scenario-v1.json").read_text(encoding="utf-8"))
+BACKEND = SCENARIO["backend"]["revision"]
+UI = SCENARIO["ui"]["revision"]
 
 
 def checkout(work, repo, revision):

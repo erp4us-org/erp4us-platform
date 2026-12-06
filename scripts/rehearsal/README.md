@@ -6,12 +6,16 @@ On a disposable Linux host with local Docker, Buildx, Compose v2, Git, OpenSSL a
 bash scripts/rehearsal/runtime.sh
 ```
 
-[`scenario-v1.json`](scenario-v1.json) records the exact public backend and UI
-commits, synthetic fixtures, seed commands and owner test entry points. The
+[`scenario-v1.json`](scenario-v1.json) records the exact public Backend, its
+locked SDK and standalone UI commits, plus synthetic fixtures, seed commands
+and owner test entry points. The
 runner checks both fetched commits against the inventory, checks that the
 referenced source files exist and verifies that the pinned Sales draft fixture
-matches Platform's imported #188 fixture. Update the inventory and the runner
-together when changing a pin or the exercised scope.
+matches Platform's imported #188 fixture. Before building, it runs the pinned
+Backend's `scripts/quality/check-nats-envelope.sh`. The gate checks both SDK
+crate entries in `Cargo.toml` and `Cargo.lock`, fetches the exact SDK commit and
+verifies byte equality with the Backend's vendored envelope. Update the
+inventory and the runner together when changing a pin or the exercised scope.
 
 The runner builds seven local owner images from that checkout and runs the **Platform**
 Compose files with those images. The upstream integration tests run unchanged,
@@ -82,8 +86,8 @@ a shared or production daemon.
 
 For static validation without container startup, use
 `bash scripts/rehearsal/runtime.sh --check-config`. It fetches both pinned
-checkouts, validates the inventory and fixture parity, and renders the Compose
-models without starting containers or installing UI dependencies. It can use
+checkouts, validates the inventory, fixture parity and SDK bundle, and renders
+the Compose models without starting containers or installing UI dependencies. It can use
 standalone Compose v2 (`docker-compose`) when the Docker CLI is absent.
 Run the validator's positive and negative checks with
 `python3 -m unittest discover -s tests/integration -p test_rehearsal_scenario.py`.
@@ -102,13 +106,13 @@ python3 scripts/rehearsal/material_allocation.py
 ```
 
 The `material-allocation` job in the existing **Pinned runtime rehearsal**
-workflow runs this on a separate GitHub-hosted runner. The historical
-`rehearsal` check retains its own pins, command and coverage. For the new
-model-only check, run `python3 scripts/rehearsal/material_allocation.py --check-config`;
+workflow runs this on a separate GitHub-hosted runner. It shares the Backend
+and UI pins with the `rehearsal`, `reset-reseed`, and `operator-entry` jobs.
+For the model-only check, run `python3 scripts/rehearsal/material_allocation.py --check-config`;
 standalone Compose v2 or later works without a daemon for this check.
 
-The runner checks out public Backend `771fe4fcf21a73ffab76887ab0de1a40af946d9a`
-and UI `c852d99310c256a5273e8166fcef16ce605837f2` by exact commit. It uses
+The runner checks out public Backend `428bf270cdeed0d69c8870e60bae885197ba4c3a`
+and UI `f0108974f3401772a74ef856d13709f4f22994d2` by exact commit. It uses
 the Backend execution-proof Compose overlay and the UI's existing loopback
 proxy, which routes `/v1/inventory/**` to the real Inventory process. The
 overlay builds Inventory with `preview-execution-proof` and
@@ -169,3 +173,19 @@ The VM and private workspace are disposable even on test failure. This job
 does not run Angular or the order-to-receipt browser suite; see the material
 allocation job above for that evidence. It does not qualify destructive
 reset on a retained operator host.
+
+## Source pin rollback
+
+The previous passing source inputs are preserved in Platform
+[`9013a037175e89ef9738d0479abc9279e45fb80d`](https://github.com/erp4us-org/erp4us-platform/tree/9013a037175e89ef9738d0479abc9279e45fb80d)
+([#46 runtime evidence](https://github.com/erp4us-org/erp4us-platform/actions/runs/47592395190)).
+
+| Lane | Backend | UI | SDK from Backend lock |
+| --- | --- | --- | --- |
+| Platform Compose rehearsal | `7b3542da1d2e4398f72553a64c78e19e5a080a42` | `27371f5a45aebc9d4c5ad3c9ba711f34f2977ffc` | `22a40011935fa0e6d8b0c04d86812ad3db9c18ae` |
+| Material allocation, reset/reseed, operator entry | `771fe4fcf21a73ffab76887ab0de1a40af946d9a` | `c852d99310c256a5273e8166fcef16ce605837f2` | `22a40011935fa0e6d8b0c04d86812ad3db9c18ae` |
+
+Use that Platform revision and a fresh disposable stack to reproduce the
+previous combination. To roll back the pins on the current branch, revert the
+pin reconciliation together with its SDK bundle gate invocation: the prior
+Backend pins predate that gate. Rerun all four hosted jobs on the rollback.
