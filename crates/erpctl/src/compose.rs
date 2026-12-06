@@ -581,8 +581,10 @@ fn mounted_input(metadata: &fs::Metadata) -> bool {
     }
 }
 
+const OPERATION_LOCK: &str = "operation.lock";
+
 fn open_lock(root: &Path) -> Result<File, InstallError> {
-    let path = root.join("operation.lock");
+    let path = root.join(OPERATION_LOCK);
     if read_private(&path)?.is_none() {
         let _ = NamedTempFile::new_in(root)?
             .persist_noclobber(&path)

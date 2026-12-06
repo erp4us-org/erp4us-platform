@@ -43,6 +43,7 @@ Use `erpctl <command> --help` (or `erpctl <group> <command> --help`) for the ins
 | `release verify --manifest <manifest> --channel <channel>` | Verify a signed release statement and the exact manifest against an independently pinned trust policy, without accessing Docker. |
 | `install [--dry-run]`, `start`, `stop`, `restart` | Install the signed development release or control its existing Compose project. |
 | `update plan`, `update download [--dry-run]`, `update status [--recovery]` | Check a signed candidate, prefetch exact image digests, or inspect the last prefetch attempt or pending recovery record. |
+| [`update plan-component`](#plan-a-selective-development-component-override) | Compare a reviewed component digest with a pinned alpha baseline and report the proposed change offline. |
 | `update install` (`--dry-run` or `--yes`), `update recover --yes` | Apply an explicitly authorized compatible development update, or reconcile an interrupted update to the last committed release. |
 | `backup create`, `backup list`, `backup verify <bundle>`, `backup restore <bundle> --yes` | Create, list, verify or restore a Master Data backup. Restore requires a separate empty deployment on the exact same release. |
 
@@ -152,6 +153,57 @@ The command pulls the candidate, requires the current Master Data image to be av
 If `erpctl status` reports `recovery_required` after an update, stop local clients and make sure no previous Compose/Docker operation is still running. Run `erpctl update recover --yes` against the same deployment root. Recovery reconciles Master Data to the last release recorded as committed. If interruption happened after committing the new release, that release is retained; otherwise the prior image is restored. The marker is cleared only after readiness. Do not remove the marker by hand. This is not a general rollback to arbitrary older releases, a migration mechanism, or a production maintenance gate.
 
 Use `erpctl update status --recovery --output json` to inspect the marker without Docker access or changing the deployment. It returns `null` when no update marker exists, or `release_record` (`source` or `target`), the `platform_version` that recovery would reconcile to, and `last_checkpoint`. A checkpoint records the last step prepared durably, not whether that step finished: `draining`, `deploying`, `verifying`, `committing`, or `recovering`. Older markers report a `null` checkpoint. Recovery still relies on the committed release record, not on the checkpoint. Do not downgrade erpctl while an operation is pending. A marker can also be present during an actively running update. This reads local records, not the live containers, and does not authorize recovery or report a separate interrupted restore.
+
+### Plan a selective development component override
+
+`update plan-component` compares two authenticated nightly alpha bundles in an
+initialized nightly development root. Obtain the current curated baseline's
+manifest SHA-256 independently from the operator's release record. The alpha
+provider has no registered install state in `erpctl` yet: the command refuses
+a root with a legacy installation or install intent. It uses the existing
+lifecycle lock if present and refuses unfinished update or restore operations.
+
+```sh
+erpctl --root "$DEV_ROOT" update plan-component --output json \
+  --base-manifest base/manifest.json --base-signature base/statement.json \
+  --base-bundle base/bundle --expected-base-sha256 "$BASE_SHA256" \
+  --manifest candidate/manifest.json --signature candidate/statement.json \
+  --bundle candidate/bundle --trust-policy policy.json --trust-sha256 "$TRUST_SHA256" \
+  --image-role ui --digest "$UI_DIGEST"
+```
+
+`$UI_DIGEST` is `sha256:` followed by 64 lowercase hex characters. Review the
+candidate against the exact retained base and sign the
+[compatibility declaration](../specifications/platform-release-manifest.md#development-override-compatibility)
+with the existing trust process. No new platform tag is required. The
+command never contacts Docker or a registry, reads operator secret values,
+or writes deployment files.
+
+JSON has `deployment_id`, `plan_sha256`, and a `plan` object:
+
+| `plan` field | Meaning |
+|---|---|
+| `schema_version`, `kind`, `architecture` | `1`, `development_override`, `amd64`. Curated release planning remains `update plan`. |
+| `base_release` | Baseline `platform_version`, `channel` and `manifest_sha256`. |
+| `candidate_manifest_sha256`, `candidate_review_sha256` | Exact signed candidate manifest and bound producer review digest. |
+| `selected_role`, `selected_digest` | Explicitly selected image role and OCI manifest digest. |
+| `images`, `overrides` | Maps keyed by image role. Each record has `reference`, `service_version`, `source_repository` and `source_revision`. `images` is the proposed effective set; `overrides` contains only changed roles. An identical image keeps its baseline record. |
+| `changed_images`, `missing_images`, `missing_images_scope` | Changed target references and references absent from the baseline image set (`base_release`). Local cache and registry availability are unknown. |
+| `recreate_services`, `affected_services` | Services directly using the changed image, and those services plus their transitive dependents in the signed Compose graph. Unchanged dependents are listed for verification; the plan does not request their recreation. |
+
+Supply `--expected-plan-sha256` when regenerating a reviewed plan to reject any
+change in its contents or deployment identity. The hash identifies the compact
+JSON array `[deployment_id, plan]`, not an
+authorization. A future authenticated management API must obtain the baseline
+from current trusted deployment state and enforce operator authorization; it
+must not accept arbitrary image, path, Compose or shell inputs.
+
+Selective execution is follow-up work under
+[Backend #145](https://github.com/erp4us-org/erp4us/issues/145) and
+[Platform #68](https://github.com/erp4us-org/erp4us-platform/issues/68):
+register alpha install state, validate the plan under the operation lock,
+implement readiness and recovery, then prove unchanged container IDs and
+volumes on a disposable host. This command makes no installed-update claim.
 
 ## CI build
 

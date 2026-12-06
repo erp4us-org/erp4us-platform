@@ -13,6 +13,9 @@ use super::{
     Architecture, Channel, Manifest, ReleaseError, VerifiedManifest, identifier, lower_hex,
 };
 
+mod component;
+pub use component::{ComponentPlan, ComponentSelection};
+
 const DOCUMENT_LIMIT: u64 = 1024 * 1024;
 const BINARY_LIMIT: u64 = 128 * 1024 * 1024;
 
@@ -30,6 +33,8 @@ pub(super) struct Binding {
     inventory_sha256: String,
     minimum_free_bytes: u64,
     services: Vec<ServiceRole>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    development_override: Option<component::Compatibility>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -86,6 +91,9 @@ impl Binding {
         }
         if used_roles != roles {
             return Err(ReleaseError::InvalidBundle("service roles"));
+        }
+        if let Some(compatibility) = &self.development_override {
+            compatibility.validate(self.schema_version, manifest)?;
         }
         Ok(())
     }
@@ -603,6 +611,32 @@ impl VerifiedManifest {
         client_version: &Version,
         operator_config: Option<&Path>,
     ) -> Result<VerifiedAlphaBundle, ReleaseError> {
+        let binding = self
+            .manifest
+            .alpha_bundle
+            .as_ref()
+            .ok_or(ReleaseError::BundleRequired)?;
+        if binding.development_override.is_some() {
+            return Err(ReleaseError::InvalidBundle(
+                "development override is plan-only",
+            ));
+        }
+        let (mut compose, _) = self.read_alpha_model(directory, client_version)?;
+        if operator_config.is_some() && binding.schema_version != 2 {
+            return Err(OPERATOR_CONFIG_ERROR);
+        }
+        compose.configure(operator_config)?;
+        Ok(VerifiedAlphaBundle {
+            compose: compose.snapshot()?,
+            minimum_free_bytes: binding.minimum_free_bytes,
+        })
+    }
+
+    fn read_alpha_model(
+        &self,
+        directory: &Path,
+        client_version: &Version,
+    ) -> Result<(Compose, Inventory), ReleaseError> {
         let manifest = &self.manifest;
         let binding = manifest
             .alpha_bundle
@@ -645,25 +679,23 @@ impl VerifiedManifest {
         let inventory: Inventory = serde_json::from_slice(&inventory)
             .map_err(|_| ReleaseError::InvalidBundle("inventory.json"))?;
         inventory.validate(manifest, binding)?;
-        let mut compose: Compose = serde_json::from_slice(&compose)
+        let compose: Compose = serde_json::from_slice(&compose)
             .map_err(|_| ReleaseError::InvalidBundle("Compose JSON profile"))?;
         compose.validate(binding, manifest)?;
-        if operator_config.is_some() && binding.schema_version != 2 {
-            return Err(OPERATOR_CONFIG_ERROR);
-        }
-        compose.configure(operator_config)?;
+        compose.snapshot()?;
+        Ok((compose, inventory))
+    }
+}
 
-        // Emit only the model understood by this verifier, with no interpolation
-        // markers (including markers encoded as JSON Unicode escapes on input).
-        let snapshot = serde_json::to_vec_pretty(&compose)
+impl Compose {
+    fn snapshot(&self) -> Result<Vec<u8>, ReleaseError> {
+        // Check the typed model, including markers encoded as Unicode escapes on input.
+        let snapshot = serde_json::to_vec_pretty(self)
             .map_err(|_| ReleaseError::InvalidBundle("Compose JSON profile"))?;
         if snapshot.contains(&b'$') {
             return Err(ReleaseError::InvalidBundle("Compose interpolation"));
         }
-        Ok(VerifiedAlphaBundle {
-            compose: snapshot,
-            minimum_free_bytes: binding.minimum_free_bytes,
-        })
+        Ok(snapshot)
     }
 }
 

@@ -11,7 +11,8 @@ use erpctl::compose::update::{self, DownloadError};
 use erpctl::compose::{self, Control, InstallError, ProbeError};
 use erpctl::config::{ConfigError, DeploymentConfig, Profile};
 use erpctl::release::{
-    Architecture, Channel, Manifest, ReleaseError, SignatureCheck, TrustPolicy, VerifiedManifest,
+    Architecture, Channel, ComponentSelection, Manifest, ReleaseError, SignatureCheck, TrustPolicy,
+    VerifiedManifest,
 };
 use semver::Version;
 use serde::Serialize;
@@ -121,6 +122,30 @@ enum UpdateCommand {
         from: Version,
         #[command(flatten)]
         release: ReleaseInput,
+    },
+    /// Plan one reviewed development image override without changing a deployment.
+    PlanComponent {
+        #[arg(long)]
+        base_manifest: PathBuf,
+        #[arg(long)]
+        base_signature: PathBuf,
+        #[arg(long)]
+        base_bundle: PathBuf,
+        /// Independently recorded SHA-256 of the current curated alpha baseline.
+        #[arg(long)]
+        expected_base_sha256: String,
+        #[command(flatten)]
+        candidate: ReleaseInput,
+        #[arg(long)]
+        bundle: PathBuf,
+        #[arg(long)]
+        image_role: String,
+        /// Exact OCI manifest digest (sha256:...).
+        #[arg(long)]
+        digest: String,
+        /// Reject if the regenerated plan differs from this previously reported SHA-256.
+        #[arg(long)]
+        expected_plan_sha256: Option<String>,
     },
     /// Pull signed update images without changing the installed development stack.
     Download {
@@ -299,6 +324,8 @@ impl CliError {
                 ("release_trust_denied", 4)
             }
             Self::Release(ReleaseError::InvalidTrust) => ("invalid_release_trust", 6),
+            Self::Release(ReleaseError::StaleComponentPlan) => ("stale_component_plan", 8),
+            Self::Release(ReleaseError::IncompatibleComponent(_)) => ("incompatible_component", 5),
             Self::OpenSignature(_) | Self::Release(ReleaseError::ReadSignature(_)) => {
                 ("signature_io", 3)
             }
@@ -554,6 +581,55 @@ fn run(command: Command, output: Output, root: &std::path::Path) -> Result<(), C
                 )
             }
         },
+        Command::Update {
+            command:
+                UpdateCommand::PlanComponent {
+                    base_manifest,
+                    base_signature,
+                    base_bundle,
+                    expected_base_sha256,
+                    candidate,
+                    bundle,
+                    image_role,
+                    digest,
+                    expected_plan_sha256,
+                },
+        } => {
+            let config = DeploymentConfig::load(root)?;
+            let policy = candidate.policy()?;
+            let base = read_verified(base_manifest, base_signature, &policy, Channel::Nightly)?;
+            let candidate = read_verified(
+                candidate.manifest,
+                candidate.signature,
+                &policy,
+                Channel::Nightly,
+            )?;
+            let selection = ComponentSelection {
+                expected_base_sha256: &expected_base_sha256,
+                image_role: &image_role,
+                digest: &digest,
+            };
+            let result = update::plan_component(
+                &config,
+                root,
+                (&base, &base_bundle),
+                (&candidate, &bundle),
+                &selection,
+                &client_version()?,
+            )?;
+            if expected_plan_sha256.is_some_and(|expected| expected != result.plan_sha256) {
+                return Err(ReleaseError::StaleComponentPlan.into());
+            }
+            write_result(
+                output,
+                &result,
+                format_args!(
+                    "Development override for {image_role}: {} changed image(s); plan SHA-256 {}",
+                    result.plan.changed_image_count(),
+                    result.plan_sha256,
+                ),
+            )
+        }
         Command::Update {
             command:
                 UpdateCommand::Install {
