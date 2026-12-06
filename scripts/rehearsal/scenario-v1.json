@@ -2,7 +2,7 @@
   "schema_version": 1,
   "scenario": "novamotion-source-rehearsal",
   "backend": {
-    "revision": "54c17254677c7159e20c502fc682baeb0cc23194",
+    "revision": "66cff3b72df118dedb616662b14f30a237db1ac6",
     "sdk_revision": "4a70a6cd851de3d85a718b986c188ae4adea794f",
     "fixtures": [
       "Cargo.toml",
@@ -16,7 +16,7 @@
     ]
   },
   "ui": {
-    "revision": "3c9fc45254354a894f1b5ae23839fa70f1423a03",
+    "revision": "de32bcf8e50f82ca93928fb17fe974bd09266dcc",
     "fixtures": [
       "package.json",
       "package-lock.json",
@@ -67,7 +67,7 @@
     },
     "procurement": {
       "status": "exercised",
-      "scope": "Shortage handoff to a single planned draft, terms, budget approval and explicit purchase issuance.",
+      "scope": "Shortage handoff to a single planned draft, terms, budget approval and explicit purchase issuance. A date-only terms edit requires reapproval; the exact issued line freezes the approved requested date, actor and source terms revision.",
       "backend_tests": [
         "tests/integration/material_plan.py",
         "tests/integration/procurement_handoff.py",
@@ -88,7 +88,7 @@
     },
     "supplier_confirmation_preview": {
       "status": "exercised",
-      "scope": "Read-only proposed EA quantity and delivery date for an issued synthetic purchase line, with scope and permission denials, unmatched references, and ambiguous or invalid input. A claimed requested date does not become owner evidence. The first preview leaves the confirmation at revision zero with no confirmed date.",
+      "scope": "Read-only proposed EA quantity and delivery date for an issued synthetic purchase line, with scope and permission denials, unmatched references, and ambiguous or invalid input. The first preview leaves confirmation at revision zero with no confirmed date; v1 requested date is unavailable even with a stored owner request or a date claimed in the excerpt.",
       "backend_tests": [
         "tests/integration/material_plan.py",
         "tests/integration/procurement_handoff.py",
@@ -99,7 +99,7 @@
     },
     "supplier_confirmation_apply": {
       "status": "exercised",
-      "scope": "Explicit reviewed date update via Procurement HTTP for one issued line with unchanged EA quantity. Scope and permission denials, mismatched evidence, stale revisions and concurrent commands are checked. After restart the latest date persists, replay returns the original result, and the neighboring line and issued batch stay unchanged.",
+      "scope": "Explicit reviewed date update via Procurement HTTP for one issued line with unchanged EA quantity. Scope and permission denials, mismatched evidence, stale revisions and concurrent commands are checked. After restart the latest confirmed date persists, replay returns the original result, and the neighboring line, issued batch and approved requested-date snapshot stay unchanged.",
       "backend_tests": [
         "tests/integration/material_plan.py",
         "tests/integration/procurement_handoff.py",
