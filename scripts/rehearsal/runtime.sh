@@ -14,8 +14,8 @@ case "$#:${1:-}" in
 esac
 
 platform=$(cd -- "$(dirname -- "$0")/../.." && pwd)
-backend_revision=66cff3b72df118dedb616662b14f30a237db1ac6
-ui_revision=de32bcf8e50f82ca93928fb17fe974bd09266dcc
+backend_revision=b0c8607ccbbe1510b5e8d6cf12c4b2401a0283a6
+ui_revision=a73903cc305f57cb8ac2d1753959fff1b87a23cd
 work=$(mktemp -d)
 backend="$work/backend"
 # The UI's live purchase test resolves the backend identity fixture from cwd: '..'.
@@ -194,8 +194,9 @@ python3 "$integration/sales_inventory.py"
 
 # The terms flag also runs the manual draft and preview suites. With budget
 # approval and issuance enabled, procurement_terms.py runs procurement_issuance.py,
-# which verifies the immutable requested-date snapshot against approved terms
-# and exercises v1 preview and explicit confirmation, restart and replay.
+# which verifies the v2 read and preview against immutable approved terms,
+# including a 503 for inconsistent issuance evidence, and exercises the
+# compatible v1 preview, explicit confirmation, restart and replay.
 docker compose "${procurement[@]}" up --no-build -d inventory-plan-relay procurement procurement-worker
 ERP4US_PROCUREMENT_E2E=1 ERP4US_PURCHASE_TERMS_E2E=1 ERP4US_PIPELINE_DIAGNOSTICS_E2E=1 \
     ERP4US_BUDGET_APPROVAL_E2E=1 ERP4US_PURCHASE_ISSUANCE_E2E=1 \

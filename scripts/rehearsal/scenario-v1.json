@@ -2,7 +2,7 @@
   "schema_version": 1,
   "scenario": "novamotion-source-rehearsal",
   "backend": {
-    "revision": "66cff3b72df118dedb616662b14f30a237db1ac6",
+    "revision": "b0c8607ccbbe1510b5e8d6cf12c4b2401a0283a6",
     "sdk_revision": "4a70a6cd851de3d85a718b986c188ae4adea794f",
     "fixtures": [
       "Cargo.toml",
@@ -16,7 +16,7 @@
     ]
   },
   "ui": {
-    "revision": "de32bcf8e50f82ca93928fb17fe974bd09266dcc",
+    "revision": "a73903cc305f57cb8ac2d1753959fff1b87a23cd",
     "fixtures": [
       "package.json",
       "package-lock.json",
@@ -88,7 +88,7 @@
     },
     "supplier_confirmation_preview": {
       "status": "exercised",
-      "scope": "Read-only proposed EA quantity and delivery date for an issued synthetic purchase line, with scope and permission denials, unmatched references, and ambiguous or invalid input. The first preview leaves confirmation at revision zero with no confirmed date; v1 requested date is unavailable even with a stored owner request or a date claimed in the excerpt.",
+      "scope": "Read-only proposed EA quantity and delivery date for an exact issued line with scope and permission denials, unmatched references and ambiguous input. v2 GET and preview verify the approved requested date, actor and source revision (12 March to 17 March 2027: five calendar days), preserve unknown for a neighboring line and return 503 when the issued evidence disagrees with approved terms. v1 still leaves the requested date unavailable.",
       "backend_tests": [
         "tests/integration/material_plan.py",
         "tests/integration/procurement_handoff.py",
@@ -99,7 +99,7 @@
     },
     "supplier_confirmation_apply": {
       "status": "exercised",
-      "scope": "Explicit reviewed date update via Procurement HTTP for one issued line with unchanged EA quantity. Scope and permission denials, mismatched evidence, stale revisions and concurrent commands are checked. After restart the latest confirmed date persists, replay returns the original result, and the neighboring line, issued batch and approved requested-date snapshot stay unchanged.",
+      "scope": "Preview leaves confirmation at revision zero. An explicit v1 update records one date with unchanged EA quantity. Scope and permission denials, mismatched evidence, stale revisions and concurrent commands are checked. After restart v2 still reports the current confirmed date with the original requested date and provenance, while exact v1 replay returns the original result and the neighboring line and issuance stay unchanged.",
       "backend_tests": [
         "tests/integration/material_plan.py",
         "tests/integration/procurement_handoff.py",
