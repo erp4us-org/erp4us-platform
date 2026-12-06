@@ -58,5 +58,7 @@ jobs:
         with:
           node-version: '24.22.3'
           package-manager-cache: false
-      - name: Measure and smoke the pinned default Preview operator entry
+      - name: Measure and smoke the pinned default Preview operator journey
+        env:
+          PLATFORM_OPERATOR_PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: python3 scripts/rehearsal/operator_smoke_ci.py
