@@ -50,26 +50,34 @@ buyer-requested date, checks that the date-only edit requires reapproval and
 that omission retains the original request. The issuance test verifies the
 date, actor and source terms revision in both the exact issued line and its
 approved terms snapshot ([Backend #273](https://github.com/erp4us-org/erp4us/pull/273)).
-After explicit issuance,
-the issuance test calls `procurement_supplier_confirmation.py` with the
-synthetic supplier, purchase order and line identifiers from the issued batch.
-The owner fixture checks the proposed EA quantity and delivery date, a
-quantity difference, permission and scope denials, unmatched references,
-ambiguous input and invalid dates or requests. The v1 requested date remains
-unavailable even when the owner stored it or the excerpt claims a date. The
-initial preview leaves the confirmation at revision zero with no confirmed date.
+After explicit issuance, the same test and `procurement_supplier_confirmation.py`
+exercise the [Procurement v2 contract](https://github.com/erp4us-org/erp4us/blob/b0c8607ccbbe1510b5e8d6cf12c4b2401a0283a6/contracts/openapi/procurement-v2.yaml)
+against the real owner. The scoped GET and read-only paste preview return the
+requested date, recording actor and source terms revision from the approved
+snapshot. The fixture compares 12 March with the proposed 17 March 2027 (five
+calendar days later), checks unknown on a neighboring line, and verifies that
+a date claimed in the excerpt cannot override owner evidence. GET and preview
+both return `503` when the disposable issued snapshot disagrees with its
+approved terms. The fixture restores that snapshot before continuing. v1
+keeps its null requested date. The initial preview leaves the confirmation at
+revision zero with no confirmed date.
 
 The same issuance test then calls `apply_dates` from the owner suite. It
 explicitly applies the reviewed date to one issued line with unchanged EA
 quantity and checks permission and tenant/organization denials, mismatched
 evidence, stale revisions and concurrent retries and updates. After restarting
-Procurement, it verifies that the latest date persists, replay still returns
-the original result, and the neighboring line, issued batch and stored approval
-snapshot are unchanged. This proof uses the Procurement HTTP API. The Backend
-main Rust suite separately checks that the receipt source rejects altered
-dates, actors and terms revisions, and a missing requested-date snapshot.
-The [UI main suite](https://github.com/erp4us-org/erp4us-ui/actions/runs/47649414806)
-covers the revised confirmation review in browser fixtures.
+Procurement, it verifies that the latest confirmed date and original requested
+evidence are returned by v2, v1 replay still returns the original result, and
+the neighboring line, issued batch and stored approval snapshot are unchanged.
+
+The [pinned UI main browser job](https://github.com/erp4us-org/erp4us-ui/actions/runs/47654925676/job/146099042198)
+checks direct entry and paste in browser fixtures: both use the same read-only
+v1 preview and review the same order-line facts before explicit apply. Direct
+entry generates the labeled excerpt; paste preserves entered text. The browser
+fixture is evidence for the UI, while the live Platform owner suite above is
+evidence for the HTTP contract. The pinned UI still shows the requested date
+as unknown; browser comparison against v2 is tracked in
+[erp4us-ui#54](https://github.com/erp4us-org/erp4us-ui/issues/54).
 
 The observer and live diagnostic browser checks use the pinned UI. After
 shutting down the cross-service stack, the runner reuses the pinned Master Data
@@ -120,8 +128,8 @@ and UI pins with the `rehearsal`, `reset-reseed`, and `operator-entry` jobs.
 For the model-only check, run `python3 scripts/rehearsal/material_allocation.py --check-config`;
 standalone Compose v2 or later works without a daemon for this check.
 
-The runner checks out public Backend `66cff3b72df118dedb616662b14f30a237db1ac6`
-and UI `de32bcf8e50f82ca93928fb17fe974bd09266dcc` by exact commit. The UI
+The runner checks out public Backend `b0c8607ccbbe1510b5e8d6cf12c4b2401a0283a6`
+and UI `a73903cc305f57cb8ac2d1753959fff1b87a23cd` by exact commit. The UI
 includes the [accessible frozen shortage paths](https://github.com/erp4us-org/erp4us-ui/pull/47).
 The allocation probe checks the quantities separately. It uses
 the Backend execution-proof Compose overlay and the UI's existing loopback
@@ -188,10 +196,10 @@ reset on a retained operator host.
 ## Source pin rollback
 
 The last qualified source combination is preserved in Platform
-[`b45bbc4128747c1f0e4c101071cd8233e50e209d`](https://github.com/erp4us-org/erp4us-platform/tree/b45bbc4128747c1f0e4c101071cd8233e50e209d)
-([#55 runtime evidence](https://github.com/erp4us-org/erp4us-platform/actions/runs/47644809434)).
-All four hosted lanes used Backend `54c17254677c7159e20c502fc682baeb0cc23194`,
-UI `3c9fc45254354a894f1b5ae23839fa70f1423a03` and locked SDK
+[`5645e033a1a83218585b39fe2a0154ab4bd17b00`](https://github.com/erp4us-org/erp4us-platform/tree/5645e033a1a83218585b39fe2a0154ab4bd17b00)
+([#57 runtime evidence](https://github.com/erp4us-org/erp4us-platform/actions/runs/47650004467)).
+All four hosted lanes used Backend `66cff3b72df118dedb616662b14f30a237db1ac6`,
+UI `de32bcf8e50f82ca93928fb17fe974bd09266dcc` and locked SDK
 `4a70a6cd851de3d85a718b986c188ae4adea794f`. Reproduce it from that Platform
 revision on a fresh disposable stack. To restore it on the current branch,
 restore the scenario, runner and both runbooks together to match that triplet
