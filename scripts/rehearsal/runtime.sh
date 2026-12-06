@@ -14,7 +14,7 @@ case "$#:${1:-}" in
 esac
 
 platform=$(cd -- "$(dirname -- "$0")/../.." && pwd)
-backend_revision=428bf270cdeed0d69c8870e60bae885197ba4c3a
+backend_revision=b183cd2e4f2720eb3c0814f41673559cf382c0f2
 ui_revision=f0108974f3401772a74ef856d13709f4f22994d2
 work=$(mktemp -d)
 backend="$work/backend"
