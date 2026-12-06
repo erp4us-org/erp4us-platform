@@ -10,10 +10,10 @@ listeners. Use single-operator machines and a dedicated Docker daemon.
 
 | Input | Exact revision and use |
 | --- | --- |
-| Backend | [`b0c8607ccbbe1510b5e8d6cf12c4b2401a0283a6`](https://github.com/erp4us-org/erp4us/tree/b0c8607ccbbe1510b5e8d6cf12c4b2401a0283a6): use its Compose files, Preview identity recipe, launcher and synthetic seeds together. Build the owner and Keycloak images locally; MongoDB and NATS are pulled by the digests in Compose. |
+| Backend | [`cfb16754ef3386bef893c62d5a461387fc51f18f`](https://github.com/erp4us-org/erp4us/tree/cfb16754ef3386bef893c62d5a461387fc51f18f): use its Compose files, Preview development identity recipe, launcher and synthetic seeds together. Build the owner and Keycloak images locally; MongoDB and NATS are pulled by the digests in Compose. |
 | Standalone UI | [`a73903cc305f57cb8ac2d1753959fff1b87a23cd`](https://github.com/erp4us-org/erp4us-ui/tree/a73903cc305f57cb8ac2d1753959fff1b87a23cd): run the Angular dev server on Node `24.22.3` with `npm ci` and the checked-in proxy. |
-| Identity and messaging SDK | [`4a70a6cd851de3d85a718b986c188ae4adea794f`](https://github.com/erp4us-org/erp4us-sdk/tree/4a70a6cd851de3d85a718b986c188ae4adea794f): resolved at build time by the pinned Backend's [Cargo.lock](https://github.com/erp4us-org/erp4us/blob/b0c8607ccbbe1510b5e8d6cf12c4b2401a0283a6/Cargo.lock). No separate operator SDK checkout or running SDK service. |
-| Platform proof | [#58](https://github.com/erp4us-org/erp4us-platform/issues/58): require passing [Backend main](https://github.com/erp4us-org/erp4us/actions/runs/47654904682), [UI main](https://github.com/erp4us-org/erp4us-ui/actions/runs/47654925676), [SDK main](https://github.com/erp4us-org/erp4us-sdk/actions/runs/47587596691) and all four hosted [source rehearsal](../../scripts/rehearsal/README.md) jobs on the exact pins before adopting them. Until then use the [last qualified combination](../../scripts/rehearsal/README.md#source-pin-rollback). |
+| Identity and messaging SDK | [`4a70a6cd851de3d85a718b986c188ae4adea794f`](https://github.com/erp4us-org/erp4us-sdk/tree/4a70a6cd851de3d85a718b986c188ae4adea794f): resolved at build time by the pinned Backend's [Cargo.lock](https://github.com/erp4us-org/erp4us/blob/cfb16754ef3386bef893c62d5a461387fc51f18f/Cargo.lock). No separate operator SDK checkout or running SDK service. |
+| Platform proof | [#60](https://github.com/erp4us-org/erp4us-platform/issues/60): require passing [Backend main](https://github.com/erp4us-org/erp4us/actions/runs/47664927650), [UI main](https://github.com/erp4us-org/erp4us-ui/actions/runs/47654925676), [SDK main](https://github.com/erp4us-org/erp4us-sdk/actions/runs/47587596691) and all four hosted [source rehearsal](../../scripts/rehearsal/README.md) jobs on the exact pins before adopting them. Until then use the [#59 source rollback](../../scripts/rehearsal/README.md#source-pin-rollback). |
 
 Record the exact Platform checkout (`git rev-parse HEAD`) alongside these
 inputs. Keep all three source pins together and use the SDK revision in the
@@ -21,12 +21,13 @@ Backend lockfile. [SDK #33](https://github.com/erp4us-org/erp4us-sdk/pull/33)
 completed the NATS envelope authority handoff; the Backend still locks both
 SDK crates to the revision above.
 
-The [source quickstart](https://github.com/erp4us-org/erp4us/blob/b0c8607ccbbe1510b5e8d6cf12c4b2401a0283a6/README.md#run-the-first-slice)
+The [source quickstart](https://github.com/erp4us-org/erp4us/blob/cfb16754ef3386bef893c62d5a461387fc51f18f/README.md#run-the-first-slice)
 uses a synthetic token issuer for the Master Data slice. The operator path below
 uses the Backend's existing `demo-start.sh` and real Preview
-Keycloak. Use the Backend overlay set from that checkout throughout; see the
+Keycloak. Use the Backend overlay set from that checkout throughout. See the
 [Platform topology](container-topology.md) for the relationship between owners,
-workers and stores.
+workers and stores, and the [identity checks](../../scripts/rehearsal/README.md#preview-identity-source-and-artifact-checks)
+for the development recipe and the separate Backend artifact gate.
 
 The [earlier Platform material-allocation job](https://github.com/erp4us-org/erp4us-platform/actions/runs/47566063938/job/145817964611)
 runs the standalone UI through real OIDC, including navigation to Keycloak and
@@ -55,9 +56,9 @@ and provenance from the approved issuance snapshot. Inconsistent source
 evidence returns `503`. The candidate UI supports direct entry (for example
 after a phone acknowledgment) and paste. Both use the same read-only v1
 preview, which shows the requested date as unknown; applying the confirmed
-date is a separate action. The v2 comparison in the browser is tracked in
-[erp4us-ui#54](https://github.com/erp4us-org/erp4us-ui/issues/54). See the
-[owner and browser evidence](../../scripts/rehearsal/README.md#pinned-runtime-rehearsal)
+date is a separate action. The v2 comparison in the browser remains with
+[UI #55](https://github.com/erp4us-org/erp4us-ui/pull/55), which was unmerged
+at candidate selection. See the [owner and browser evidence](../../scripts/rehearsal/README.md#pinned-runtime-rehearsal)
 for the checks against a disposable issued order and the separate UI fixtures.
 
 ## Start a fresh workspace
@@ -90,7 +91,7 @@ checkout() {
     git -C "$1" checkout --detach FETCH_HEAD
     test "$(git -C "$1" rev-parse HEAD)" = "$2"
 }
-checkout erp4us b0c8607ccbbe1510b5e8d6cf12c4b2401a0283a6
+checkout erp4us cfb16754ef3386bef893c62d5a461387fc51f18f
 checkout erp4us-ui a73903cc305f57cb8ac2d1753959fff1b87a23cd
 
 python3 -B "$platform/scripts/rehearsal/operator_preflight.py" \
@@ -280,7 +281,7 @@ are outside this journey.
 The browser proof uses SSH SOCKS on one VM. The fixed TCP forwards separately
 prove UI reachability and TLS-verified OIDC discovery. A VPS and a separate
 operator workstation still need their own SSH, browser trust, workload and
-capacity qualification. For #58 the real VPS and operator workstation checks,
+capacity qualification. For #60 the real VPS and operator workstation checks,
 including resource sampling and reset/reseed there, were **not run**. Use the
 [bounded collector](#capture-host-capacity) and [acceptance checklist](#operator-acceptance-record)
 from [#55](https://github.com/erp4us-org/erp4us-platform/pull/55) to record that evidence separately.

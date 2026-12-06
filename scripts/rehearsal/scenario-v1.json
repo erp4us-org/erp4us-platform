@@ -2,7 +2,7 @@
   "schema_version": 1,
   "scenario": "novamotion-source-rehearsal",
   "backend": {
-    "revision": "b0c8607ccbbe1510b5e8d6cf12c4b2401a0283a6",
+    "revision": "cfb16754ef3386bef893c62d5a461387fc51f18f",
     "sdk_revision": "4a70a6cd851de3d85a718b986c188ae4adea794f",
     "fixtures": [
       "Cargo.toml",

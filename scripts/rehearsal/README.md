@@ -51,7 +51,7 @@ that omission retains the original request. The issuance test verifies the
 date, actor and source terms revision in both the exact issued line and its
 approved terms snapshot ([Backend #273](https://github.com/erp4us-org/erp4us/pull/273)).
 After explicit issuance, the same test and `procurement_supplier_confirmation.py`
-exercise the [Procurement v2 contract](https://github.com/erp4us-org/erp4us/blob/b0c8607ccbbe1510b5e8d6cf12c4b2401a0283a6/contracts/openapi/procurement-v2.yaml)
+exercise the [Procurement v2 contract](https://github.com/erp4us-org/erp4us/blob/cfb16754ef3386bef893c62d5a461387fc51f18f/contracts/openapi/procurement-v2.yaml)
 against the real owner. The scoped GET and read-only paste preview return the
 requested date, recording actor and source terms revision from the approved
 snapshot. The fixture compares 12 March with the proposed 17 March 2027 (five
@@ -76,8 +76,10 @@ v1 preview and review the same order-line facts before explicit apply. Direct
 entry generates the labeled excerpt; paste preserves entered text. The browser
 fixture is evidence for the UI, while the live Platform owner suite above is
 evidence for the HTTP contract. The pinned UI still shows the requested date
-as unknown; browser comparison against v2 is tracked in
-[erp4us-ui#54](https://github.com/erp4us-org/erp4us-ui/issues/54).
+as unknown; browser comparison against v2 remains a follow-up in
+[UI #55](https://github.com/erp4us-org/erp4us-ui/pull/55), which was unmerged
+at candidate selection. The UI's pinned compatibility workflow uses an older
+Backend; use this Platform workflow for proof of the new combination.
 
 The observer and live diagnostic browser checks use the pinned UI. After
 shutting down the cross-service stack, the runner reuses the pinned Master Data
@@ -113,6 +115,22 @@ The GitHub workflow runs the live rehearsal on a disposable hosted runner.
 Changes require a passing hosted live rehearsal before merge. This source-build
 lane does not qualify published artifacts, production trust or OIDC sign-in.
 
+## Preview identity source and artifact checks
+
+[Backend #279](https://github.com/erp4us-org/erp4us/pull/279) separates the
+development recipe from the publisher inputs. The three OIDC source lanes
+(`material-allocation`, `reset-reseed`, `operator-entry`) use the Backend
+Preview Compose overlay, which selects `infrastructure/preview-identity-dev/Dockerfile`
+with `infrastructure/preview-identity` as its build context. The first lane
+builds the overlay directly; the other two use `scripts/demo-start.sh`.
+The development recipe retains bounded Maven download retries, an archive
+fallback on transport failure and SHA-512 verification before extraction.
+
+The existing Backend artifact gate still selects the recorded registry digest
+only when the publisher inputs match the recorded source. It verifies
+attestation and scans the exact image; the development recipe does not share
+that attestation. These Platform source lanes do not replace the artifact gate.
+
 ## Current material allocation source rehearsal
 
 On a disposable Linux host with local Docker, Buildx, Compose v2, Node
@@ -128,7 +146,7 @@ and UI pins with the `rehearsal`, `reset-reseed`, and `operator-entry` jobs.
 For the model-only check, run `python3 scripts/rehearsal/material_allocation.py --check-config`;
 standalone Compose v2 or later works without a daemon for this check.
 
-The runner checks out public Backend `b0c8607ccbbe1510b5e8d6cf12c4b2401a0283a6`
+The runner checks out public Backend `cfb16754ef3386bef893c62d5a461387fc51f18f`
 and UI `a73903cc305f57cb8ac2d1753959fff1b87a23cd` by exact commit. The UI
 includes the [accessible frozen shortage paths](https://github.com/erp4us-org/erp4us-ui/pull/47).
 The allocation probe checks the quantities separately. It uses
@@ -195,15 +213,21 @@ reset on a retained operator host.
 
 ## Source pin rollback
 
-The last qualified source combination is preserved in Platform
-[`5645e033a1a83218585b39fe2a0154ab4bd17b00`](https://github.com/erp4us-org/erp4us-platform/tree/5645e033a1a83218585b39fe2a0154ab4bd17b00)
-([#57 runtime evidence](https://github.com/erp4us-org/erp4us-platform/actions/runs/47650004467)).
-All four hosted lanes used Backend `66cff3b72df118dedb616662b14f30a237db1ac6`,
-UI `de32bcf8e50f82ca93928fb17fe974bd09266dcc` and locked SDK
-`4a70a6cd851de3d85a718b986c188ae4adea794f`. Reproduce it from that Platform
-revision on a fresh disposable stack. To restore it on the current branch,
-restore the scenario, runner and both runbooks together to match that triplet
-and its exercised scope, keep the SDK bundle gate, and rerun all four hosted jobs.
+Use Platform [#59 at `a8cfb6919b76c837c2c3c4a2f43f118195c11e94`](https://github.com/erp4us-org/erp4us-platform/tree/a8cfb6919b76c837c2c3c4a2f43f118195c11e94)
+if the candidate is unqualified or the source rehearsal needs to be rolled
+back. The [completed #59 runtime run](https://github.com/erp4us-org/erp4us-platform/actions/runs/47655746828)
+passed all four hosted lanes with:
+
+- Backend `b0c8607ccbbe1510b5e8d6cf12c4b2401a0283a6`
+- UI `a73903cc305f57cb8ac2d1753959fff1b87a23cd`
+- SDK `4a70a6cd851de3d85a718b986c188ae4adea794f` from the Backend lock
+
+Start from that Platform revision, using its runbook and a fresh workspace
+and disposable stack. Do not mix pins or reuse candidate state. To restore the
+pins on a newer branch, restore the scenario, runner and both runbooks
+together, keep the SDK bundle gate and rerun all four hosted jobs. The #59
+evidence covers its source build; its Backend predates the publisher-input
+correction and must not be used as evidence for artifact qualification.
 
 The earlier #46 source inputs are preserved in Platform
 [`9013a037175e89ef9738d0479abc9279e45fb80d`](https://github.com/erp4us-org/erp4us-platform/tree/9013a037175e89ef9738d0479abc9279e45fb80d)
