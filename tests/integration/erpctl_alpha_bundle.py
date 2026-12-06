@@ -22,6 +22,8 @@ REGISTRY = "docker.io/library/registry@sha256:0048f150f897f13caeb4874e7a9c581792
 BUSYBOX = "docker.io/library/busybox@sha256:66a6306db78bf2dbf3487f293aa8d6990d8e506fdffab9cc43fe422becf886e4"
 HTTP = build_opener(ProxyHandler({}))
 PORT = "18080"
+ROOT = Path(__file__).resolve().parents[2]
+TOKEN = "a" * 64  # Synthetic value for operator configuration tests.
 
 
 def digest(path):
@@ -106,8 +108,9 @@ class Fixture:
         self.manifest.write_text(json.dumps(document))
         sign_statement(self.work, self.manifest, self.statement, self.key)
 
-    def verify(self, denied=None):
-        result = subprocess.run(self.verify_args, capture_output=True, check=False, timeout=20)
+    def verify(self, denied=None, *, operator=None, expected=None):
+        extra = ("--operator-config", operator) if operator is not None else ()
+        result = subprocess.run((*self.verify_args, *extra), capture_output=True, check=False, timeout=20)
         if denied:
             assert result.returncode != 0 and not result.stdout
             assert json.loads(result.stderr)["code"] == denied
@@ -116,7 +119,7 @@ class Fixture:
         assert result.returncode == 0, result.stderr.decode()
         evidence = json.loads(result.stdout)
         assert evidence["manifest_sha256"] == digest(self.manifest)
-        assert json.loads(self.snapshot.read_text()) == self.model
+        assert json.loads(self.snapshot.read_text()) == (self.model if expected is None else expected)
         return evidence
 
 
@@ -129,6 +132,10 @@ def producer(role, metadata, source=None):
         "run_attempt": int(os.environ["GITHUB_RUN_ATTEMPT"]) if source else 1,
         "evidence": {"kind": "fixture", "build_metadata_sha256": metadata},
     }
+
+
+def runtime_binding(binding):
+    binding["schema_version"] = 2
 
 
 def negative_checks(work, cli):
@@ -204,6 +211,173 @@ def negative_checks(work, cli):
     print("Alpha bundle: valid snapshot, tampering, role substitution and Compose denials passed")
 
 
+def runtime_profile_checks(work, cli):
+    refs = {role: f"ghcr.io/example/{role}@sha256:{char * 64}"
+            for role, char in (("api", "a"), ("store", "b"))}
+    fixture = Fixture(work, cli, refs, [producer(role, "c" * 64) for role in refs])
+    model = deepcopy(fixture.model)
+    model["services"]["api"].update(
+        entrypoint=["httpd"],
+        environment={"API_PASSWORD": {"secret": "LOCAL_TOKEN"}},
+        healthcheck={"test": ["CMD", "true"], "interval": "1s", "timeout": "1s", "retries": 3},
+    )
+    model["services"]["reader"]["depends_on"]["api"] = {"condition": "service_healthy"}
+    expected = deepcopy(model)
+    expected["services"]["api"]["environment"]["API_PASSWORD"] = TOKEN
+    config = work / "operator.json"
+
+    config.write_text(json.dumps({"secrets": {"LOCAL_TOKEN": TOKEN}}))
+    fixture.sign(model)
+    fixture.verify("invalid_bundle", operator=config)
+    fixture.sign(model, alter_binding=runtime_binding)
+    fixture.verify("invalid_bundle")
+    fixture.verify(operator=config, expected=expected)
+    assert fixture.snapshot.stat().st_mode & 0o077 == 0
+    fixture.snapshot.unlink()
+
+    for value in ("${HOME}", f"{TOKEN}@external.example", f"{TOKEN}\nFOO=unsafe", ""):
+        config.write_text(json.dumps({"secrets": {"LOCAL_TOKEN": value}}))
+        fixture.verify("invalid_bundle", operator=config)
+    config.write_text(json.dumps({"secrets": {"LOCAL_TOKEN": TOKEN, "UNUSED": TOKEN}}))
+    fixture.verify("invalid_bundle", operator=config)
+    config.write_text(f'{{"secrets":{{"LOCAL_TOKEN":"{TOKEN}","LOCAL_TOKEN":"{TOKEN}"}}}}')
+    fixture.verify("invalid_bundle", operator=config)
+    config.write_text(json.dumps({"secrets": {"LOCAL_TOKEN": TOKEN}}))
+    for change in (
+        {"environment": {"API_PASSWORD": None}},
+        {"environment": {"API_PASSWORD": {"secret": "LOCAL_TOKEN", "default": "fallback"}}},
+        {"environment": {"API_PASSWORD": {"secret": "LOCAL_TOKEN", "prefix": "${REDIRECT}"}}},
+        {"healthcheck": {"test": ["CMD-SHELL", "true"], "interval": "1s", "timeout": "1s", "retries": 3}},
+        {"healthcheck": None},
+        {"cap_drop": ["NET_RAW"]}, {"security_opt": ["label:disable"]},
+        {"tmpfs": ["/tmp:exec"]}, {"cap_add": ["SYS_ADMIN"]},
+        {"volumes": [{"type": "volume", "source": "fixture-data", "target": "/var/run/docker.sock"}]},
+        {"depends_on": {"reader": {"condition": "service_started"}}},
+    ):
+        modified = deepcopy(model)
+        modified["services"]["api"].update(change)
+        fixture.sign(modified, alter_binding=runtime_binding)
+        fixture.verify("invalid_bundle", operator=config)
+    print("Runtime profile: exact operator slots, private snapshot, health and substitution denials passed")
+
+
+def candidate_checks(work, cli):
+    profile = json.loads((ROOT / "infrastructure/alpha/restricted-compose.json").read_bytes())
+    roles = sorted({service["image_role"] for service in profile["services"].values()})
+    evidence = work / "evidence"
+    evidence.mkdir()
+
+    def artifact(data):
+        path = evidence / hashlib.sha256(data).hexdigest()
+        path.write_bytes(data)
+        return path.name
+
+    config_digest = artifact(b'{"os":"linux","architecture":"amd64"}')
+    manifest_digest = artifact(json.dumps({
+        "schemaVersion": 2, "mediaType": "application/vnd.oci.image.manifest.v1+json",
+        "config": {"digest": f"sha256:{config_digest}"}, "layers": [],
+    }).encode())
+    runs = []
+    for index, group in enumerate((roles[:4], roles[4:8], roles[8:]), 1):
+        repo = f"example/producer-{index}"
+        revision = str(index) * 40
+        workflow = ".github/workflows/runtime.yml"
+        receipt = artifact(json.dumps({
+            "id": index, "run_attempt": 2, "path": workflow, "head_sha": revision,
+            "head_branch": "main", "status": "completed", "conclusion": "success", "event": "push",
+            "repository": {"full_name": repo}, "head_repository": {"full_name": repo},
+        }).encode())
+        components = []
+        for role in group:
+            components.append({
+                "role": role, "service_version": f"0.1.{index}", "platform": "linux/amd64",
+                "kind": "registry_manifest", "image": f"ghcr.io/example/{role}@sha256:{manifest_digest}",
+                **{f"{kind}_sha256": artifact(f"synthetic {kind} for {role}".encode())
+                   for kind in ("provenance", "sbom", "scan")},
+            })
+        runs.append({
+            "source_repository": f"github.com/{repo}", "source_revision": revision,
+            "workflow": workflow, "source_branch": "main", "run_id": index, "run_attempt": 2,
+            "run_sha256": receipt, "components": components,
+        })
+    document = {"schema_version": 1, "runs": runs}
+    review = work / "review.json"
+
+    def plan(name, contents, *, denied=False, pin=None):
+        review.write_text(json.dumps(contents))
+        output = work / name
+        result = subprocess.run((
+            "python3", ROOT / "scripts/plan-alpha-candidate.py", "--review", review,
+            "--review-sha256", pin or digest(review), "--evidence-dir", evidence,
+            "--erpctl", cli, "--minimum-free-bytes", "4096", "--output-dir", output,
+        ), capture_output=True, check=False, timeout=20)
+        if denied:
+            assert result.returncode and not output.exists()
+        else:
+            assert result.returncode == 0, result.stderr.decode()
+        return output
+
+    unsigned = plan("unsigned", document)
+    repeated = plan("repeated", document)
+    assert all(path.read_bytes() == (repeated / path.name).read_bytes() for path in unsigned.iterdir())
+    plan("denied", document, denied=True, pin="0" * 64)
+    for key, value in (("kind", "oci_archive"), ("platform", "linux/arm64"),
+                       ("image", "ghcr.io/example/sales:latest")):
+        modified = deepcopy(document)
+        modified["runs"][0]["components"][0][key] = value
+        plan("denied", modified, denied=True)
+    modified = deepcopy(document)
+    modified["runs"][0]["run_attempt"] = 1
+    plan("denied", modified, denied=True)
+    modified = deepcopy(document)
+    modified["runs"][0]["components"].pop()
+    plan("denied", modified, denied=True)
+    index = artifact(b'{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[]}')
+    modified = deepcopy(document)
+    modified["runs"][0]["components"][0]["image"] = f"ghcr.io/example/index@sha256:{index}"
+    plan("denied", modified, denied=True)
+    evidence_file = evidence / runs[0]["components"][0]["sbom_sha256"]
+    evidence_file.write_bytes(b"substituted")
+    plan("denied", document, denied=True)
+
+    fragments = json.loads((unsigned / "release-inputs.json").read_bytes())
+    inventory = json.loads((unsigned / "inventory.json").read_bytes())
+    refs = [f'{image["repository"]}@{image["digest"]}' for image in fragments["images"]]
+    fixture = Fixture(work, cli, {"api": refs[0], "store": refs[0]}, inventory["images"])
+    fixture.document["images"] = fragments["images"]
+    fixture.document["alpha_bundle"] = fragments["alpha_bundle"]
+    for name in ("compose.json", "inventory.json"):
+        shutil.copyfile(unsigned / name, fixture.bundle / name)
+    assert {producer["source_revision"] for producer in inventory["images"]} == {
+        "1" * 40, "2" * 40, "3" * 40,
+    }
+    assert len({ref.split("@")[1] for ref in refs}) == 1
+    fixture.manifest.write_text(json.dumps(fixture.document))
+    sign_statement(work, fixture.manifest, fixture.statement, fixture.key)
+    model = json.loads((unsigned / "compose.json").read_bytes())
+    tokens = {}
+    for service in model["services"].values():
+        env = service.get("environment", {})
+        for name, value in env.items():
+            if isinstance(value, dict):
+                tokens[value["secret"]] = TOKEN
+                env[name] = f'{value.get("prefix", "")}{TOKEN}{value.get("suffix", "")}'
+    config = work / "operator.json"
+    config.write_text(json.dumps({"secrets": tokens}))
+    fixture.verify(operator=config, expected=model)
+    subprocess.run(("docker", "compose", "--env-file", "/dev/null", "-f",
+                    fixture.snapshot, "config", "--quiet"), check=True, timeout=20)
+    fixture.snapshot.unlink()
+    inventory["images"][0]["image"] = inventory["images"][1]["image"]
+    inventory_path = fixture.bundle / "inventory.json"
+    inventory_path.write_text(json.dumps(inventory))
+    fixture.document["alpha_bundle"]["inventory_sha256"] = digest(inventory_path)
+    fixture.manifest.write_text(json.dumps(fixture.document))
+    sign_statement(work, fixture.manifest, fixture.statement, fixture.key)
+    fixture.verify("invalid_bundle", operator=config)
+    print("Candidate: reviewed run/attempt matching, deterministic mixed set, full model config and denials passed")
+
+
 def run(argv, *, env, data=None, timeout=90, check=True):
     result = subprocess.run(argv, env=env, input=data, capture_output=True, timeout=timeout)
     if check and result.returncode:
@@ -254,6 +428,31 @@ def produce_images(work, address, docker):
     return references, producers, configs
 
 
+def configure_runtime_fixture(fixture):
+    fixture.model["services"]["seed"].update(
+        entrypoint=["sh", "-ec"],
+        command=["printenv FIXTURE_TOKEN | grep -Eq '^[a-f0-9]{64}'; "
+                 "mkdir -p /data/www; echo alpha-fixture > /data/www/index.html"],
+        environment={"FIXTURE_TOKEN": {"secret": "FIXTURE_TOKEN"}},
+    )
+    fixture.model["services"]["api"]["healthcheck"] = {
+        "test": ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"],
+        "interval": "1s", "timeout": "1s", "retries": 10,
+    }
+    fixture.model["services"]["reader"]["depends_on"]["api"] = {"condition": "service_healthy"}
+    for service in ("api", "reader"):
+        fixture.model["services"][service]["volumes"] = [
+            {**fixture.model["services"][service]["volumes"][0],
+             "read_only": True, "volume": {"nocopy": True}},
+        ]
+    config = fixture.work / "operator.json"
+    config.write_text(json.dumps({"secrets": {"FIXTURE_TOKEN": TOKEN}}))
+    expected = deepcopy(fixture.model)
+    expected["services"]["seed"]["environment"]["FIXTURE_TOKEN"] = TOKEN
+    fixture.sign(alter_binding=runtime_binding)
+    return fixture.verify(operator=config, expected=expected)
+
+
 def live_rehearsal(work, cli):
     project = os.environ["COMPOSE_PROJECT_NAME"]
     assert re.fullmatch(r"[a-z0-9][a-z0-9-]*", project)
@@ -277,8 +476,7 @@ def live_rehearsal(work, cli):
         references, producers, configs = produce_images(work, address, docker)
         fixture = Fixture(work, cli, references, producers)
         fixture.document["git_commit"] = os.environ["GITHUB_SHA"]
-        fixture.sign()
-        evidence = fixture.verify()
+        evidence = configure_runtime_fixture(fixture)
 
         store = docker("info", "--format", "{{.DockerRootDir}}").stdout.decode().strip()
         assert shutil.disk_usage(store).free >= evidence["minimum_free_bytes"]
@@ -312,6 +510,9 @@ def live_rehearsal(work, cli):
                     assert container["State"]["Status"] == "exited" and container["State"]["ExitCode"] == 0
                 else:
                     assert container["State"]["Running"]
+                    assert not container["Mounts"][0]["RW"]
+                    if service == "api":
+                        assert container["State"]["Health"]["Status"] == "healthy"
             compose("stop")
             assert not compose("ps", "--quiet").stdout.strip()
             docker("volume", "inspect", volume)
@@ -338,4 +539,8 @@ if __name__ == "__main__":
         if args.live:
             live_rehearsal(Path(directory), args.erpctl.resolve())
         else:
-            negative_checks(Path(directory), args.erpctl.resolve())
+            for name, check in (("legacy", negative_checks), ("runtime", runtime_profile_checks),
+                                ("candidate", candidate_checks)):
+                work = Path(directory) / name
+                work.mkdir()
+                check(work, args.erpctl.resolve())

@@ -185,6 +185,9 @@ enum ReleaseCommand {
         /// Write the validated snapshot to a new file in an operator-controlled directory.
         #[arg(long)]
         compose_output: Option<PathBuf>,
+        /// Read local hex secret slots from a private operator-owned JSON file.
+        #[arg(long, requires = "compose_output")]
+        operator_config: Option<PathBuf>,
     },
     /// Validate a local manifest and optionally check a trusted pin or signature.
     Validate {
@@ -687,10 +690,15 @@ fn run(command: Command, output: Output, root: &std::path::Path) -> Result<(), C
                     release,
                     bundle,
                     compose_output,
+                    operator_config,
                 },
         } => {
             let manifest = release.verify(Channel::Nightly)?;
-            let verified = manifest.verify_alpha_bundle(&bundle, &client_version()?)?;
+            let verified = manifest.configure_alpha_bundle(
+                &bundle,
+                &client_version()?,
+                operator_config.as_deref(),
+            )?;
             if let Some(path) = compose_output {
                 write_compose_snapshot(&path, &verified.compose)?;
             }
