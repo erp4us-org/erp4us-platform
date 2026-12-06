@@ -148,3 +148,24 @@ uses the pinned identity/browser ports `19443`/`14200` and owner ports
 `18180`, `18190`–`18194` on loopback; a live run fails early if any is in use.
 
 [allocation-policy]: https://github.com/erp4us-org/erp4us/pull/258
+
+## Restricted source reset and reseed
+
+The [operator runbook](../../docs/development/restricted-demonstrator.md#reset-preflight-and-stop)
+uses `reset_preflight.py` for read-only inspection. The `reset-reseed` job in
+**Pinned runtime rehearsal** uses a fresh GitHub-hosted VM and the same Backend
+pin as the material allocation rehearsal. It starts the ordinary Preview with
+the upstream launcher and its existing synthetic seed jobs. In each of two
+cycles it checks owner readiness, OIDC discovery against the generated public
+certificate, and the public browser metadata for the default realm. It adds a
+marker to the MongoDB volume, checks that the wrong project and a stopped
+foreign container sharing that volume are refused, and confirms the marker
+remains. After removing the foreign test container and rechecking ownership,
+it runs the pinned Backend reset script. The project containers, networks and
+volumes must be gone and the active identity must have been archived. On
+reseed, the marker must be absent and the same smoke must pass again.
+
+The VM and private workspace are disposable even on test failure. This job
+does not run Angular or the order-to-receipt browser suite; see the material
+allocation job above for that evidence. It does not qualify destructive
+reset on a retained operator host.

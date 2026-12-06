@@ -44,6 +44,8 @@ jobs:
           python3 -m unittest discover -s tests/integration -p test_preview_observer.py
       - name: Validate synthetic rehearsal inventory checks
         run: python3 -m unittest discover -s tests/integration -p test_rehearsal_scenario.py
+      - name: Validate reset preflight ownership denials
+        run: python3 -m unittest discover -s tests/integration -p test_reset_preflight.py
   quality-gate:
     needs: [erpctl, compose-syntax]
     if: ${{ always() }}
