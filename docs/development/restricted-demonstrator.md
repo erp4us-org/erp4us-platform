@@ -10,16 +10,16 @@ listeners. Use single-operator machines and a dedicated Docker daemon.
 
 | Input | Exact revision and use |
 | --- | --- |
-| Backend | [`428bf270cdeed0d69c8870e60bae885197ba4c3a`](https://github.com/erp4us-org/erp4us/tree/428bf270cdeed0d69c8870e60bae885197ba4c3a): use its Compose files, Preview identity recipe, launcher and synthetic seeds together. Build the owner and Keycloak images locally; MongoDB and NATS are pulled by the digests in Compose. |
+| Backend | [`b183cd2e4f2720eb3c0814f41673559cf382c0f2`](https://github.com/erp4us-org/erp4us/tree/b183cd2e4f2720eb3c0814f41673559cf382c0f2): use its Compose files, Preview identity recipe, launcher and synthetic seeds together. Build the owner and Keycloak images locally; MongoDB and NATS are pulled by the digests in Compose. |
 | Standalone UI | [`f0108974f3401772a74ef856d13709f4f22994d2`](https://github.com/erp4us-org/erp4us-ui/tree/f0108974f3401772a74ef856d13709f4f22994d2): run the Angular dev server on Node `24.22.3` with `npm ci` and the checked-in proxy. |
-| Identity and messaging SDK | [`4a70a6cd851de3d85a718b986c188ae4adea794f`](https://github.com/erp4us-org/erp4us-sdk/tree/4a70a6cd851de3d85a718b986c188ae4adea794f): resolved at build time by the pinned Backend's [Cargo.lock](https://github.com/erp4us-org/erp4us/blob/428bf270cdeed0d69c8870e60bae885197ba4c3a/Cargo.lock). No separate operator SDK checkout or running SDK service. |
+| Identity and messaging SDK | [`4a70a6cd851de3d85a718b986c188ae4adea794f`](https://github.com/erp4us-org/erp4us-sdk/tree/4a70a6cd851de3d85a718b986c188ae4adea794f): resolved at build time by the pinned Backend's [Cargo.lock](https://github.com/erp4us-org/erp4us/blob/b183cd2e4f2720eb3c0814f41673559cf382c0f2/Cargo.lock). No separate operator SDK checkout or running SDK service. |
 | Platform proof | [#47](https://github.com/erp4us-org/erp4us-platform/issues/47): the [source rehearsal](../../scripts/rehearsal/README.md) records the qualification and rollback paths. |
 
 Record the exact Platform checkout (`git rev-parse HEAD`) alongside these
 inputs. Keep all three source pins together and use the SDK revision in the
 Backend lockfile.
 
-The [source quickstart](https://github.com/erp4us-org/erp4us/blob/428bf270cdeed0d69c8870e60bae885197ba4c3a/README.md#run-the-first-slice)
+The [source quickstart](https://github.com/erp4us-org/erp4us/blob/b183cd2e4f2720eb3c0814f41673559cf382c0f2/README.md#run-the-first-slice)
 uses a synthetic token issuer for the Master Data slice. The operator path below
 uses the Backend's existing `demo-start.sh` and real Preview
 Keycloak. Use the Backend overlay set from that checkout throughout; see the
@@ -77,7 +77,7 @@ checkout() {
     git -C "$1" checkout --detach FETCH_HEAD
     test "$(git -C "$1" rev-parse HEAD)" = "$2"
 }
-checkout erp4us 428bf270cdeed0d69c8870e60bae885197ba4c3a
+checkout erp4us b183cd2e4f2720eb3c0814f41673559cf382c0f2
 checkout erp4us-ui f0108974f3401772a74ef856d13709f4f22994d2
 
 python3 -B "$platform/scripts/rehearsal/operator_preflight.py" \
