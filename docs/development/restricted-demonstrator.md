@@ -15,6 +15,12 @@ listeners. Use single-operator machines and a dedicated Docker daemon.
 | Identity and messaging SDK | [`22a40011935fa0e6d8b0c04d86812ad3db9c18ae`](https://github.com/erp4us-org/erp4us-sdk/tree/22a40011935fa0e6d8b0c04d86812ad3db9c18ae): resolved at build time by the pinned Backend's [Cargo.lock](https://github.com/erp4us-org/erp4us/blob/771fe4fcf21a73ffab76887ab0de1a40af946d9a/Cargo.lock). No separate SDK checkout or running SDK service. |
 | Platform proof | [#38](https://github.com/erp4us-org/erp4us-platform/pull/38), merged at `4ac558b33b7a642cea6113f883229cc09017d15b`: use the [material allocation rehearsal](../../scripts/rehearsal/README.md#current-material-allocation-source-rehearsal) for the automated proof with these exact Backend and UI pins. |
 
+Record the exact Platform checkout (`git rev-parse HEAD`) alongside these
+inputs. Keep all three source pins for this slice. Coordinate a later Platform
+repin and rerun the source evidence after
+[Backend #263](https://github.com/erp4us-org/erp4us/issues/263) qualifies its SDK
+adoption; do not override the SDK lock in this run.
+
 The [source quickstart](https://github.com/erp4us-org/erp4us/blob/771fe4fcf21a73ffab76887ab0de1a40af946d9a/README.md#run-the-first-slice)
 uses a synthetic token issuer for the Master Data slice. The operator path below
 uses the Backend's existing `demo-start.sh` and real Preview
@@ -46,24 +52,21 @@ for receipt evidence.
 
 ## Start a fresh workspace
 
-Use Docker Engine 28+ with local Compose v2 and Buildx, Git, OpenSSL, curl,
-Python 3, Node `24.22.3` and its npm. Use a fresh shell with no inherited
-`ERP4US_*`, `DEV_*`, `COMPOSE_*`, Docker context/host or npm registry overrides.
-Confirm Docker targets only the dedicated local daemon. The upstream launcher
-uses the fixed Compose project `erp4us-preview`. Before continuing, the
-following inventory must be empty and ports `4200`, `9443`, `8080`, and
-`8090`–`8094` must be free:
+Use a Linux amd64 host with Docker Engine 28+, the Compose and Buildx plugins,
+Git, OpenSSL, curl, iproute2 (`ss`), Python 3.10+, Node `24.22.3` and its npm.
+Use a fresh shell with no launcher, Docker, Git or Node/npm overrides and no
+local or global configuration redirecting public source or package downloads.
+The [hosted qualification](#hosted-qualification-and-resource-evidence) runs
+only on a disposable GitHub-hosted runner. An operator session on a separate
+host requires independent approval.
 
-```sh
-docker ps -a --filter label=com.docker.compose.project=erp4us-preview
-docker network ls --filter label=com.docker.compose.project=erp4us-preview
-docker volume ls --filter label=com.docker.compose.project=erp4us-preview
-```
-
-In Bash, create a private workspace and fetch only the reviewed revisions:
+From the root of the reviewed Platform checkout, in Bash, create a private
+workspace and fetch only the reviewed revisions:
 
 ```bash
 set -e
+platform=$PWD
+git rev-parse HEAD
 umask 077
 demo=$(mktemp -d "${TMPDIR:-/tmp}/erp4us-operator.XXXXXX")
 cd "$demo"
@@ -79,6 +82,11 @@ checkout() {
 checkout erp4us 771fe4fcf21a73ffab76887ab0de1a40af946d9a
 checkout erp4us-ui c852d99310c256a5273e8166fcef16ce605837f2
 
+python3 "$platform/scripts/rehearsal/operator_preflight.py" \
+    --backend "$demo/erp4us" --ui "$demo/erp4us-ui"
+
+# Keep the launcher on the same dedicated local socket as the preflight.
+export DOCKER_HOST=unix:///var/run/docker.sock DOCKER_CONFIG="$demo/docker"
 cd "$demo/erp4us"
 time sh scripts/demo-start.sh
 cp ui/public/demo-oidc.json "$demo/erp4us-ui/public/demo-oidc.json"
@@ -86,6 +94,14 @@ cd "$demo/erp4us-ui"
 npm ci
 npm start -- --host 127.0.0.1 --live-reload=false --hmr=false
 ```
+
+Stop if preflight refuses. It verifies clean pinned source roots, lockfiles
+and SDK resolution, host and daemon architecture, tools and measured resource
+headroom. The fixed `erp4us-preview` project must be empty and TCP ports
+`4200`, `9443`, `8080`, and `8090`–`8094` free. Run on a dedicated local daemon
+and ensure the workspace and Docker data-root filesystem are inspectable.
+Preflight reports available memory, logical CPU count, load and free bytes;
+these observations do not define sufficient resources for a cold build.
 
 Copy only the public `demo-oidc.json` metadata. The launcher's generated
 credentials and keys stay in the private Backend workspace. Supply only the
@@ -107,18 +123,19 @@ preview() {
         -f compose.sales.yaml -f compose.sales-events.yaml -f compose.inventory.yaml \
         -f compose.procurement.yaml "$@"
 }
-preview ps --all
-curl -fsS --noproxy '*' --max-time 5 http://127.0.0.1:8080/health/ready -o /dev/null
-curl -fsS --noproxy '*' --max-time 5 http://127.0.0.1:8090/health/ready -o /dev/null
-curl -fsS --noproxy '*' --max-time 5 http://127.0.0.1:8092/health/ready -o /dev/null
-curl -fsS --noproxy '*' --max-time 5 http://127.0.0.1:4200/local-access -o /dev/null
+export DOCKER_HOST=unix:///var/run/docker.sock DOCKER_CONFIG="$demo/docker"
+python3 "$platform/scripts/rehearsal/operator_preflight.py" \
+    --backend "$demo/erp4us" --running
 ```
 
-Require successful init jobs and running APIs and workers. MongoDB and NATS
-must have no host port mappings; published owner ports and Keycloak must bind
-only `127.0.0.1`. Verify the Angular listener on the host as well (for example
-with `ss -ltn`). A failed readiness probe is a failed smoke until it succeeds;
-inspect only the affected project and redact any shared diagnostics.
+Set `platform` and `demo` to the same absolute paths in each shell. The
+read-only check requires successful init jobs and running APIs and workers,
+verifies Engine publications and host TCP listeners (including Angular), probes
+Master Data, Manufacturing and Sales readiness, validates the TLS issuer and
+checks the UI route. MongoDB and NATS must have no host port mappings. It
+reuses the #44 reset-scope check without reading the generated Compose env.
+A refusal or failed probe is a failed smoke; inspect only this project and
+redact any shared diagnostics.
 
 If browsing on a separate operator workstation, keep the same ports on both
 ends. With the SSH host key already verified, use:
@@ -171,9 +188,10 @@ curl -fsS --noproxy '*' --max-time 5 --cacert /path/to/localhost.crt \
    not change preview origins, redirect allowlists or the ArticleApi
    loopback restriction to make sign-in work.
 
-The two hosted suites establish the OIDC round trip on their respective
-loopback pairs. Record the operator smoke separately, including the actual SSH
-round trip if used; the hosted jobs did not exercise an SSH tunnel.
+The earlier hosted suites establish the OIDC round trip on their respective
+loopback pairs. Record the operator's complete SSH browser round trip and
+grant checks separately; the hosted entry smoke described below stops at the
+login form.
 
 ## Reset preflight and stop
 
@@ -212,15 +230,36 @@ registration tying the disposable deployment and dataset to that host remain
 unqualified. The rehearsal does not install a timer or qualify SSH/browser
 acceptance, visitor isolation or `erpctl` update.
 
-For the operator record, measure checkout-to-ready and launcher-to-ready
-separately where possible, noting cold or reused build cache. Record disk
-headroom before and after the build (`df -h`), the stack's single-snapshot
-CPU/memory (`preview ps -q --status running | xargs -r docker stats --no-stream`,
-after readiness), and host OS/architecture, Docker and Node versions.
-Include the UI host process separately if measuring total use. The hosted
-Platform material job took **22m 44s** end to end, including build, install,
-browser and cleanup; this is neither startup latency nor host sizing evidence.
-No isolated-host startup or resource measurement is available here.
+## Hosted qualification and resource evidence
+
+The `operator-entry` job in [Pinned runtime rehearsal](../../.github/workflows/runtime-rehearsal.yml)
+runs `python3 scripts/rehearsal/operator_smoke_ci.py` on a fresh `ubuntu-24.04`
+GitHub-hosted VM. It runs the pinned default launcher and standalone UI, checks
+the source inputs, publication map, readiness and #44 read-only reset scope,
+and stops the project without deleting volumes. The VM disposes of the
+synthetic stack. It creates a public-key-only, loopback-only SSH server on that
+VM for the test. The two fixed TCP forwards bind to a second loopback address
+to avoid conflicts with the services and are checked with the original HTTP
+origin and TLS issuer. Chromium uses a SOCKS forward in the same SSH session
+so both browser URLs remain literal `127.0.0.1`. It verifies the real Keycloak
+login form and exact callback target without submitting credentials. This
+does not qualify remote-host SSH setup, a complete sign-in over the fixed
+operator forwards, or access from a second machine.
+
+Use the job log and step summary for these separate observations:
+
+| Phase | Recorded evidence |
+| --- | --- |
+| Source and preflight | Exact Platform, Backend, UI and SDK revisions, lock hashes, OS/architecture, tools and available memory, disk and CPUs. |
+| Cold launcher and UI preparation | Source fetch time, launcher build-and-seed time, locked `npm ci` time and separate UI startup/readiness time. Build/seed and npm phases record before/after and two-second sampled minimum available host memory and free disk, plus interval-average host CPU busy percentage. |
+| Ready, idle stack | One CPU/memory sample per running container, Angular process-group RSS (shared pages may be counted more than once), and host headroom after the browser and SSH fixture exit. |
+
+Workspace and Docker data-root free bytes may refer to the same filesystem;
+do not sum them. Host memory/disk samples include other runner activity and
+may miss short peaks. Neither these measurements nor the older 22m 44s
+material-allocation job establish that any particular VPS fits. For approved
+operator hosting, record the same phases under the actual demo workload and
+note cache state. Until then, host capacity and public access remain unqualified.
 
 ## Artifact-only and readiness gaps
 

@@ -9,10 +9,14 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import subprocess
 import sys
 
 from material_allocation import BACKEND, UI
-from reset_preflight import DOCKER, LABEL, PROJECT, VOLUMES, Inventory, Refused, read_command
+from reset_preflight import (
+    LABEL, PROJECT, VOLUMES, Inventory, Refused, clean_environment, compose_model, read_command, verify,
+)
+from reset_reseed_ci import smoke
 
 
 SDK = "22a40011935fa0e6d8b0c04d86812ad3db9c18ae"
@@ -84,6 +88,38 @@ def verify_publications(runtime, bound):
         raise Refused("unexpected host listener on a Preview port")
 
 
+def check_running(backend, env):
+    model = compose_model(backend, env)
+    inventory = Inventory(backend, env)
+    verify(backend, model, inventory)  # #44 read-only reset-scope preflight
+    expected_running = {
+        service for service, definition in model["services"].items()
+        if not definition.get("profiles") and not service.endswith(("-init", "-seed"))
+    }
+    running = {}
+    for container_id in inventory.containers(f"label={LABEL}project={PROJECT}"):
+        service, status, exit_code, network, ports = json.loads(inventory.docker(
+            "container", "inspect", "--format",
+            '[{{json (index .Config.Labels "com.docker.compose.service")}},'
+            '{{json .State.Status}},{{json .State.ExitCode}},{{json .HostConfig.NetworkMode}},'
+            '{{json .NetworkSettings.Ports}}]', container_id,
+        ))
+        if network != f"{PROJECT}_default":
+            raise Refused("unexpected network mode in the default Preview project")
+        if status == "running":
+            running[service] = (ports, container_id)
+        elif status != "exited" or exit_code != 0:
+            raise Refused("a Preview container is neither running nor successfully finished")
+    if running.keys() != expected_running:
+        raise Refused("unexpected running service inventory for the default Preview project")
+    verify_publications({name: ports for name, (ports, _) in running.items()}, listeners(backend, env))
+    smoke(backend, env)
+    command(backend, env, "curl", "-fsS", "--noproxy", "*", "--max-time", "5",
+            "-o", os.devnull, f"{ORIGIN}/local-access")
+    print("Default Preview: owner readiness, OIDC discovery, UI, loopback and reset scope passed", flush=True)
+    return [container_id for _, container_id in running.values()]
+
+
 def preflight(backend, ui, env):
     if (platform.system(), platform.machine()) != ("Linux", "x86_64"):
         raise Refused("the pinned operator demonstrator requires Linux amd64")
@@ -114,11 +150,12 @@ def preflight(backend, ui, env):
     if not docker_root.is_absolute():
         raise Refused("Docker data root is not an absolute local path")
     usage = resources(backend, docker_root)
-    if min(usage.values()) < 0 or not all(usage[key] for key in (
+    if not all(usage[key] > 0 for key in (
         "available_memory_bytes", "available_logical_cpus", "workspace_free_bytes", "docker_root_free_bytes"
     )):
         raise Refused("could not establish nonzero workspace and Docker headroom")
-    print(json.dumps({"kernel": platform.release(), "architecture": "amd64",
+    print(json.dumps({"os": platform.freedesktop_os_release()["PRETTY_NAME"],
+                      "kernel": platform.release(), "architecture": "amd64",
                       "versions": versions, "before_build": usage}, sort_keys=True), flush=True)
 
     backend_lock = verify_source(backend, BACKEND, "Cargo.lock", env)
@@ -147,17 +184,23 @@ def preflight(backend, ui, env):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--backend", type=Path, required=True)
-    parser.add_argument("--ui", type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--ui", type=Path, help="check the host and fresh pinned source inputs")
+    mode.add_argument("--running", action="store_true", help="check the running default Preview project")
     args = parser.parse_args()
     try:
-        preflight(args.backend.resolve(strict=True), args.ui.resolve(strict=True), os.environ)
+        backend = args.backend.resolve(strict=True)
+        if args.running:
+            check_running(backend, clean_environment())
+        else:
+            preflight(backend, args.ui.resolve(strict=True), os.environ)
+            print("Default Preview preflight passed (read-only; no capacity or deployment approval)")
     except Refused as error:
         print(f"Operator preflight refused: {error}", file=sys.stderr)
         return 1
-    except (OSError, ValueError, IndexError):
+    except (OSError, ValueError, IndexError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError):
         print("Operator preflight refused: unreadable or unexpected host or source metadata", file=sys.stderr)
         return 1
-    print("Default Preview preflight passed (read-only; no capacity or deployment approval)")
     return 0
 
 
