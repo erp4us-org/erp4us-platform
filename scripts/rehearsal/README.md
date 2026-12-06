@@ -51,7 +51,7 @@ that omission retains the original request. The issuance test verifies the
 date, actor and source terms revision in both the exact issued line and its
 approved terms snapshot ([Backend #273](https://github.com/erp4us-org/erp4us/pull/273)).
 After explicit issuance, the same test and `procurement_supplier_confirmation.py`
-exercise the [Procurement v2 contract](https://github.com/erp4us-org/erp4us/blob/76cd182b8c3c2760bdacae6dc863237ba7b89e9e/contracts/openapi/procurement-v2.yaml)
+exercise the [Procurement v2 contract](https://github.com/erp4us-org/erp4us/blob/8a4e0c15dfb205e547fd6530769a40a1453aed0b/contracts/openapi/procurement-v2.yaml)
 against the real owner. The scoped GET and read-only paste preview return the
 requested date, recording actor and source terms revision from the approved
 snapshot. The fixture compares 12 March with the proposed 17 March 2027 (five
@@ -70,12 +70,12 @@ Procurement, it verifies that the latest confirmed date and original requested
 evidence are returned by v2, v1 replay still returns the original result, and
 the neighboring line, issued batch and stored approval snapshot are unchanged.
 
-The [pinned UI main workflow](https://github.com/erp4us-org/erp4us-ui/actions/runs/47673740218)
-checks direct entry and paste with browser fixtures. The UI's [pinned
-compatibility workflow](https://github.com/erp4us-org/erp4us-ui/actions/runs/47673740263)
-uses an older Backend. The [material-allocation lane](#current-material-allocation-source-rehearsal)
-checks the actual v2 browser comparison against the same candidate Backend
-as the owner tests above.
+The [pinned UI main workflow](https://github.com/erp4us-org/erp4us-ui/actions/runs/47685266961)
+checks the draft-date editor, direct entry and paste with browser fixtures.
+The [pinned UI main compatibility workflow](https://github.com/erp4us-org/erp4us-ui/actions/runs/47685267009)
+uses the same Backend revision. The [Platform material-allocation lane](#current-material-allocation-source-rehearsal)
+also verifies the browser's v2 draft-date readback and issued-line comparison
+against that owner.
 
 The observer and live diagnostic browser checks use the pinned UI. After
 shutting down the cross-service stack, the runner reuses the pinned Master Data
@@ -142,8 +142,8 @@ and UI pins with the `rehearsal`, `reset-reseed`, and `operator-entry` jobs.
 For the model-only check, run `python3 scripts/rehearsal/material_allocation.py --check-config`;
 standalone Compose v2 or later works without a daemon for this check.
 
-The runner checks out public Backend `76cd182b8c3c2760bdacae6dc863237ba7b89e9e`
-and UI `b8695b3ddea6e731a251bd56b856bae416bbf0d8` by exact commit. The UI
+The runner checks out public Backend `8a4e0c15dfb205e547fd6530769a40a1453aed0b`
+and UI `6cf37585e9379ed1472c4e923084235a9bc130ed` by exact commit. The UI
 includes the [accessible frozen shortage paths](https://github.com/erp4us-org/erp4us-ui/pull/47).
 The allocation probe checks the quantities separately. It uses
 the Backend execution-proof Compose overlay and the UI's existing loopback
@@ -163,9 +163,12 @@ tenant `ddcae139-c1e8-47d2-8b48-349cb6f30ce5` and organization
 dataset because frozen history is organization-scoped.
 
 In the temporary UI checkout, the runner extends the existing real-Keycloak
-browser fixture for ten `NM-1000/A`. Before approvals it saves the buyer's
-12 March 2027 request for `NM-ENDPLATE` through the owner terms API with the
-browser's scoped preparer session. The two approvals and issuance remain
+browser fixture for ten `NM-1000/A`. Before approvals, the buyer enters
+12 March 2027 for `NM-ENDPLATE` in **Draft purchase terms**. The test checks
+that entering a date sends no Procurement write and leaves the owner's v2
+response unchanged. **Save draft purchase terms** sends the one v1 write;
+on reopening the draft, a new v2 response and the rendered row confirm the
+date, buyer actor and source revision. The two approvals and issuance remain
 separate browser actions. After issuance the buyer opens **Review delivery
 dates** from that exact line and sees blank acknowledgment fields; navigation
 issues no preview or apply. The v2 preview and verification read show
@@ -219,22 +222,28 @@ does not run Angular or the order-to-receipt browser suite; see the material
 allocation job above for that evidence. It does not qualify destructive
 reset on a retained operator host.
 
+On failure, the hosted reset and SSH operator jobs report the launcher action
+and exit status or timeout, public OIDC metadata presence, and a five-second
+snapshot of allowlisted states for three Preview services. These are progress
+observations, not a root-cause diagnosis. Launcher output stays suppressed.
+
 ## Source pin rollback
 
-Use Platform [#61 at `1af6e1f1b8ebb57e8d7792285a46762d64ddc4ff`](https://github.com/erp4us-org/erp4us-platform/tree/1af6e1f1b8ebb57e8d7792285a46762d64ddc4ff)
+Use Platform [#63 at `d1678953684084c9f2af96b0529867e614a65363`](https://github.com/erp4us-org/erp4us-platform/tree/d1678953684084c9f2af96b0529867e614a65363)
 if the candidate is unqualified or the source rehearsal needs to be rolled
-back. The [completed #61 runtime run](https://github.com/erp4us-org/erp4us-platform/actions/runs/47665739300)
-passed all four hosted lanes on a PR tree identical to the #61 merge, with:
+back. The [second #63 runtime attempt](https://github.com/erp4us-org/erp4us-platform/actions/runs/47675555615/attempts/2)
+passed all four hosted lanes on a PR tree identical to the #63 merge, with:
 
-- Backend `cfb16754ef3386bef893c62d5a461387fc51f18f`
-- UI `a73903cc305f57cb8ac2d1753959fff1b87a23cd`
+- Backend `76cd182b8c3c2760bdacae6dc863237ba7b89e9e`
+- UI `b8695b3ddea6e731a251bd56b856bae416bbf0d8`
 - SDK `4a70a6cd851de3d85a718b986c188ae4adea794f` from the Backend lock
 
-Start from that Platform revision, using its runbook and a fresh workspace
+For an in-progress #63 workspace, keep its existing pins and runbook. For a
+new run, start from that Platform revision, using its runbook and a fresh workspace
 and disposable stack. Do not mix pins or reuse candidate state. To restore the
 pins on a newer branch, restore the scenario, runners and both runbooks
-together, keep the SDK bundle gate and rerun all four hosted jobs. #61 retains
-the corrected Preview identity source but does not demonstrate browser v2.
+together, keep the SDK bundle gate and rerun all four hosted jobs. #63 proves
+the v2 issued-line review; its pinned UI does not edit the draft date.
 
 The earlier #46 source inputs are preserved in Platform
 [`9013a037175e89ef9738d0479abc9279e45fb80d`](https://github.com/erp4us-org/erp4us-platform/tree/9013a037175e89ef9738d0479abc9279e45fb80d)

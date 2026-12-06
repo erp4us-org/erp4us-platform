@@ -14,8 +14,8 @@ case "$#:${1:-}" in
 esac
 
 platform=$(cd -- "$(dirname -- "$0")/../.." && pwd)
-backend_revision=76cd182b8c3c2760bdacae6dc863237ba7b89e9e
-ui_revision=b8695b3ddea6e731a251bd56b856bae416bbf0d8
+backend_revision=8a4e0c15dfb205e547fd6530769a40a1453aed0b
+ui_revision=6cf37585e9379ed1472c4e923084235a9bc130ed
 work=$(mktemp -d)
 backend="$work/backend"
 # The UI's live purchase test resolves the backend identity fixture from cwd: '..'.

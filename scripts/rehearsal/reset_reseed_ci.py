@@ -26,13 +26,46 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
+def launcher_checkpoint(backend, env):
+    # Inspect only public metadata presence and selected project service states.
+    # Never read the generated env, container configuration, or launcher output.
+    oidc = "present" if (backend / "ui/public/demo-oidc.json").is_file() else "absent"
+    services = ("preview-identity", "procurement", "inventory-worker")
+    try:
+        rows = subprocess.check_output(
+            [*DOCKER, "ps", "--all", "--filter", f"label={LABEL}project={PROJECT}",
+             "--format", f'{{{{.Label "{LABEL}service"}}}} {{{{.State}}}}'],
+            cwd=backend, env=env, stderr=subprocess.DEVNULL, timeout=5,
+        ).decode("ascii", errors="replace").splitlines()
+    except (OSError, subprocess.SubprocessError):
+        return f"public OIDC metadata={oidc}; project states unavailable"
+
+    states = ("created", "running", "restarting", "exited", "dead", "paused", "removing")
+    observations = []
+    for service in services:
+        observed = [state for state in states if f"{service} {state}" in rows]
+        observations.append(f"{service}={','.join(observed) or 'not observed'}")
+    return f"public OIDC metadata={oidc}; {', '.join(observations)}"
+
+
 def run_launcher(backend, env, action, *args, timeout):
     # Launcher diagnostics may contain private fixture values.
-    result = subprocess.run(
-        ["sh", f"scripts/demo-{action}.sh", *args], cwd=backend, env=env, timeout=timeout,
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-    )
-    require(result.returncode == 0, f"Pinned demo-{action}.sh failed (exit {result.returncode})")
+    try:
+        result = subprocess.run(
+            ["sh", f"scripts/demo-{action}.sh", *args], cwd=backend, env=env, timeout=timeout,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+    except subprocess.TimeoutExpired:
+        outcome = f"timeout after {timeout}s"
+    except OSError:
+        outcome = "could not launch shell"
+    else:
+        if result.returncode == 0:
+            return
+        outcome = f"exit {result.returncode}"
+    message = f"Pinned demo-{action}.sh failed ({outcome}); {launcher_checkpoint(backend, env)}"
+    print(message, flush=True)
+    raise RuntimeError(message)
 
 
 def smoke(backend, env):

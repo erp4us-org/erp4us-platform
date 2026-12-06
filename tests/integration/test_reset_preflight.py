@@ -1,6 +1,9 @@
-"""Verify reset scope and denial paths without access to a Docker daemon."""
+"""Verify reset scope and launcher diagnostics without access to a Docker daemon."""
 
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
+import subprocess
 import sys
 import unittest
 from unittest.mock import Mock, patch
@@ -8,6 +11,32 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts/rehearsal"))
 from reset_preflight import FILES, LABEL, PROJECT, Refused, preflight, verify
+from reset_reseed_ci import run_launcher
+
+
+class LauncherDiagnosticsTests(unittest.TestCase):
+    @patch("reset_reseed_ci.subprocess.check_output")
+    @patch("reset_reseed_ci.subprocess.run")
+    def test_failure_reports_only_fixed_project_states(self, run, snapshot):
+        run.return_value.returncode = 17
+        snapshot.return_value = b"preview-identity running\nprocurement unexpected-fixture-value\n"
+        output = StringIO()
+        with redirect_stdout(output), self.assertRaisesRegex(RuntimeError, r"demo-start\.sh failed \(exit 17\)"):
+            run_launcher(Path("/disposable/backend"), {}, "start", timeout=10)
+        self.assertIn("preview-identity=running", output.getvalue())
+        self.assertIn("procurement=not observed", output.getvalue())
+        self.assertNotIn("unexpected-fixture-value", output.getvalue())
+        self.assertEqual(run.call_args.kwargs["stdout"], subprocess.DEVNULL)
+        self.assertEqual(run.call_args.kwargs["stderr"], subprocess.DEVNULL)
+        self.assertEqual(snapshot.call_args.kwargs["timeout"], 5)
+
+    @patch("reset_reseed_ci.subprocess.check_output", side_effect=OSError("unavailable"))
+    @patch("reset_reseed_ci.subprocess.run", side_effect=subprocess.TimeoutExpired("synthetic", 10))
+    def test_timeout_remains_failure_when_project_snapshot_is_unavailable(self, _run, _snapshot):
+        with redirect_stdout(StringIO()), self.assertRaisesRegex(
+            RuntimeError, r"timeout after 10s.*project states unavailable",
+        ):
+            run_launcher(Path("/disposable/backend"), {}, "reset", timeout=10)
 
 
 class ResetPreflightTests(unittest.TestCase):
