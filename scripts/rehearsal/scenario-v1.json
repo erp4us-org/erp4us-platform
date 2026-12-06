@@ -2,7 +2,7 @@
   "schema_version": 1,
   "scenario": "novamotion-source-rehearsal",
   "backend": {
-    "revision": "cfb16754ef3386bef893c62d5a461387fc51f18f",
+    "revision": "76cd182b8c3c2760bdacae6dc863237ba7b89e9e",
     "sdk_revision": "4a70a6cd851de3d85a718b986c188ae4adea794f",
     "fixtures": [
       "Cargo.toml",
@@ -16,7 +16,7 @@
     ]
   },
   "ui": {
-    "revision": "a73903cc305f57cb8ac2d1753959fff1b87a23cd",
+    "revision": "b8695b3ddea6e731a251bd56b856bae416bbf0d8",
     "fixtures": [
       "package.json",
       "package-lock.json",
