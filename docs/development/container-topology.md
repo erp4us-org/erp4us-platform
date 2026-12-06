@@ -11,8 +11,9 @@ model and source wiring were checked at these revisions:
 | Angular UI | [`27371f5a45aebc9d4c5ad3c9ba711f34f2977ffc`](https://github.com/erp4us-org/erp4us-ui/tree/27371f5a45aebc9d4c5ad3c9ba711f34f2977ffc) |
 | Backend identity and messaging SDK | [`22a40011935fa0e6d8b0c04d86812ad3db9c18ae`](https://github.com/erp4us-org/erp4us-sdk/tree/22a40011935fa0e6d8b0c04d86812ad3db9c18ae), from the backend [Cargo.lock](https://github.com/erp4us-org/erp4us/blob/7b3542da1d2e4398f72553a64c78e19e5a080a42/Cargo.lock) |
 
-The [rehearsal inventory](../../scripts/rehearsal/scenario-v1.json) pins the
-backend and UI. The [runner](../../scripts/rehearsal/runtime.sh) builds seven
+The table and links below describe that snapshot. See the
+[rehearsal inventory](../../scripts/rehearsal/scenario-v1.json) for the current
+Backend, UI and locked SDK pins. The [runner](../../scripts/rehearsal/runtime.sh) builds seven
 independent Rust package images from the backend workspace, then starts
 selected roles using Platform Compose. The SDK is a build dependency.
 

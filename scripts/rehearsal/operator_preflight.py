@@ -12,14 +12,14 @@ import shutil
 import subprocess
 import sys
 
-from material_allocation import BACKEND, UI
+from material_allocation import BACKEND, SCENARIO, UI
 from reset_preflight import (
     LABEL, PROJECT, VOLUMES, Inventory, Refused, clean_environment, compose_model, read_command, verify,
 )
 from reset_reseed_ci import smoke
 
 
-SDK = "22a40011935fa0e6d8b0c04d86812ad3db9c18ae"
+SDK = SCENARIO["backend"]["sdk_revision"]
 NODE = "v24.22.3"
 ORIGIN = "http://127.0.0.1:4200"
 PUBLICATIONS = {

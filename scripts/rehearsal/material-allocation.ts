@@ -212,12 +212,13 @@ export async function verifyMaterialAllocation(
       ]);
       const historical = page.getByRole('region', { name: historicalHeading });
       const frozenPlate = historical.locator('section').filter({
-        has: page.getByRole('heading', {
-          name: 'NM-ENDPLATE · 12 EA uncovered',
-          exact: true,
-        }),
+        has: page.getByRole('heading', { name: sku, exact: true }),
       });
-      await expect(frozenPlate.locator('dd')).toHaveText(['20 EA', '8 EA']);
+      await expect(frozenPlate.locator('dl dd')).toHaveText([
+        '20 EA',
+        '8 EA',
+        '12 EA',
+      ]);
       const observed = page.getByRole('region', { name: allocationHeading });
       const currentPlate = observed.locator('section').filter({
         has: page.getByRole('heading', { name: sku, exact: true }),
@@ -227,19 +228,28 @@ export async function verifyMaterialAllocation(
         `${held} EA`,
         `${missing} EA`,
       ]);
+      const snapshot = page.locator('details').filter({
+        has: page.getByText('Inventory allocation snapshot', { exact: true }),
+      });
+      await snapshot.locator('summary').press('Enter');
       await expect(
-        observed.getByText('Inventory allocation snapshot'),
+        snapshot.getByText('NM-1000 / A', { exact: true }),
       ).toBeVisible();
-      await expect(observed.getByText('NM-1000 / A')).toBeVisible();
-      await expect(observed.locator('time')).toHaveAttribute(
+      await expect(snapshot.locator('time')).toHaveAttribute(
         'datetime',
         live.observed_at,
       );
       await expect(observed).toContainText(
         'does not establish build readiness',
       );
+      const expectedSupply = page.getByRole('region', {
+        name: 'Expected supply · issued purchase lines',
+      });
+      await expect(expectedSupply).toContainText(
+        'Purchase evidence is unavailable in this runtime.',
+      );
       await expect(
-        historical.getByRole('button', { name: 'Check purchase evidence' }),
+        expectedSupply.getByRole('button', { name: /^Check purchase evidence/ }),
       ).toHaveCount(0);
       return frozen;
     }

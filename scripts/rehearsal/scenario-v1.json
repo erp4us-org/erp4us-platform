@@ -2,19 +2,27 @@
   "schema_version": 1,
   "scenario": "novamotion-source-rehearsal",
   "backend": {
-    "revision": "7b3542da1d2e4398f72553a64c78e19e5a080a42",
+    "revision": "b183cd2e4f2720eb3c0814f41673559cf382c0f2",
+    "sdk_revision": "4a70a6cd851de3d85a718b986c188ae4adea794f",
     "fixtures": [
+      "Cargo.toml",
+      "Cargo.lock",
+      "contracts/schemas/nats-envelope-v1.json",
+      "scripts/quality/check-nats-envelope.sh",
+      "scripts/quality/checkout-sdk.sh",
       "scripts/init-dev.sh",
       "tests/integration/identity_fixture.py",
       "contracts/examples/procurement/budget-policy-v1.json"
     ]
   },
   "ui": {
-    "revision": "27371f5a45aebc9d4c5ad3c9ba711f34f2977ffc",
+    "revision": "f0108974f3401772a74ef856d13709f4f22994d2",
     "fixtures": [
+      "package.json",
       "package-lock.json",
       "tests/diagnostics-observer.spec.ts",
-      "tests/manual-purchase-live.spec.ts"
+      "tests/manual-purchase-live.spec.ts",
+      "tests/preview-signin.spec.ts"
     ]
   },
   "seeds": {

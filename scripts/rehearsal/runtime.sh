@@ -14,8 +14,8 @@ case "$#:${1:-}" in
 esac
 
 platform=$(cd -- "$(dirname -- "$0")/../.." && pwd)
-backend_revision=7b3542da1d2e4398f72553a64c78e19e5a080a42
-ui_revision=27371f5a45aebc9d4c5ad3c9ba711f34f2977ffc
+backend_revision=b183cd2e4f2720eb3c0814f41673559cf382c0f2
+ui_revision=f0108974f3401772a74ef856d13709f4f22994d2
 work=$(mktemp -d)
 backend="$work/backend"
 # The UI's live purchase test resolves the backend identity fixture from cwd: '..'.
@@ -82,6 +82,14 @@ scenario_report=$(python3 "$platform/scripts/rehearsal/validate_scenario.py" \
     "$platform/scripts/rehearsal/scenario-v1.json" \
     "$backend" "$backend_revision" "$ui" "$ui_revision")
 printf 'Validated synthetic scenario inventory: scenario-v1.json\n'
+
+# Use the Backend's existing gate to resolve both SDK packages from the
+# manifest and lock, then compare the envelope against that committed bundle.
+(
+    cd "$backend"
+    unset SDK_GIT
+    sh scripts/quality/check-nats-envelope.sh
+)
 
 cd "$model"
 cp -- "$platform"/compose{,.delivery,.manufacturing,.diagnostics,.sales,.sales-events,.inventory,.procurement,.procurement-approvals,.diagnostics-observer}.yaml .
