@@ -1,4 +1,9 @@
-use std::{fs::File, io, path::PathBuf, process::ExitCode};
+use std::{
+    fs::File,
+    io::{self, Write},
+    path::PathBuf,
+    process::ExitCode,
+};
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use erpctl::compose::backup::{self, BackupError};
@@ -171,6 +176,16 @@ enum ReleaseCommand {
         #[arg(long, value_enum)]
         channel: Channel,
     },
+    /// Authenticate a nightly alpha bundle and optionally write its validated Compose model.
+    VerifyBundle {
+        #[command(flatten)]
+        release: ReleaseInput,
+        #[arg(long)]
+        bundle: PathBuf,
+        /// Write the validated snapshot to a new file in an operator-controlled directory.
+        #[arg(long)]
+        compose_output: Option<PathBuf>,
+    },
     /// Validate a local manifest and optionally check a trusted pin or signature.
     Validate {
         manifest: PathBuf,
@@ -269,6 +284,11 @@ impl CliError {
         match self {
             Self::Open(_) | Self::Release(ReleaseError::Read(_)) => ("manifest_io", 3),
             Self::Release(ReleaseError::DigestMismatch) => ("digest_mismatch", 4),
+            Self::Release(ReleaseError::BundleDigest(_)) => ("bundle_digest_mismatch", 4),
+            Self::Release(ReleaseError::BundleRead(_)) => ("bundle_io", 3),
+            Self::Release(ReleaseError::InvalidBundle(_) | ReleaseError::BundleRequired) => {
+                ("invalid_bundle", 6)
+            }
             Self::Release(ReleaseError::SignatureMismatch) => ("signature_mismatch", 4),
             Self::Release(ReleaseError::ReadPolicy(_)) => ("trust_policy_io", 3),
             Self::Release(ReleaseError::PolicyMismatch) => ("trust_policy_mismatch", 4),
@@ -663,6 +683,33 @@ fn run(command: Command, output: Output, root: &std::path::Path) -> Result<(), C
         }
         Command::Release {
             command:
+                ReleaseCommand::VerifyBundle {
+                    release,
+                    bundle,
+                    compose_output,
+                },
+        } => {
+            let manifest = release.verify(Channel::Nightly)?;
+            let verified = manifest.verify_alpha_bundle(&bundle, &client_version()?)?;
+            if let Some(path) = compose_output {
+                write_compose_snapshot(&path, &verified.compose)?;
+            }
+            write_result(
+                output,
+                &serde_json::json!({
+                    "release": manifest.summary(),
+                    "manifest_sha256": manifest.manifest_sha256(),
+                    "minimum_free_bytes": verified.minimum_free_bytes,
+                }),
+                format_args!(
+                    "Verified alpha bundle: {} (manifest SHA-256 {})",
+                    manifest.summary().platform_version,
+                    manifest.manifest_sha256(),
+                ),
+            )
+        }
+        Command::Release {
+            command:
                 ReleaseCommand::Validate {
                     manifest,
                     sha256,
@@ -708,6 +755,21 @@ fn run(command: Command, output: Output, root: &std::path::Path) -> Result<(), C
             )
         }
     }
+}
+
+fn write_compose_snapshot(path: &std::path::Path, snapshot: &[u8]) -> Result<(), CliError> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    let mut temporary = tempfile::NamedTempFile::new_in(parent).map_err(|_| CliError::Output)?;
+    temporary
+        .write_all(snapshot)
+        .map_err(|_| CliError::Output)?;
+    temporary
+        .persist_noclobber(path)
+        .map_err(|_| CliError::Output)?;
+    Ok(())
 }
 
 fn read_signature(path: PathBuf, public_key: &str) -> Result<SignatureCheck, CliError> {

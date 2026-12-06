@@ -7,7 +7,9 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
 
+mod bundle;
 mod trust;
+pub use bundle::VerifiedAlphaBundle;
 pub use trust::TrustPolicy;
 
 const MAX_BYTES: u64 = 1024 * 1024;
@@ -43,7 +45,7 @@ pub enum ReleaseError {
     UnauthorizedSigner,
     #[error("invalid manifest JSON (line {0}, column {1})")]
     InvalidJson(usize, usize),
-    #[error("unsupported manifest schema; expected 1")]
+    #[error("unsupported manifest schema or bundle version")]
     UnsupportedSchema,
     #[error("invalid manifest field: {0}")]
     InvalidField(&'static str),
@@ -57,6 +59,14 @@ pub enum ReleaseError {
     UnsupportedArchitecture,
     #[error("this provider requires exactly the mongo and master-data release images")]
     UnsupportedImageSet,
+    #[error("this operation requires an alpha bundle")]
+    BundleRequired,
+    #[error("cannot read alpha bundle file {0}")]
+    BundleRead(&'static str),
+    #[error("alpha bundle SHA-256 mismatch: {0}")]
+    BundleDigest(&'static str),
+    #[error("invalid alpha bundle field or model: {0}")]
+    InvalidBundle(&'static str),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, clap::ValueEnum)]
@@ -101,6 +111,12 @@ pub struct Manifest {
     compatible_architectures: Vec<Architecture>,
     upgrade_paths: Vec<UpgradePath>,
     release_notes: String,
+    #[serde(
+        default,
+        deserialize_with = "bundle::read_binding",
+        skip_serializing_if = "Option::is_none"
+    )]
+    alpha_bundle: Option<bundle::Binding>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -251,6 +267,9 @@ impl VerifiedManifest {
         client_version: &Version,
         architecture: Architecture,
     ) -> Result<(), ReleaseError> {
+        if self.manifest.alpha_bundle.is_some() {
+            return Err(ReleaseError::UnsupportedImageSet);
+        }
         self.manifest
             .check_selection(Some(channel), client_version, None)?;
         if !self
@@ -407,8 +426,10 @@ impl Manifest {
     }
 
     fn validate(&self) -> Result<(), ReleaseError> {
-        if self.schema_version != 1 {
-            return Err(ReleaseError::UnsupportedSchema);
+        match (self.schema_version, &self.alpha_bundle) {
+            (1, None) => {}
+            (2, Some(binding)) => binding.validate(self)?,
+            _ => return Err(ReleaseError::UnsupportedSchema),
         }
         if !self.platform_version.build.is_empty()
             || (self.channel == Channel::Stable) != self.platform_version.pre.is_empty()

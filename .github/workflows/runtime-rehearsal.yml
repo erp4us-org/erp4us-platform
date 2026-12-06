@@ -62,3 +62,15 @@ jobs:
         env:
           PLATFORM_OPERATOR_PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: python3 scripts/rehearsal/operator_smoke_ci.py
+  alpha-bundle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      COMPOSE_PROJECT_NAME: alpha-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo build --locked -p erpctl
+      - name: Authenticate and rehearse a pull-only bundle with same-run OCI fixtures
+        run: python3 tests/integration/erpctl_alpha_bundle.py --erpctl target/debug/erpctl --live

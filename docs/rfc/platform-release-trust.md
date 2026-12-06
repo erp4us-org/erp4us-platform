@@ -26,6 +26,12 @@ The Ed25519 message is the ASCII prefix `erp4us-release-authority-v1` followed b
 
 The signature proves possession of the key assigned to the workflow; it does not attest that GitHub ran the workflow. [#144](https://github.com/erp4us-org/erp4us/issues/144) must restrict key use to the reviewed publishing workflow and establish CI evidence binding tested artifacts to the release. Provision the verifier itself through a trusted distribution; this check does not bootstrap trust in a downloaded `erpctl` binary. No official keys, trust pin, or publishing authority are provisioned by this proposal. `release validate` retains its existing format/digest/signature diagnostics and cannot authorize provider operations.
 
+The [development alpha bundle](../specifications/platform-release-manifest.md#schema-2-authenticated-pull-only-alpha-bundle)
+adds a new **manifest** schema. The trust policy and signed **statement**
+remain at version 1: the statement binds the exact manifest bytes, which in
+turn bind the bundle files. `release verify-bundle` applies this verification
+before accepting bundle inputs. This profile does not grant publishing authority.
+
 ## Compatibility and alternatives
 
 A bare public-key pin cannot express workflow/channel policy, its expiry or key revocation. An online identity verifier would need a separate approved choice of CI issuer, verification roots and offline evidence policy. The proposed offline verifier reuses Ed25519, requires independent pin distribution, and supports self-hosted trust. It changes the draft install and update CLI: replace `--public-key` with the policy and pin and obtain a new statement over the original manifest bytes. The manifest wire format and installed state do not change; there is no data migration or raw-signature fallback. See the [operator runbook](../development/erpctl.md#install-the-development-stack).
