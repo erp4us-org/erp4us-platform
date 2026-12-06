@@ -1,6 +1,6 @@
 # Pull-only development alpha qualification
 
-Status: producer inventory and acceptance plan for [Platform #68](https://github.com/erp4us-org/erp4us-platform/issues/68). [Platform #70](https://github.com/erp4us-org/erp4us-platform/issues/70) adds authenticated bundle validation and a same-run OCI fixture rehearsal. A complete pull-only product candidate has not been assembled. For today's operator-only workflow, use the [restricted source rehearsal](restricted-demonstrator.md) ([Platform #65](https://github.com/erp4us-org/erp4us-platform/pull/65)).
+Status: [Platform #72](https://github.com/erp4us-org/erp4us-platform/issues/72) prepares the restricted runtime model and reviewed intake for the first clean-install slice. A complete pull-only product candidate has not been assembled. For today's operator-only workflow, use the [restricted source rehearsal](restricted-demonstrator.md) ([Platform #65](https://github.com/erp4us-org/erp4us-platform/pull/65)).
 
 ## Producer intake
 
@@ -10,10 +10,63 @@ Start with the exact source combination in the [Platform scenario](../../scripts
 |---|---|---|
 | Master Data, Article Delivery, Inventory, Procurement, Manufacturing, Sales and Diagnostics | [Backend main CI](https://github.com/erp4us-org/erp4us/actions/runs/47679636289) passed the amd64 matrix, Compose, OIDC and aggregate gates at the scenario revision. The seven runtime archives are short-lived same-run transfer artifacts. The [Backend inventory](https://github.com/erp4us-org/erp4us/blob/8a4e0c15dfb205e547fd6530769a40a1453aed0b/docs/development/public-artifact-inventory.md) distinguishes shared-action SPDX/provenance evidence for four services from the three remaining runtime builds. | Coordinate with [Backend #144](https://github.com/erp4us-org/erp4us/issues/144). Supply the approved registry reference per service and exact-image scan, SBOM, provenance and successful owner CI evidence. Seed, init, relay and worker containers must reuse their owner's image digest. |
 | Configured Preview Keycloak | [Publisher run](https://github.com/erp4us-org/erp4us/actions/runs/47141478750) produced amd64 `ghcr.io/erp4us-org/preview-keycloak@sha256:6516ee25d7eb95cc6eaf222eace815333314d8f52ddae74fcbcaf7d6d1cd9520` at `014ce2eae7cfba52aae415027e45597f6591be14`. The [identity pin](https://github.com/erp4us-org/erp4us/blob/8a4e0c15dfb205e547fd6530769a40a1453aed0b/infrastructure/preview-identity-image.json) matches both publishing input blobs at the scenario revision; the [OIDC consumer job](https://github.com/erp4us-org/erp4us/actions/runs/47679636289/job/146178317500) passed. The upstream inventory reports anonymous pull authorization returned HTTP 401. | Backend and the package owner confirm approved operator read access on the clean host, provenance, SBOM, and a fresh exact-digest scan. Platform provides the restricted realm and client configuration using disposable local credentials. The Java builder and the source-only identity recipe are excluded from the runtime set. |
-| Standalone browser workspace | [UI CI](https://github.com/erp4us-org/erp4us-ui/actions/runs/47685266961) builds Angular, and [compatibility CI](https://github.com/erp4us-org/erp4us-ui/actions/runs/47685267009) exercises it against the pinned backend. Neither publishes a UI OCI image; the [development proxy](https://github.com/erp4us-org/erp4us-ui/blob/6cf37585e9379ed1472c4e923084235a9bc130ed/proxy.cjs) routes to host loopback owner ports. | [UI #65](https://github.com/erp4us-org/erp4us-ui/issues/65) tracks the static runtime with same-origin owner routing, SPA navigation and restricted OIDC runtime configuration. Supply the immutable amd64 image and exact CI, scan, SBOM and provenance evidence. No Node or npm on the operator host. |
+| Standalone browser workspace | [UI #68](https://github.com/erp4us-org/erp4us-ui/pull/68) merged at `cb947c10dbf2ec9141bf07be3aec19eaf0d79847`. The [successful main run](https://github.com/erp4us-org/erp4us-ui/actions/runs/47705609371/attempts/1) supplied the [expiring amd64 candidate archive](https://github.com/erp4us-org/erp4us-ui/actions/runs/47705609371/artifacts/16012135686) with digest metadata, SPDX SBOM, BuildKit provenance and scan. The [runtime model](https://github.com/erp4us-org/erp4us-ui/tree/cb947c10dbf2ec9141bf07be3aec19eaf0d79847/runtime) uses same-origin owner routing and a read-only public OIDC file. | UI's main-only packaging does not publish to a registry. Supply an approved registry reference selecting the exact amd64 runtime manifest, pull-back identity and producer/attestation evidence tying that digest to the reviewed candidate. An archive or scan of a different image does not fill the registry role. |
 | MongoDB and NATS | The [base](../../compose.yaml) and [delivery](../../compose.delivery.yaml) models pin upstream image indexes. The Backend inventory observed each index resolving anonymously and listing amd64. The [dedicated advisory run](https://github.com/erp4us-org/erp4us/actions/runs/46506578332) at these pins failed. | Verify the selected amd64 child digest and upstream source/provenance, and require passing fresh advisory results for each exact runtime and initializer before acceptance. An index response alone does not establish pullability or qualify its child image. |
 
 Use the existing Backend lifecycle, installation and data issues [#140](https://github.com/erp4us-org/erp4us/issues/140), [#145](https://github.com/erp4us-org/erp4us/issues/145), [#152](https://github.com/erp4us-org/erp4us/issues/152) and [#153](https://github.com/erp4us-org/erp4us/issues/153) for owner work. Coordinate links on Platform #68; Platform does not implement the missing producer workflows.
+
+Open upstream runtime gates: MongoDB advisories [Backend #80](https://github.com/erp4us-org/erp4us/issues/80),
+NATS advisories [#83](https://github.com/erp4us-org/erp4us/issues/83) and Keycloak advisories/access
+[#121](https://github.com/erp4us-org/erp4us/issues/121). Visitor isolation and public-demo
+readiness remain open in [#150](https://github.com/erp4us-org/erp4us/issues/150)
+and [#157](https://github.com/erp4us-org/erp4us/issues/157). No published
+product image is an input to Platform's #72 fixture tests.
+
+### Prepare an unsigned candidate plan
+
+On a review workstation, obtain each exact run attempt's GitHub REST response
+(`gh api repos/OWNER/REPO/actions/runs/RUN/attempts/ATTEMPT`) and its component
+evidence. Review the protected branch and workflow, all required CI jobs,
+approved registry location, exact direct `linux/amd64` manifest and
+pull-back identity. Verify provenance and SBOM subjects and the passing scan
+against that image; also review the source pins, locked SDK, dataset, schemas
+and protocol compatibility of the complete set. Store the downloaded run
+responses, raw registry manifests and their raw image configs, provenance,
+SBOM and scan documents under their lowercase SHA-256 filenames (no `sha256:`
+prefix) in an evidence directory. Keep the reviewed producer outputs and
+the independent SHA-256 pin of the review JSON as evidence.
+
+The review JSON has `schema_version: 1` and a `runs` array. Each run has:
+
+| Field | Reviewed value |
+|---|---|
+| `source_repository`, `source_revision`, `source_branch` | `github.com/OWNER/REPO`, exact 40-character Git SHA, and the reviewed protected branch |
+| `workflow`, `run_id`, `run_attempt`, `run_sha256` | Workflow path under `.github/workflows/`, positive GitHub IDs and SHA-256 of the exact attempt response |
+| `components` | List of `{role, service_version, image, platform, kind, provenance_sha256, sbom_sha256, scan_sha256}`. Set `kind` to `registry_manifest` and `platform` to `linux/amd64`; `image` must be a fully qualified `repository@sha256:…`. The role names are `image_role` in the checked-in profile. |
+
+```sh
+python3 scripts/plan-alpha-candidate.py --review review.json \
+  --review-sha256 "$REVIEW_SHA256" --evidence-dir evidence \
+  --erpctl bundle/erpctl --minimum-free-bytes "$MINIMUM_BYTES" --output-dir unsigned
+```
+
+The planner matches successful push/dispatch run receipts to the pinned
+review and checks exact evidence bytes by hash, including the direct image
+manifest and its linked Linux amd64 config. It cannot infer approval,
+verify attestation subjects, or decide scan or compatibility results from
+arbitrary producer formats; those checks belong to the reviewer who supplies
+the pin. It refuses missing or repeated roles and archives or tags as runtime
+inputs. Multiple components can come from the same run; another component
+can retain an earlier run, source SHA and digest. Equal digests across roles
+are preserved. The same pinned inputs produce identical output bytes.
+
+Move `compose.json` and `inventory.json` from the completed plan alongside
+the exact `erpctl` in the bundle. Merge `images` and `alpha_bundle` from
+`release-inputs.json` into the schema-2 manifest with independently reviewed
+release metadata. Keep the output unsigned until the existing release trust
+process approves the exact manifest. The planner neither signs nor invokes
+Docker, and the partial files from an interrupted write are not a completed
+plan; rerun into a fresh output directory.
 
 ## Candidate contract
 
@@ -57,9 +110,74 @@ behavior, or upgrade/recovery qualification.
 Qualify one coherent set on a disposable Linux amd64 VM with a local Docker Engine and Compose, an empty image cache, and no operator source checkout, compiler or npm. Prepare the deployment bundle and browser probes off-host. Supply reviewed, authenticated bundle inputs and generate synthetic secrets locally in a private directory. Use a unique Compose project and explicit, loopback-only browser and OIDC endpoints; keep database and broker ports internal and do not expose visitor access.
 
 1. Authenticate the manifest, statement and all release-owned files before giving them to Compose. Render the model and reject `build` entries, non-loopback published ports, external project volumes and any role/digest mismatch. Check architecture, sufficient free space and operator registry access. Confirm the image set is absent from the daemon before timing.
-2. Time `docker compose pull` against the authenticated model. Inspect the pulled images for the expected platform/digests. Time `docker compose up -d --no-build --pull never` through successful seed/init exits and bounded owner, broker, identity and UI readiness. Keep both timings separate and record the VM profile, Docker and Compose versions, exact manifest SHA-256, resolved platform digests, and exit results. Never report raw rendered config, tokens, raw container logs or fixture payloads as evidence.
+2. Time `docker compose pull` against the authenticated model. Inspect the pulled images for the expected platform/digests. Time the identity/configuration and stack startup phases below separately through successful seed/init exits and bounded owner, broker, identity and UI readiness. Record the VM profile, Docker and Compose versions, exact manifest SHA-256, resolved platform digests, and exit results. Never report raw rendered config, tokens, raw container logs or fixture payloads as evidence.
 3. Use a real browser and the generated CA to sign in to the restricted realm via OIDC and reach the workspace. Exercise a synthetic customer/order through Inventory reservation and Procurement readback, verify quantities and references in the affected owners, and show that a wrong organization or missing grant is refused. Reuse the applicable assertions from the [pinned source rehearsal](../../scripts/rehearsal/README.md) with the probes running off the operator host. Check that the just-created record reloads and that repeating the same operation has no duplicate effect.
 4. Run `docker compose stop` for the same project and verify services stopped with their volumes retained. Tear down only the disposable project or VM after collecting evidence. Record a failed pull, model check, readiness or smoke as failed qualification; keep the prior source fallback available in a separate workspace.
+
+### Operator-side configuration for the restricted model
+
+The [profile](../../infrastructure/alpha/restricted-compose.json) adapts the
+pinned default Backend launcher and UI runtime above. It uses the owner's
+digest for its seed/relay/worker jobs, MongoDB's digest for its database
+initializers, and publishes only `127.0.0.1:4200` (UI) and `127.0.0.1:9443`
+(Keycloak). Stores and owner APIs stay on the Compose project network.
+MongoDB replica-set readiness and NATS readiness gate dependent jobs; the UI
+depends on the three synthetic seed completions and checks `/healthz`.
+Check actual owner readiness and Keycloak TLS discovery separately.
+
+In the private operator workspace, generate a fresh `operator.json` with one
+`secrets` map entry per distinct `secret` slot named by the signed model.
+Generate each value independently with `openssl rand -hex 32` and write it
+directly to the private file. Use the same slot wherever the model needs a
+shared password. Run the authenticated verification command above with
+`--operator-config operator.json` using an independently trusted `erpctl` that
+supports bundle profile `2`. The verifier writes the resolved snapshot
+as a private file; keep both files out of artifacts, commits and logs.
+Docker daemon administrators can inspect container environments. Use only a
+disposable daemon, `config --quiet`, and one explicit `-f` and project name
+with `--env-file /dev/null`; never add an override. Check the exact images
+and an empty project before creating containers.
+
+Stage these exact files in project-local volumes before starting the
+consumers. Prepare files from the reviewed Backend revision on a separate
+workstation; the target host needs no source checkout.
+
+| Read-only config volume | Contents |
+|---|---|
+| `mongo-bootstrap` | `init-master-data.sh` from `infrastructure/compose/` |
+| `mongo-scripts` | `start-mongo.sh`, `init-replica-set.sh` and `init-{receipts,manufacturing,sales,inventory,procurement}-db.sh` from that same directory |
+| `nats-config` | `article-nats.conf` from that same directory, with its configured per-account permissions |
+| `identity-tls`, `identity-realm` | Synthetic TLS pair `localhost.crt`/`localhost.key` and the default `erp4us-preview-realm.json`, generated separately with the pinned Backend `scripts/preview-identity.py prepare`, with all optional feature switches unset |
+| `owner-identity` | Generated `identity-policy.json` and `issuer-jwks.json` from the TLS-verified `https://127.0.0.1:9443/realms/erp4us-preview` issuer |
+| `ui-public` | Only public `demo-oidc.json` (`issuer` above, `clientId` from the default realm). Never place credentials, realm exports or private keys in this volume. |
+
+After pull, `compose create --no-build --pull never` creates the project
+volumes without launching the services. Check each staging target's Compose
+project/volume labels and local driver before writing. On this fresh project,
+stream the exact files into those volumes with a reviewed, already-pulled
+digest-pinned helper on the same daemon. For example, with a reviewed helper
+whose `tar` supports extraction and a verified volume name:
+
+```sh
+tar -C "$APPROVED_INPUT_DIRECTORY" -cf - -- "$APPROVED_FILE" |
+  docker run --rm -i --pull=never --network none \
+    --mount "type=volume,source=$VERIFIED_PROJECT_VOLUME,target=/input,volume-nocopy" \
+    --entrypoint tar "$REVIEWED_HELPER_REFERENCE" -C /input -xf -
+```
+
+Use operator-created archives with regular files only and permissions
+readable by the intended container user, retaining private copies outside
+the bundle. Start only `preview-identity` after staging TLS/realm files;
+check discovery and obtain JWKS using the generated certificate and bounded
+loopback probes (the pinned generator's `configure` shows the exact protocol).
+Complete the owner and UI volumes before starting the rest of the model with
+`up -d --no-build --pull never`. Check one-shot exit codes, UI health,
+OIDC and owner probes before use. `mongo-data`, `jetstream-data` and
+`preview-identity-data` persist on stop and are not staging targets.
+The configuration loader validates secret substitutions and Compose structure;
+the trusted operator is responsible for file identity, ownership and volume
+contents. Do not copy the source launcher's generated input directory into
+release artifacts.
 
 ## Upgrade and promotion
 

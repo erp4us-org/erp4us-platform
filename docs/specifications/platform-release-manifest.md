@@ -46,7 +46,7 @@ cannot contain this object. Schema 2 does not authorize the existing
 
 | `alpha_bundle` field | Meaning |
 |---|---|
-| `schema_version` | Integer `1`, the bundle profile version. |
+| `schema_version` | `1` for the original fixture model, `2` for the restricted runtime model below. |
 | `compose_sha256`, `inventory_sha256`, `erpctl_sha256` | Lowercase hex SHA-256 of the exact bytes of `compose.json`, `inventory.json`, and `erpctl` in the bundle directory. JSON files are each limited to 1 MiB; the binary must be nonempty and at most 128 MiB. |
 | `minimum_free_bytes` | Positive integer; minimum free bytes the operator checks on the target store before pull. |
 | `services` | List of `{service, image_role}` objects. Every Compose service has one unique binding to an `images[].service` role and every image role is used. Several services can intentionally reuse one role, e.g. an owner and its seed job. |
@@ -62,6 +62,13 @@ The digests are 64 lowercase hex characters. The inventory and manifest
 jointly bind producer evidence claims to each image reference; the verifier
 does not retrieve those documents or assert that CI ran, the scan passed, or
 an image is available. Fixture evidence cannot qualify a product release.
+Inventory schema `2` additionally binds the independently reviewed intake's
+`review_sha256`, the exact digest reference `image` per role, and
+`run_sha256` in each `candidate` evidence record. It rejects fixture evidence
+and references that differ from the manifest, even if the image digest alone
+matches. Source revisions remain per role. Bundle profile `2` requires
+inventory schema `2` for candidate evidence; synthetic fixture records still
+use inventory schema `1`.
 
 `compose.json` is a strict, self-contained JSON subset of Compose. Top-level
 keys are `services` and optional `volumes`. Services use `image` (the exact
@@ -76,15 +83,40 @@ absolute container paths. The default project network is implicit. Unknown
 keys, duplicate object keys and Compose interpolation are rejected. There
 are no host paths, includes, overlays, env files, externally managed volumes
 or networks, or Compose build instructions. Static inputs needed by a
-fixture are carried inside the digest-pinned images. Image behavior and
-operator Docker configuration remain outside the Compose model check.
+fixture are carried inside the digest-pinned images.
+
+Bundle profile `2` adds:
+
+- `entrypoint` as a string array; `restart` can only be `on-failure`.
+- `environment` as a unique map of uppercase environment names to literal
+  printable ASCII strings (no `$`) or `{secret, prefix?, suffix?}`. The
+  signed slot name is resolved only from the operator's separate
+  `{"secrets": {"SLOT": "<64 lowercase hex characters>"}}` JSON file. Signed
+  prefixes and suffixes fix URI hosts and other surrounding syntax. Missing,
+  extra, duplicate or unsafe input is rejected; there is no shell or process
+  environment lookup.
+- `healthcheck` with an exec-form `CMD` test array, `interval` and `timeout`
+  in canonical whole seconds (`1s`–`300s`), and `retries` from 1 to 60.
+  `service_healthy` needs an explicit target healthcheck. The dependency
+  graph must be acyclic.
+- `read_only`, `cap_drop: ["ALL"]`, `security_opt: ["no-new-privileges:true"]`
+  and the UI scratch mount `tmpfs: ["/tmp:uid=101,gid=101,mode=0700"]`.
+  Local volume mounts can declare `read_only` and `volume: {nocopy: true}`.
+  The runtime model uses these for locally staged files, without importing
+  host paths, drivers, daemon sockets or external storage declarations.
+
+Image and script behavior, volume contents and the operator's Docker
+configuration are outside the Compose model check. Treat them as trusted
+inputs; the profile does not enforce an in-container egress policy.
 
 `erpctl release verify-bundle` verifies the [existing signed statement and
 operator pin](../rfc/platform-release-trust.md) before opening the bound
 files. New error codes are `bundle_io` (3), `bundle_digest_mismatch` (4) and
 `invalid_bundle` (6). It reports the authenticated manifest digest and
 minimum free bytes, and can write a validated Compose snapshot to a new file.
-Use a private working directory and an independently trusted `erpctl`;
+For runtime secret slots, `--operator-config` requires `--compose-output`.
+The resulting snapshot contains the resolved values; keep it private and use
+quiet Compose validation. Use a private working directory and an independently trusted `erpctl`;
 the bundled executable is hashed, never invoked by the verifier. See the
 [rehearsal runbook](../development/pull-only-alpha.md#authenticated-fixture-rehearsal).
 

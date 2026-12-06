@@ -48,7 +48,7 @@ pub(super) fn read_binding<'de, D: Deserializer<'de>>(
 impl Binding {
     pub(super) fn validate(&self, manifest: &Manifest) -> Result<(), ReleaseError> {
         let version = &manifest.platform_version;
-        if self.schema_version != 1 {
+        if !matches!(self.schema_version, 1 | 2) {
             return Err(ReleaseError::UnsupportedSchema);
         }
         if manifest.channel != Channel::Nightly
@@ -97,6 +97,8 @@ impl Binding {
 #[serde(deny_unknown_fields)]
 struct Inventory {
     schema_version: u32,
+    #[serde(default)]
+    review_sha256: Option<String>,
     images: Vec<Producer>,
 }
 
@@ -104,6 +106,8 @@ struct Inventory {
 #[serde(deny_unknown_fields)]
 struct Producer {
     image_role: String,
+    #[serde(default)]
+    image: Option<String>,
     source_repository: String,
     source_revision: String,
     workflow: String,
@@ -122,32 +126,54 @@ enum Evidence {
         provenance_sha256: String,
         sbom_sha256: String,
         scan_sha256: String,
+        #[serde(default)]
+        run_sha256: Option<String>,
     },
 }
 
 impl Inventory {
-    fn validate(&self, manifest: &Manifest) -> Result<(), ReleaseError> {
+    fn validate(&self, manifest: &Manifest, binding: &Binding) -> Result<(), ReleaseError> {
         let mut roles = BTreeSet::new();
-        if self.schema_version != 1
+        let candidate_intake = self.schema_version == 2;
+        if !matches!(self.schema_version, 1 | 2)
+            || (candidate_intake
+                && !self
+                    .review_sha256
+                    .as_ref()
+                    .is_some_and(|pin| lower_hex(pin, 64)))
+            || (!candidate_intake && self.review_sha256.is_some())
             || self.images.len() != manifest.images.len()
             || self.images.iter().any(|producer| {
                 let evidence_valid = match &producer.evidence {
                     Evidence::Fixture {
                         build_metadata_sha256,
-                    } => lower_hex(build_metadata_sha256, 64),
+                    } => !candidate_intake && lower_hex(build_metadata_sha256, 64),
                     Evidence::Candidate {
                         provenance_sha256,
                         sbom_sha256,
                         scan_sha256,
-                    } => [provenance_sha256, sbom_sha256, scan_sha256]
-                        .iter()
-                        .all(|digest| lower_hex(digest, 64)),
+                        run_sha256,
+                    } => {
+                        (if candidate_intake {
+                            run_sha256.as_ref().is_some_and(|pin| lower_hex(pin, 64))
+                        } else {
+                            binding.schema_version == 1 && run_sha256.is_none()
+                        }) && [provenance_sha256, sbom_sha256, scan_sha256]
+                            .iter()
+                            .all(|digest| lower_hex(digest, 64))
+                    }
                 };
                 !roles.insert(&producer.image_role)
-                    || !manifest
-                        .images
-                        .iter()
-                        .any(|image| image.service == producer.image_role)
+                    || !manifest.images.iter().any(|image| {
+                        image.service == producer.image_role
+                            && if candidate_intake {
+                                producer.image.as_ref().is_some_and(|reference| {
+                                    *reference == format!("{}@{}", image.repository, image.digest)
+                                })
+                            } else {
+                                producer.image.is_none()
+                            }
+                    })
                     || !super::valid_repository(&producer.source_repository)
                     || !lower_hex(&producer.source_revision, 40)
                     || producer.workflow.is_empty()
@@ -187,6 +213,26 @@ struct Service {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     command: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    entrypoint: Vec<String>,
+    #[serde(
+        default,
+        deserialize_with = "unique_map",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    environment: BTreeMap<String, EnvironmentValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    healthcheck: Option<Healthcheck>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    read_only: Option<bool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    cap_drop: Vec<DropCapability>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    security_opt: Vec<SecurityOption>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tmpfs: Vec<Tmpfs>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    restart: Option<Restart>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     ports: Vec<Port>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     volumes: Vec<Mount>,
@@ -213,6 +259,62 @@ struct Mount {
     kind: VolumeType,
     source: String,
     target: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    read_only: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    volume: Option<VolumeOptions>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct VolumeOptions {
+    nocopy: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum EnvironmentValue {
+    Literal(String),
+    Secret {
+        secret: String,
+        #[serde(default)]
+        prefix: String,
+        #[serde(default)]
+        suffix: String,
+    },
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Healthcheck {
+    test: Vec<String>,
+    interval: String,
+    timeout: String,
+    retries: u8,
+}
+
+#[derive(Deserialize, Serialize)]
+enum DropCapability {
+    #[serde(rename = "ALL")]
+    All,
+}
+
+#[derive(Deserialize, Serialize)]
+enum SecurityOption {
+    #[serde(rename = "no-new-privileges:true")]
+    NoNewPrivileges,
+}
+
+#[derive(Deserialize, Serialize)]
+enum Tmpfs {
+    #[serde(rename = "/tmp:uid=101,gid=101,mode=0700")]
+    UiTemp,
+}
+
+#[derive(Deserialize, Serialize)]
+enum Restart {
+    #[serde(rename = "on-failure")]
+    OnFailure,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -231,11 +333,14 @@ struct Dependency {
     condition: Condition,
 }
 
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 enum Condition {
-    ServiceStarted,
-    ServiceCompletedSuccessfully,
+    #[serde(rename = "service_started")]
+    Started,
+    #[serde(rename = "service_completed_successfully")]
+    CompletedSuccessfully,
+    #[serde(rename = "service_healthy")]
+    Healthy,
 }
 
 fn unique_map<'de, D, V>(deserializer: D) -> Result<BTreeMap<String, V>, D::Error>
@@ -274,6 +379,10 @@ impl Compose {
                 .services
                 .get(&role.service)
                 .ok_or(ReleaseError::InvalidBundle("Compose service roles"))?;
+            if binding.schema_version == 1 && service.uses_runtime_profile() {
+                return Err(ReleaseError::InvalidBundle("Compose profile version"));
+            }
+            service.validate_runtime()?;
             if service.platform != "linux/amd64"
                 || !manifest.images.iter().any(|image| {
                     image.service == role.image_role
@@ -292,30 +401,189 @@ impl Compose {
             }) {
                 return Err(ReleaseError::InvalidBundle("Compose published port"));
             }
+            let mut targets = BTreeSet::new();
             if service.volumes.iter().any(|mount| {
                 !self.volumes.contains_key(&mount.source)
-                    || !mount.target.starts_with('/')
-                    || mount.target == "/"
-                    || mount
-                        .target
-                        .split('/')
-                        .any(|part| matches!(part, "." | ".."))
+                    || !targets.insert(&mount.target)
+                    || !valid_mount_target(&mount.target)
             }) {
                 return Err(ReleaseError::InvalidBundle("Compose volume mount"));
             }
-            if service
-                .depends_on
-                .keys()
-                .any(|name| name == &role.service || !self.services.contains_key(name))
-            {
+            if service.depends_on.iter().any(|(name, dependency)| {
+                self.services.get(name).is_none_or(|target| {
+                    matches!(dependency.condition, Condition::Healthy)
+                        && target.healthcheck.is_none()
+                })
+            }) {
                 return Err(ReleaseError::InvalidBundle("Compose dependency"));
             }
         }
         if self.volumes.keys().any(|name| !identifier(name)) {
             return Err(ReleaseError::InvalidBundle("Compose volume name"));
         }
+        let mut ready = BTreeSet::new();
+        while ready.len() < self.services.len() {
+            let previous = ready.len();
+            for (name, service) in &self.services {
+                if service
+                    .depends_on
+                    .keys()
+                    .all(|target| ready.contains(target))
+                {
+                    ready.insert(name);
+                }
+            }
+            if ready.len() == previous {
+                return Err(ReleaseError::InvalidBundle("Compose dependency cycle"));
+            }
+        }
         Ok(())
     }
+
+    fn configure(&mut self, operator_config: Option<&Path>) -> Result<(), ReleaseError> {
+        let inputs = match operator_config {
+            Some(path) => read_operator_config(path)?,
+            None => OperatorConfig::default(),
+        };
+        let mut used = BTreeSet::new();
+        for service in self.services.values_mut() {
+            for value in service.environment.values_mut() {
+                if let EnvironmentValue::Secret {
+                    secret,
+                    prefix,
+                    suffix,
+                } = value
+                {
+                    let token = inputs.secrets.get(secret).ok_or(OPERATOR_CONFIG_ERROR)?;
+                    used.insert(secret.clone());
+                    *value = EnvironmentValue::Literal(format!("{prefix}{token}{suffix}"));
+                }
+            }
+        }
+        if used.len() != inputs.secrets.len() {
+            return Err(OPERATOR_CONFIG_ERROR);
+        }
+        Ok(())
+    }
+}
+
+impl Service {
+    fn uses_runtime_profile(&self) -> bool {
+        !self.entrypoint.is_empty()
+            || !self.environment.is_empty()
+            || self.healthcheck.is_some()
+            || self.read_only.is_some()
+            || !self.cap_drop.is_empty()
+            || !self.security_opt.is_empty()
+            || !self.tmpfs.is_empty()
+            || self.restart.is_some()
+            || self
+                .volumes
+                .iter()
+                .any(|mount| mount.read_only.is_some() || mount.volume.is_some())
+            || self
+                .depends_on
+                .values()
+                .any(|dep| matches!(dep.condition, Condition::Healthy))
+    }
+
+    fn validate_runtime(&self) -> Result<(), ReleaseError> {
+        if self.cap_drop.len() > 1 || self.security_opt.len() > 1 || self.tmpfs.len() > 1 {
+            return Err(ReleaseError::InvalidBundle("Compose runtime options"));
+        }
+        if self.environment.iter().any(|(name, value)| {
+            !valid_env_name(name)
+                || match value {
+                    EnvironmentValue::Literal(value) => !literal_env(value),
+                    EnvironmentValue::Secret {
+                        secret,
+                        prefix,
+                        suffix,
+                    } => !valid_env_name(secret) || !literal_env(prefix) || !literal_env(suffix),
+                }
+        }) {
+            return Err(ReleaseError::InvalidBundle("Compose environment"));
+        }
+        if let Some(health) = &self.healthcheck
+            && (health.test.len() < 2
+                || health.test[0] != "CMD"
+                || health.test[1].is_empty()
+                || !seconds(&health.interval)
+                || !seconds(&health.timeout)
+                || !(1..=60).contains(&health.retries))
+        {
+            return Err(ReleaseError::InvalidBundle("Compose healthcheck"));
+        }
+        Ok(())
+    }
+}
+
+fn seconds(value: &str) -> bool {
+    value.strip_suffix('s').is_some_and(|number| {
+        number
+            .parse::<u16>()
+            .is_ok_and(|seconds| (1..=300).contains(&seconds) && seconds.to_string() == number)
+    })
+}
+
+fn valid_mount_target(path: &str) -> bool {
+    path.strip_prefix('/').is_some_and(|path| {
+        path.split('/').all(|segment| {
+            !matches!(segment, "" | "." | ".." | "docker.sock")
+                && segment
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
+        }) && !matches!(path.split('/').next(), Some("proc" | "sys" | "dev" | "run"))
+            && path != "var/run"
+            && !path.starts_with("var/run/")
+    })
+}
+
+fn valid_env_name(name: &str) -> bool {
+    name.bytes()
+        .next()
+        .is_some_and(|first| first.is_ascii_uppercase())
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')
+}
+
+fn literal_env(value: &str) -> bool {
+    value
+        .bytes()
+        .all(|byte| byte == b' ' || (byte.is_ascii_graphic() && byte != b'$'))
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OperatorConfig {
+    #[serde(deserialize_with = "unique_map")]
+    secrets: BTreeMap<String, String>,
+}
+
+const OPERATOR_CONFIG_ERROR: ReleaseError = ReleaseError::InvalidBundle("operator configuration");
+
+fn read_operator_config(path: &Path) -> Result<OperatorConfig, ReleaseError> {
+    if !path
+        .symlink_metadata()
+        .is_ok_and(|metadata| metadata.is_file())
+    {
+        return Err(OPERATOR_CONFIG_ERROR);
+    }
+    let file = File::open(path).map_err(|_| OPERATOR_CONFIG_ERROR)?;
+    let mut bytes = Vec::new();
+    file.take(DOCUMENT_LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| OPERATOR_CONFIG_ERROR)?;
+    if bytes.len() as u64 > DOCUMENT_LIMIT {
+        return Err(OPERATOR_CONFIG_ERROR);
+    }
+    let config: OperatorConfig =
+        serde_json::from_slice(&bytes).map_err(|_| OPERATOR_CONFIG_ERROR)?;
+    if config.secrets.values().any(|token| !lower_hex(token, 64)) {
+        return Err(OPERATOR_CONFIG_ERROR);
+    }
+    Ok(config)
 }
 
 impl VerifiedManifest {
@@ -325,6 +593,15 @@ impl VerifiedManifest {
         &self,
         directory: &Path,
         client_version: &Version,
+    ) -> Result<VerifiedAlphaBundle, ReleaseError> {
+        self.configure_alpha_bundle(directory, client_version, None)
+    }
+
+    pub fn configure_alpha_bundle(
+        &self,
+        directory: &Path,
+        client_version: &Version,
+        operator_config: Option<&Path>,
     ) -> Result<VerifiedAlphaBundle, ReleaseError> {
         let manifest = &self.manifest;
         let binding = manifest
@@ -367,10 +644,14 @@ impl VerifiedManifest {
 
         let inventory: Inventory = serde_json::from_slice(&inventory)
             .map_err(|_| ReleaseError::InvalidBundle("inventory.json"))?;
-        inventory.validate(manifest)?;
-        let compose: Compose = serde_json::from_slice(&compose)
+        inventory.validate(manifest, binding)?;
+        let mut compose: Compose = serde_json::from_slice(&compose)
             .map_err(|_| ReleaseError::InvalidBundle("Compose JSON profile"))?;
         compose.validate(binding, manifest)?;
+        if operator_config.is_some() && binding.schema_version != 2 {
+            return Err(OPERATOR_CONFIG_ERROR);
+        }
+        compose.configure(operator_config)?;
 
         // Emit only the model understood by this verifier, with no interpolation
         // markers (including markers encoded as JSON Unicode escapes on input).

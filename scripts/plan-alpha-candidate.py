@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+"""Assemble unsigned alpha inputs from a pinned, independently reviewed intake."""
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import sys
+
+
+PROFILE = Path(__file__).resolve().parents[1] / "infrastructure/alpha/restricted-compose.json"
+HEX = r"[0-9a-f]{64}"
+PART = r"[a-z0-9]+"
+HOST_PART = rf"{PART}(?:-{PART})*"
+PATH_PART = rf"{PART}(?:[._-]{PART})*"
+SOURCE = rf"github\.com/{PATH_PART}/{PATH_PART}"
+REFERENCE = rf"({HOST_PART}(?:\.{HOST_PART})+(?::[0-9]{{1,5}})?/{PATH_PART}(?:/{PATH_PART})*)@(sha256:{HEX})"
+NUMBER = r"0|[1-9][0-9]{0,19}"
+VERSION = (rf"({NUMBER})\.({NUMBER})\.({NUMBER})"
+           r"(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?")
+EVIDENCE = ("provenance_sha256", "sbom_sha256", "scan_sha256")
+DOCUMENT_LIMIT = 1024 * 1024
+ARTIFACT_LIMIT = 128 * DOCUMENT_LIMIT
+
+
+class InvalidIntake(ValueError):
+    """Public error message containing no input values."""
+
+
+def require(condition, field):
+    if not condition:
+        raise InvalidIntake(field)
+
+
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        require(key not in result, "duplicate JSON key")
+        result[key] = value
+    return result
+
+
+def read_document(path):
+    with path.open("rb") as stream:
+        data = stream.read(DOCUMENT_LIMIT + 1)
+    require(len(data) <= DOCUMENT_LIMIT, "JSON document size")
+    return data
+
+
+def digest_file(path, limit=ARTIFACT_LIMIT):
+    require(path.is_file() and not path.is_symlink(), "missing regular evidence file or erpctl")
+    with path.open("rb") as stream:
+        digest = hashlib.sha256()
+        size = 0
+        while chunk := stream.read(DOCUMENT_LIMIT):
+            size += len(chunk)
+            require(size <= limit, "evidence file or erpctl size")
+            digest.update(chunk)
+    require(size != 0, "empty evidence file or erpctl")
+    return digest.hexdigest()
+
+
+def fields(obj, *names):
+    require(isinstance(obj, dict) and obj.keys() == set(names), "unexpected or missing intake fields")
+
+
+def matches(pattern, value):
+    return isinstance(value, str) and re.fullmatch(pattern, value)
+
+
+def positive_int(value, bits):
+    return type(value) is int and 0 < value < 2**bits
+
+
+def valid_version(value):
+    match = matches(VERSION, value)
+    if not match or any(int(part) >= 2**64 for part in match.groups()[:3]):
+        return False
+    return not any(part.isdigit() and len(part) > 1 and part.startswith("0")
+                   for part in (match[4] or "").split("."))
+
+
+def json_bytes(value):
+    return (json.dumps(value, indent=2, sort_keys=True) + "\n").encode()
+
+
+def check_run_receipt(run, evidence_dir):
+    digest = run["run_sha256"]
+    require(matches(HEX, digest), "run receipt digest")
+    path = evidence_dir / digest
+    require(path.is_file() and not path.is_symlink(), "missing regular run receipt")
+    data = read_document(path)
+    require(hashlib.sha256(data).hexdigest() == digest, "run receipt SHA-256 mismatch")
+    receipt = json.loads(data, object_pairs_hook=unique_object)
+    require(isinstance(receipt, dict), "run receipt format")
+    repository = run["source_repository"].removeprefix("github.com/").lower()
+    for key in ("repository", "head_repository"):
+        owner = receipt.get(key)
+        require(isinstance(owner, dict) and isinstance(owner.get("full_name"), str)
+                and owner["full_name"].lower() == repository, "run receipt repository")
+    expected = {
+        "id": run["run_id"], "run_attempt": run["run_attempt"], "path": run["workflow"],
+        "head_sha": run["source_revision"], "head_branch": run["source_branch"],
+        "status": "completed", "conclusion": "success",
+    }
+    require(all(type(receipt.get(key)) is type(value) and receipt[key] == value
+                for key, value in expected.items())
+            and receipt.get("event") in ("push", "workflow_dispatch"), "run receipt identity or result")
+
+
+def registry_document(evidence_dir, digest):
+    require(isinstance(digest, str) and digest.startswith("sha256:")
+            and matches(HEX, digest[7:]), "registry document digest")
+    path = evidence_dir / digest[7:]
+    require(path.is_file() and not path.is_symlink(), "missing regular registry document")
+    data = read_document(path)
+    require(hashlib.sha256(data).hexdigest() == digest[7:], "registry document SHA-256 mismatch")
+    document = json.loads(data, object_pairs_hook=unique_object)
+    require(isinstance(document, dict), "registry document format")
+    return document
+
+
+def check_platform_manifest(evidence_dir, digest):
+    manifest = registry_document(evidence_dir, digest)
+    descriptor = manifest.get("config")
+    require(type(manifest.get("schemaVersion")) is int and manifest["schemaVersion"] == 2
+            and manifest.get("mediaType") in (
+                "application/vnd.oci.image.manifest.v1+json",
+                "application/vnd.docker.distribution.manifest.v2+json",
+            ) and "manifests" not in manifest
+            and isinstance(descriptor, dict) and isinstance(manifest.get("layers"), list),
+            "expected a direct runtime manifest")
+    config = registry_document(evidence_dir, descriptor.get("digest"))
+    require(config.get("os") == "linux" and config.get("architecture") == "amd64",
+            "runtime config platform")
+
+
+def read_review(document, pin, evidence_dir, required_roles):
+    require(matches(HEX, pin) and hashlib.sha256(document).hexdigest() == pin, "review SHA-256")
+    review = json.loads(document, object_pairs_hook=unique_object)
+    fields(review, "schema_version", "runs")
+    require(type(review["schema_version"]) is int and review["schema_version"] == 1, "review schema")
+    require(isinstance(review["runs"], list) and review["runs"], "producer runs")
+    seen_runs = set()
+    checked_artifacts = set()
+    checked_manifests = set()
+    components = {}
+    for run in review["runs"]:
+        fields(run, "source_repository", "source_revision", "workflow", "run_id",
+               "run_attempt", "source_branch", "run_sha256", "components")
+        run_metadata = {key: value for key, value in run.items()
+                        if key not in ("source_branch", "run_sha256", "components")}
+        require(matches(SOURCE, run["source_repository"])
+                and matches(r"[0-9a-f]{40}", run["source_revision"])
+                and matches(r"\.github/workflows/[A-Za-z0-9_-]+\.ya?ml", run["workflow"])
+                and positive_int(run["run_id"], 64) and positive_int(run["run_attempt"], 32)
+                and matches(r"[A-Za-z0-9_-]+(?:/[A-Za-z0-9_.-]+)*", run["source_branch"]),
+                "producer run identity")
+        run_key = (run["source_repository"].lower(), run["run_id"])
+        require(run_key not in seen_runs, "duplicate producer run")
+        seen_runs.add(run_key)
+        check_run_receipt(run, evidence_dir)
+        require(isinstance(run["components"], list) and run["components"], "run components")
+        for component in run["components"]:
+            fields(component, "role", "service_version", "image", "platform", "kind", *EVIDENCE)
+            role = component["role"]
+            require(isinstance(role, str) and role in required_roles and role not in components,
+                    "unexpected or duplicate image role")
+            require(component["kind"] == "registry_manifest" and component["platform"] == "linux/amd64",
+                    "producer must supply a direct linux/amd64 registry manifest")
+            reference = matches(REFERENCE, component["image"])
+            require(reference and len(reference[1]) <= 255, "immutable registry reference")
+            registry = reference[1].split("/", 1)[0]
+            require(":" not in registry or 0 < int(registry.split(":")[1]) <= 65535, "registry port")
+            if reference[2] not in checked_manifests:
+                check_platform_manifest(evidence_dir, reference[2])
+                checked_manifests.add(reference[2])
+            require(valid_version(component["service_version"]), "component version")
+            for kind in EVIDENCE:
+                digest = component[kind]
+                require(matches(HEX, digest), "evidence digest")
+                if digest not in checked_artifacts:
+                    require(digest_file(evidence_dir / digest) == digest, "evidence SHA-256 mismatch")
+                    checked_artifacts.add(digest)
+            image = {
+                "service": role, "service_version": component["service_version"],
+                "repository": reference[1], "digest": reference[2],
+            }
+            producer = {
+                **run_metadata, "image_role": role, "image": reference[0],
+                "evidence": {"kind": "candidate", "run_sha256": run["run_sha256"],
+                             **{kind: component[kind] for kind in EVIDENCE}},
+            }
+            components[role] = (image, producer)
+    require(components.keys() == required_roles, "incomplete image roles")
+    return components
+
+
+def plan(review, pin, evidence_dir, erpctl, minimum_free_bytes):
+    compose = json.loads(PROFILE.read_bytes(), object_pairs_hook=unique_object)
+    services = [
+        {"service": name, "image_role": service.pop("image_role")}
+        for name, service in sorted(compose["services"].items())
+    ]
+    roles = {service["image_role"] for service in services}
+    components = read_review(review, pin, evidence_dir, roles)
+    for binding in services:
+        _, producer = components[binding["image_role"]]
+        compose["services"][binding["service"]]["image"] = producer["image"]
+    inventory = {
+        "schema_version": 2, "review_sha256": pin,
+        "images": [components[role][1] for role in sorted(roles)],
+    }
+    bundle_files = {"compose.json": json_bytes(compose), "inventory.json": json_bytes(inventory)}
+    manifest_inputs = {
+        "images": [components[role][0] for role in sorted(roles)],
+        "alpha_bundle": {
+            "schema_version": 2, "minimum_free_bytes": minimum_free_bytes, "services": services,
+            "erpctl_sha256": digest_file(erpctl),
+            "compose_sha256": hashlib.sha256(bundle_files["compose.json"]).hexdigest(),
+            "inventory_sha256": hashlib.sha256(bundle_files["inventory.json"]).hexdigest(),
+        },
+    }
+    return {**bundle_files, "release-inputs.json": json_bytes(manifest_inputs)}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--review", type=Path, required=True)
+    parser.add_argument("--review-sha256", required=True, help="independently obtained review pin")
+    parser.add_argument("--evidence-dir", type=Path, required=True)
+    parser.add_argument("--erpctl", type=Path, required=True)
+    parser.add_argument("--minimum-free-bytes", type=int, required=True)
+    parser.add_argument("--output-dir", type=Path, required=True, help="new directory for unsigned inputs")
+    args = parser.parse_args()
+    try:
+        require(positive_int(args.minimum_free_bytes, 64), "minimum free bytes")
+        documents = plan(read_document(args.review), args.review_sha256, args.evidence_dir,
+                         args.erpctl, args.minimum_free_bytes)
+        args.output_dir.mkdir(mode=0o700)
+        for name, data in documents.items():
+            with (args.output_dir / name).open("xb") as stream:
+                stream.write(data)
+    except InvalidIntake as error:
+        sys.exit(f"Invalid candidate intake: {error}")
+    except (OSError, ValueError, RecursionError):
+        sys.exit("Cannot read or write candidate intake documents")
+
+
+if __name__ == "__main__":
+    main()
