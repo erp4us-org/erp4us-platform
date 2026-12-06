@@ -5,6 +5,7 @@ from io import StringIO
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
@@ -15,28 +16,83 @@ from reset_reseed_ci import run_launcher
 
 
 class LauncherDiagnosticsTests(unittest.TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.backend = Path(directory.name)
+
+    def assert_failure_summary(self, expected, action="start"):
+        output = StringIO()
+        with redirect_stdout(output), self.assertRaises(RuntimeError) as failure:
+            run_launcher(self.backend, {}, action, timeout=10)
+        self.assertEqual(str(failure.exception), expected)
+        self.assertEqual(output.getvalue(), expected + "\n")
+
     @patch("reset_reseed_ci.subprocess.check_output")
     @patch("reset_reseed_ci.subprocess.run")
-    def test_failure_reports_only_fixed_project_states(self, run, snapshot):
-        run.return_value.returncode = 17
-        snapshot.return_value = b"preview-identity running\nprocurement unexpected-fixture-value\n"
-        output = StringIO()
-        with redirect_stdout(output), self.assertRaisesRegex(RuntimeError, r"demo-start\.sh failed \(exit 17\)"):
-            run_launcher(Path("/disposable/backend"), {}, "start", timeout=10)
-        self.assertIn("preview-identity=running", output.getvalue())
-        self.assertIn("procurement=not observed", output.getvalue())
-        self.assertNotIn("unexpected-fixture-value", output.getvalue())
-        self.assertEqual(run.call_args.kwargs["stdout"], subprocess.DEVNULL)
-        self.assertEqual(run.call_args.kwargs["stderr"], subprocess.DEVNULL)
-        self.assertEqual(snapshot.call_args.kwargs["timeout"], 5)
+    def test_cold_start_failure_before_public_metadata_suppresses_command_output(self, run, snapshot):
+        run.return_value = subprocess.CompletedProcess(
+            ["sh", "scripts/demo-start.sh"], 17,
+            stdout=b"fixture-password=synthetic-stdout", stderr=b"fixture-token=synthetic-stderr",
+        )
+        snapshot.return_value = b""
+        self.assert_failure_summary(
+            "Pinned demo-start.sh failed (exit 17); public OIDC metadata=absent; "
+            "preview-identity=not observed, procurement=not observed, inventory-worker=not observed, "
+            "mongo=not observed, mongo-init=not observed, delivery-init=not observed"
+        )
+        run.assert_called_once_with(
+            ["sh", "scripts/demo-start.sh"], cwd=self.backend, env={}, timeout=10,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
 
-    @patch("reset_reseed_ci.subprocess.check_output", side_effect=OSError("unavailable"))
-    @patch("reset_reseed_ci.subprocess.run", side_effect=subprocess.TimeoutExpired("synthetic", 10))
-    def test_timeout_remains_failure_when_project_snapshot_is_unavailable(self, _run, _snapshot):
-        with redirect_stdout(StringIO()), self.assertRaisesRegex(
-            RuntimeError, r"timeout after 10s.*project states unavailable",
+    @patch("reset_reseed_ci.subprocess.check_output")
+    @patch("reset_reseed_ci.subprocess.run")
+    def test_failed_init_and_unhealthy_container_report_only_bounded_project_states(self, run, snapshot):
+        metadata = self.backend / "ui/public/demo-oidc.json"
+        metadata.parent.mkdir(parents=True)
+        metadata.write_text("synthetic-metadata-not-for-output\n")
+        run.return_value.returncode = 1
+        snapshot.return_value = (
+            b"preview-identity\trunning\tUp 3 seconds\n"
+            b"mongo\trunning\tUp 20 seconds (unhealthy)\n"
+            b"mongo-init\texited\tExited (17) 2 seconds ago\n"
+            b"delivery-init\texited\tExited (0) 2 seconds ago\n"
+            b"procurement\tsynthetic-unexpected-state\tUp 3 seconds (unhealthy)\n"
+            b"synthetic-other-service\trunning\tUp 3 seconds (unhealthy)\n"
+        ) * 100
+        self.assert_failure_summary(
+            "Pinned demo-start.sh failed (exit 1); public OIDC metadata=present; "
+            "preview-identity=running, procurement=not observed, inventory-worker=not observed, "
+            "mongo=running (unhealthy), mongo-init=exited (nonzero), delivery-init=exited"
+        )
+        snapshot.assert_called_once()
+        self.assertIn(f"label={LABEL}project={PROJECT}", snapshot.call_args.args[0])
+        self.assertEqual(snapshot.call_args.kwargs["timeout"], 5)
+        self.assertEqual(snapshot.call_args.kwargs["stderr"], subprocess.DEVNULL)
+
+    @patch("reset_reseed_ci.subprocess.check_output")
+    @patch("reset_reseed_ci.subprocess.run", side_effect=subprocess.TimeoutExpired(
+        "synthetic reset arguments", 10, stderr=b"synthetic launcher error",
+    ))
+    def test_timeout_remains_failure_when_project_snapshot_is_unavailable(self, _run, snapshot):
+        for error in (
+            OSError("synthetic Docker error"),
+            subprocess.TimeoutExpired("synthetic Docker arguments", 5, output=b"synthetic Docker output"),
         ):
-            run_launcher(Path("/disposable/backend"), {}, "reset", timeout=10)
+            with self.subTest(error=type(error).__name__):
+                snapshot.side_effect = error
+                self.assert_failure_summary(
+                    "Pinned demo-reset.sh failed (timeout after 10s); public OIDC metadata=absent; "
+                    "project states unavailable", action="reset",
+                )
+
+    @patch("reset_reseed_ci.subprocess.check_output")
+    @patch("reset_reseed_ci.subprocess.run")
+    def test_success_skips_failure_snapshot(self, run, snapshot):
+        run.return_value.returncode = 0
+        run_launcher(self.backend, {}, "start", timeout=10)
+        snapshot.assert_not_called()
 
 
 class ResetPreflightTests(unittest.TestCase):

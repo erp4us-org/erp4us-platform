@@ -4,6 +4,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 from tempfile import TemporaryDirectory
 import time
@@ -30,22 +31,34 @@ def launcher_checkpoint(backend, env):
     # Inspect only public metadata presence and selected project service states.
     # Never read the generated env, container configuration, or launcher output.
     oidc = "present" if (backend / "ui/public/demo-oidc.json").is_file() else "absent"
-    services = ("preview-identity", "procurement", "inventory-worker")
+    services = ("preview-identity", "procurement", "inventory-worker", "mongo", "mongo-init", "delivery-init")
     try:
         rows = subprocess.check_output(
             [*DOCKER, "ps", "--all", "--filter", f"label={LABEL}project={PROJECT}",
-             "--format", f'{{{{.Label "{LABEL}service"}}}} {{{{.State}}}}'],
+             "--format", f'{{{{.Label "{LABEL}service"}}}}\t{{{{.State}}}}\t{{{{.Status}}}}'],
             cwd=backend, env=env, stderr=subprocess.DEVNULL, timeout=5,
         ).decode("ascii", errors="replace").splitlines()
     except (OSError, subprocess.SubprocessError):
         return f"public OIDC metadata={oidc}; project states unavailable"
 
     states = ("created", "running", "restarting", "exited", "dead", "paused", "removing")
-    observations = []
-    for service in services:
-        observed = [state for state in states if f"{service} {state}" in rows]
-        observations.append(f"{service}={','.join(observed) or 'not observed'}")
-    return f"public OIDC metadata={oidc}; {', '.join(observations)}"
+    observations = {service: set() for service in services}
+    for row in rows:
+        service, _, state_and_status = row.partition("\t")
+        state, _, status = state_and_status.partition("\t")
+        if service not in observations or state not in states:
+            continue
+        # Docker's display status includes durations. Emit only fixed categories.
+        if state == "running" and status.startswith("Up ") and status.endswith(" (unhealthy)"):
+            state = "running (unhealthy)"
+        elif state == "exited" and re.match(r"Exited \([1-9][0-9]*\) ", status):
+            state = "exited (nonzero)"
+        observations[service].add(state)
+    summary = ", ".join(
+        f"{service}={','.join(sorted(observed)) or 'not observed'}"
+        for service, observed in observations.items()
+    )
+    return f"public OIDC metadata={oidc}; {summary}"
 
 
 def run_launcher(backend, env, action, *args, timeout):
