@@ -44,18 +44,45 @@ def prepare_spec(ui):
     spec = (tests / "preview-signin.spec.ts").read_text()
     insertions = [
         ("test.use({ ignoreHTTPSErrors:", "import { verifyMaterialAllocation } from './platform-material-allocation';\n"
-         "import { saveRequestedDate, verifyDeliveryDateReview } from './platform-delivery-date';\n\n"
+         "import { reopenRequestedDate, saveRequestedDate, verifyDeliveryDateReview } from './platform-delivery-date';\n\n"
          "test.use({ ignoreHTTPSErrors:"),
         ("    | 'production'\n", "    | 'material-evidence-planner'\n    | 'production'\n"),
         ("    | 'sales-dispatcher',\n) {", "    | 'sales-dispatcher',\n  allocationProof = false,\n) {"),
         ("route.fulfill({ json: config })",
          "route.fulfill({ json: { ...config, currentLeafAllocation: allocationProof, purchaseSupplyEvidence: false } })"),
-        ("    await page\n      .getByRole('button', { name: 'Save draft purchase terms' })\n      .click();",
-         "    const savedTerms = page.waitForResponse((response) =>\n"
-         "      response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/terms'));\n"
+        ("  const ref = await proposalRef.innerText();",
+         "  const ref = await proposalRef.innerText();\n"
+         "  let buyerDate: Awaited<ReturnType<typeof saveRequestedDate>> | undefined;"),
+        ("    await page\n      .getByRole('button', { name: 'Save draft purchase terms' })\n"
+         "      .click();\n    await expect(page.getByText(/Draft total:",
+         "    const savedTerms = page.waitForResponse((response) => {\n"
+         "      const url = new URL(response.url());\n"
+         "      return response.request().method() === 'GET' && url.search === '?expected_revision=1' &&\n"
+         "        /^\\/v2\\/procurement\\/proposals\\/by-plan\\/[^/]+\\/terms$/.test(url.pathname);\n"
+         "    });\n"
          "    await page.getByRole('button', { name: 'Save draft purchase terms' }).click();\n"
-         "    await saveRequestedDate(page, await savedTerms);"),
-        ("    if (receiptProbe) {", "    await verifyDeliveryDateReview(page, issued, response);\n"
+         "    await expect(page.getByText(/Draft total:"),
+        ("    const saved = page.getByRole('table', {\n"
+         "      name: 'Saved draft purchase terms',\n"
+         "    });\n"
+         "    const endPlateTerms = saved.getByRole('row', { name: /^NM-ENDPLATE/ });\n"
+         "    await expect(endPlateTerms).toContainText('No requested date recorded');\n"
+         "    await page\n"
+         "      .getByLabel('New requested delivery date NM-ENDPLATE', { exact: true })\n"
+         "      .fill('2027-03-12');\n"
+         "    await page\n"
+         "      .getByRole('button', { name: 'Save draft purchase terms' })\n"
+         "      .click();\n"
+         "    await expect(endPlateTerms).toContainText('March 12, 2027');",
+         "    buyerDate = await saveRequestedDate(page, await savedTerms);"),
+        ("  await match.getByRole('link', { name: 'Check reservation' }).click();\n"
+         "  await expect(proposalRef).toHaveText(ref);",
+         "  const reopen = () => match.getByRole('link', { name: 'Check reservation' }).click();\n"
+         "  if (buyerDate) await reopenRequestedDate(page, buyerDate, reopen);\n"
+         "  else await reopen();\n"
+         "  await expect(proposalRef).toHaveText(ref);"),
+        ("    if (receiptProbe) {", "    if (!buyerDate) throw new Error('Missing saved buyer date evidence');\n"
+          "    await verifyDeliveryDateReview(page, issued, response, buyerDate);\n"
          "    await verifyMaterialAllocation(browser, login, origin, id, line.id);\n"
          "    if (receiptProbe) {"),
     ]
