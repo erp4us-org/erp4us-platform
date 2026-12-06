@@ -107,16 +107,13 @@ def wait_for_ssh():
     raise RuntimeError("the loopback-only fixture SSH server did not start")
 
 
-def browser_through_ssh(work, backend, ui, env):
-    occupied = listeners(work, env)
-    require(SSH_PORT not in occupied and SOCKS_PORT not in occupied
-            and all(occupied.get(port, set()) <= {"127.0.0.1"} for port in (4200, 9443)),
-            "fixture SSH or forwarding port already occupied")
+def prepare_ssh(work, env):
+    require(Path("/usr/sbin/sshd").is_file(), "the hosted image must provide OpenSSH server")
     host_key, client_key, config, known_hosts = (work / name for name in (
         "ssh-host", "ssh-client", "sshd.conf", "known_hosts",
     ))
     for key in (host_key, client_key):
-        quiet(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", str(key)], work, env, 15)
+        quiet(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], work, env, 15)
     known_hosts.write_text(f"[127.0.0.1]:{SSH_PORT} " + host_key.with_suffix(".pub").read_text())
     account = pwd.getpwuid(os.getuid()).pw_name
     config.write_text(
@@ -128,14 +125,25 @@ def browser_through_ssh(work, backend, ui, env):
         "AllowTcpForwarding local\nPermitOpen 127.0.0.1:4200 127.0.0.1:9443\n"
     )
     quiet(["sudo", "-n", "install", "-d", "-m", "0755", "/run/sshd"], work, env, 15)
-    sshd = ["sudo", "-n", "/usr/sbin/sshd", "-D", "-e", "-f", str(config)]
+    sshd = ["sudo", "-n", "/usr/sbin/sshd", "-f", str(config)]
+    quiet([*sshd, "-t"], work, env, 15)
     ssh = ["ssh", "-F", "/dev/null", "-N", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
+           "-o", "IdentityAgent=none",
            "-o", "ExitOnForwardFailure=yes", "-o", "StrictHostKeyChecking=yes",
            "-o", f"UserKnownHostsFile={known_hosts}", "-o", "GlobalKnownHostsFile=/dev/null",
            "-i", str(client_key), "-p", str(SSH_PORT), "-D", f"127.0.0.1:{SOCKS_PORT}"]
     for port in (4200, 9443):
         ssh.extend(("-L", f"{FORWARD_IP}:{port}:127.0.0.1:{port}"))
     ssh.append(f"{account}@127.0.0.1")
+    return [*sshd, "-D", "-e"], ssh
+
+
+def browser_through_ssh(work, backend, ui, env, ssh_commands):
+    occupied = listeners(work, env)
+    require(SSH_PORT not in occupied and SOCKS_PORT not in occupied
+            and all(occupied.get(port, set()) <= {"127.0.0.1"} for port in (4200, 9443)),
+            "fixture SSH or forwarding port already occupied")
+    sshd, ssh = ssh_commands
     cert = str(backend / ".erp4us-preview/provider/localhost.crt")
     # Chromium gets only this fixture's public-key exception; curl verifies the
     # certificate and exact issuer through the fixed TCP forward.
@@ -174,10 +182,11 @@ def rehearse(work, env):
                NPM_CONFIG_GLOBALCONFIG=str(work / "npm-global.conf"), NPM_CONFIG_CACHE=str(work / "npm-cache"))
     inventory = Inventory(backend, env)
     require_empty(inventory)
+    ssh_commands = prepare_ssh(work, env)
     try:
         with measure("cold-launcher-build-and-seed", work, docker_root):
             run_launcher(backend, env, "start", timeout=2400)
-        smoke_ui(work, backend, ui, env, docker_root, inventory)
+        smoke_ui(work, backend, ui, env, docker_root, inventory, ssh_commands)
     finally:
         if (backend / ".erp4us-preview/compose.env").is_file():
             compose = ["docker", "compose", "-p", PROJECT, "--env-file", ".erp4us-preview/compose.env"]
@@ -186,7 +195,7 @@ def rehearse(work, env):
             quiet([*compose, "down"], backend, dict(env, ERP4US_IDENTITY_DIR="./.erp4us-preview"), 180)
 
 
-def smoke_ui(work, backend, ui, env, docker_root, inventory):
+def smoke_ui(work, backend, ui, env, docker_root, inventory, ssh_commands):
     with measure("ui-npm-ci", work, docker_root):
         quiet(["npm", "ci"], ui, env, 300)
     shutil.copyfile(backend / "ui/public/demo-oidc.json", ui / "public/demo-oidc.json")
@@ -199,7 +208,6 @@ def smoke_ui(work, backend, ui, env, docker_root, inventory):
         containers = check_running(backend, env)
         report("ui-and-readiness", elapsed_seconds=round(time.monotonic() - started, 1),
                default_project="ready, loopback-only, and read-only reset preflight passed")
-        browser_through_ssh(work, backend, ui, env)
         with measure("steady-state-idle-sample", work, docker_root):
             stats = inventory.docker("stats", "--no-stream", "--format",
                                      "{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}", *containers)
@@ -209,6 +217,7 @@ def smoke_ui(work, backend, ui, env, docker_root, inventory):
             require(ui_rss > 0, "could not observe the Angular process group")
             report("steady-state-processes", angular_process_group_rss_bytes=ui_rss,
                    containers=[row.split("\t") for row in sorted(stats.splitlines())])
+        browser_through_ssh(work, backend, ui, env, ssh_commands)
 
 
 def main():

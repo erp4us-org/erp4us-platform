@@ -82,7 +82,7 @@ checkout() {
 checkout erp4us 771fe4fcf21a73ffab76887ab0de1a40af946d9a
 checkout erp4us-ui c852d99310c256a5273e8166fcef16ce605837f2
 
-python3 "$platform/scripts/rehearsal/operator_preflight.py" \
+python3 -B "$platform/scripts/rehearsal/operator_preflight.py" \
     --backend "$demo/erp4us" --ui "$demo/erp4us-ui"
 
 # Keep the launcher on the same dedicated local socket as the preflight.
@@ -124,7 +124,7 @@ preview() {
         -f compose.procurement.yaml "$@"
 }
 export DOCKER_HOST=unix:///var/run/docker.sock DOCKER_CONFIG="$demo/docker"
-python3 "$platform/scripts/rehearsal/operator_preflight.py" \
+python3 -B "$platform/scripts/rehearsal/operator_preflight.py" \
     --backend "$demo/erp4us" --running
 ```
 
@@ -252,7 +252,7 @@ Use the job log and step summary for these separate observations:
 | --- | --- |
 | Source and preflight | Exact Platform, Backend, UI and SDK revisions, lock hashes, OS/architecture, tools and available memory, disk and CPUs. |
 | Cold launcher and UI preparation | Source fetch time, launcher build-and-seed time, locked `npm ci` time and separate UI startup/readiness time. Build/seed and npm phases record before/after and two-second sampled minimum available host memory and free disk, plus interval-average host CPU busy percentage. |
-| Ready, idle stack | One CPU/memory sample per running container, Angular process-group RSS (shared pages may be counted more than once), and host headroom after the browser and SSH fixture exit. |
+| Ready, idle stack | One CPU/memory sample per running container, Angular process-group RSS (shared pages may be counted more than once), and host headroom before browser traffic. |
 
 Workspace and Docker data-root free bytes may refer to the same filesystem;
 do not sum them. Host memory/disk samples include other runner activity and

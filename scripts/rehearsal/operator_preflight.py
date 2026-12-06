@@ -58,7 +58,7 @@ def resources(work, docker_root):
 def verify_source(root, revision, lockfile, env):
     if (command(root, env, "git", "rev-parse", "HEAD") != revision
             or command(root, env, "git", "rev-parse", "--show-prefix")
-            or command(root, env, "git", "status", "--porcelain", "--ignored=matching")):
+            or command(root, env, "git", "--no-optional-locks", "status", "--porcelain", "--ignored=matching")):
         raise Refused("use a fresh checkout root at each exact pin with no local or ignored files")
     return hashlib.sha256((root / lockfile).read_bytes()).hexdigest()
 
