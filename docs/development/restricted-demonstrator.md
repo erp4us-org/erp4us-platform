@@ -189,7 +189,7 @@ curl -fsS --noproxy '*' --max-time 5 --cacert /path/to/localhost.crt \
    loopback restriction to make sign-in work.
 
 Record the operator's complete SSH browser round trip and grant checks on
-the actual operator workstation separately from the hosted rehearsal below.
+the actual operator workstation using the [acceptance record](#operator-acceptance-record).
 
 ## Reset preflight and stop
 
@@ -270,6 +270,30 @@ material-allocation job establish that any particular VPS fits. For approved
 operator hosting, record the same phases under the actual demo workload and
 note cache state. Until then, host capacity and public access remain unqualified.
 
+## Operator acceptance record
+
+For the separately approved single VPS and the actual operator workstation,
+record each item as **pass**, **fail**, or **not run**, with the date, exact
+source revisions and a reference to redacted evidence. Keep hosted evidence
+separate. Stop on any failed readiness, identity, authorization or reset
+scope check.
+
+- [ ] Fresh pinned sources, free Preview ports before startup, and expected
+  loopback publications and public OIDC metadata after startup.
+- [ ] Host capacity during build/seed, UI preparation and startup, ready idle
+  and browser use. Record cache state, sampled minima, elapsed times,
+  and unavailable measurements. Keep workspace and Docker disk readings
+  separate; compare observed headroom to the proposed host envelope.
+- [ ] Workstation SSH host key, fixed forwards and TLS-verified issuer.
+  Complete Keycloak sign-in and sign-out for the production and auditor
+  sessions; verify the exact callback origin and the auditor's owner denial.
+- [ ] Read-only reset scope and normal stop. Record destructive reset/reseed
+  separately; require independent authorization for that disposable dataset.
+
+Share only revisions, numerical measurements and pass/fail observations.
+Exclude host and account identifiers, absolute paths, credentials, generated
+env files, callback query strings, browser traces and raw logs.
+
 ## Artifact-only and readiness gaps
 
 [`erpctl`](erpctl.md) is a separate artifact-only path: its development
@@ -286,10 +310,8 @@ expiring executable artifact, without the signed manifest or service images.
 The development toolchain images and the hosted test images likewise do not
 constitute a platform distribution.
 
-- [ ] Operator: record the pinned local start, loopback bindings, browser
-  acceptance and denial, read-only reset preflight and stop. If a separate host is reviewed,
-  repeat through the SSH forward and measure its resources under the actual
-  demo workload. Hosting acceptance stays with [Backend #155](https://github.com/erp4us-org/erp4us/issues/155).
+- [ ] Operator: complete the [acceptance record](#operator-acceptance-record).
+  Hosting acceptance stays with [Backend #155](https://github.com/erp4us-org/erp4us/issues/155).
 - [ ] Distribution owners: qualify a complete clean-host install with
   immutable, provenance-verified artifacts and a signed manifest
   ([Backend #144](https://github.com/erp4us-org/erp4us/issues/144),
