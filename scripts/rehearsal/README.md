@@ -111,7 +111,7 @@ and UI pins with the `rehearsal`, `reset-reseed`, and `operator-entry` jobs.
 For the model-only check, run `python3 scripts/rehearsal/material_allocation.py --check-config`;
 standalone Compose v2 or later works without a daemon for this check.
 
-The runner checks out public Backend `428bf270cdeed0d69c8870e60bae885197ba4c3a`
+The runner checks out public Backend `b183cd2e4f2720eb3c0814f41673559cf382c0f2`
 and UI `f0108974f3401772a74ef856d13709f4f22994d2` by exact commit. It uses
 the Backend execution-proof Compose overlay and the UI's existing loopback
 proxy, which routes `/v1/inventory/**` to the real Inventory process. The
