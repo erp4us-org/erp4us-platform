@@ -69,6 +69,7 @@ platform=$PWD
 git rev-parse HEAD
 umask 077
 demo=$(mktemp -d "${TMPDIR:-/tmp}/erp4us-operator.XXXXXX")
+mkdir "$demo/evidence"
 cd "$demo"
 # Keep the root private; source bind mounts must be readable by container users.
 umask 022
@@ -83,16 +84,7 @@ checkout erp4us 54c17254677c7159e20c502fc682baeb0cc23194
 checkout erp4us-ui 3c9fc45254354a894f1b5ae23839fa70f1423a03
 
 python3 -B "$platform/scripts/rehearsal/operator_preflight.py" \
-    --backend "$demo/erp4us" --ui "$demo/erp4us-ui"
-
-# Keep the launcher on the same dedicated local socket as the preflight.
-export DOCKER_HOST=unix:///var/run/docker.sock DOCKER_CONFIG="$demo/docker"
-cd "$demo/erp4us"
-time sh scripts/demo-start.sh
-cp ui/public/demo-oidc.json "$demo/erp4us-ui/public/demo-oidc.json"
-cd "$demo/erp4us-ui"
-npm ci
-npm start -- --host 127.0.0.1 --live-reload=false --hmr=false
+    --backend "$demo/erp4us" --ui "$demo/erp4us-ui" > "$demo/evidence/preflight.txt"
 ```
 
 Stop if preflight refuses. It verifies clean pinned source roots, lockfiles
@@ -100,8 +92,23 @@ and SDK resolution, host and daemon architecture, tools and measured resource
 headroom. The fixed `erp4us-preview` project must be empty and TCP ports
 `4200`, `9443`, `8080`, and `8090`–`8094` free. Run on a dedicated local daemon
 and ensure the workspace and Docker data-root filesystem are inspectable.
-Preflight reports available memory, logical CPU count, load and free bytes;
-these observations do not define sufficient resources for a cold build.
+Preflight reports memory, logical CPU count, load and free bytes alongside
+the Platform, Backend, UI and SDK revisions and both lockfile hashes. Inspect
+the result before proceeding and [sample the actual workload](#capture-host-capacity).
+
+```sh
+# Keep the launcher on the same dedicated local socket as the preflight.
+export DOCKER_HOST=unix:///var/run/docker.sock DOCKER_CONFIG="$demo/docker"
+cd "$demo/erp4us"
+# Start the launcher sampling window in the collector shell, then:
+time sh scripts/demo-start.sh
+cp ui/public/demo-oidc.json "$demo/erp4us-ui/public/demo-oidc.json"
+cd "$demo/erp4us-ui"
+# Start the ui-install sampling window, then:
+time npm ci
+# Start the ui-startup sampling window, then:
+npm start -- --host 127.0.0.1 --live-reload=false --hmr=false
+```
 
 Copy only the public `demo-oidc.json` metadata. The launcher's generated
 credentials and keys stay in the private Backend workspace. Supply only the
@@ -132,8 +139,10 @@ Set `platform` and `demo` to the same absolute paths in each shell. The
 read-only check requires successful init jobs and running APIs and workers,
 verifies Engine publications and host TCP listeners (including Angular), probes
 Master Data, Manufacturing and Sales readiness, validates the TLS issuer and
-checks the UI route. MongoDB and NATS must have no host port mappings. It
-reuses the #44 reset-scope check without reading the generated Compose env.
+authorization endpoint, and checks `/local-access` and the public
+`demo-oidc.json` served at the literal UI origin. MongoDB and NATS must have
+no host port mappings. The command reuses the #44 reset-scope check without
+reading the generated Compose env.
 A refusal or failed probe is a failed smoke; inspect only this project and
 redact any shared diagnostics.
 
@@ -161,7 +170,7 @@ On the machine running the browser, verify the issuer before signing in:
 
 ```sh
 issuer=https://127.0.0.1:9443/realms/erp4us-preview
-curl -fsS --noproxy '*' --max-time 5 --cacert /path/to/localhost.crt \
+curl -q -fsS --noproxy '*' --max-time 5 --cacert /path/to/localhost.crt \
     "$issuer/.well-known/openid-configuration" |
     python3 -c 'import json, sys; data = json.load(sys.stdin); sys.exit(data["issuer"] != sys.argv[1])' "$issuer"
 ```
@@ -169,9 +178,12 @@ curl -fsS --noproxy '*' --max-time 5 --cacert /path/to/localhost.crt \
 1. Open `http://127.0.0.1:4200/local-access` and choose **Sign in with
    Keycloak**. Expect `https://127.0.0.1:9443/realms/erp4us-preview` as issuer,
    an authorization callback at `http://127.0.0.1:4200/auth/callback`, then
-   the signed-in workspace at `http://127.0.0.1:4200/`. Sign-out returns to
-   `/local-access`. Verify the origin and path only; callback URLs carry
-   values that must stay private. Do not use the local debug-token form.
+   the signed-in workspace at `http://127.0.0.1:4200/`. For each account,
+   sign out, confirm any Keycloak prompt, expect `/local-access`, and choose
+   **Sign in with Keycloak** again to verify it asks for credentials instead
+   of silently restoring the session. Observe the origin and path only;
+   callback URLs carry values that must stay private. Do not use the local
+   debug-token form.
 2. With the synthetic `production` account, select NovaMotion and save
    a Sales draft for `CUS-ATLAS`, ten `NM-1000/A`, and a total of EUR 24,900.
    Confirm it, open **Check reservation**, then select **Plan and reserve
@@ -180,8 +192,14 @@ curl -fsS --noproxy '*' --max-time 5 --cacert /path/to/localhost.crt \
    The [pinned browser walkthrough](https://github.com/erp4us-org/erp4us-ui/blob/3c9fc45254354a894f1b5ae23839fa70f1423a03/tests/preview-signin.spec.ts)
    gives the existing fixture inputs and assertions. No purchase issuance
    or receipt is expected on this default stack.
-3. In a separate session, the `auditor` account must not be able to read
-   NovaMotion manufacturing data. Confirm the standard browser configuration
+3. In a separate session, the `auditor` account must not see the
+   **Manufacturing** or **Sales orders** links. Revisit the Manufacturing
+   page address observed in the production session: no NovaMotion
+   manufacturing data may be visible. Record the browser result and any
+   owner `403` separately. A hidden link or an app redirect only proves
+   browser behavior; the [hosted operator probe](#hosted-qualification-and-resource-evidence)
+   separately asserts the authenticated Manufacturing owner denial.
+   Confirm the standard browser configuration
    does not expose execution, current allocation or expected purchase supply
    evidence. Opening `http://localhost:4200/local-access` must not offer
    this Keycloak sign-in. Treat unexpected access as a stop condition; do
@@ -270,6 +288,52 @@ material-allocation job establish that any particular VPS fits. For approved
 operator hosting, record the same phases under the actual demo workload and
 note cache state. Until then, host capacity and public access remain unqualified.
 
+## Capture host capacity
+
+On the same host as the local daemon, use another shell to run one bounded
+window per phase. Start each collector in the foreground. In the workload
+shell, check the evidence file for the first line announcing the window
+before starting the corresponding action. The collector has a time limit;
+press Ctrl-C in its own shell after the phase ends to emit the final sample
+sooner. For example, before the launcher build:
+
+```sh
+python3 -B "$platform/scripts/rehearsal/operator_preflight.py" \
+    --backend "$demo/erp4us" --sample launcher --seconds 1800 \
+    > "$demo/evidence/launcher.jsonl"
+```
+
+Use the phase names below with `--seconds` set to cover the expected workload
+(2–3600 seconds). Repeat under representative cold and warm cache conditions
+on the approved disposable host as needed; do not prune unrelated caches.
+Record the actual phase elapsed time and whether the window covered the
+whole phase. A sample window starting late, ending early, or missing its
+final line is incomplete.
+
+| Phase | Sample while |
+| --- | --- |
+| `launcher` | The default launcher builds, starts the owner services and seeds the workspace. |
+| `ui-install` | `npm ci` prepares the UI checkout. |
+| `ui-startup` | Angular starts through the first successful `--running` check. |
+| `idle` | The ready stack is idle, before opening the browser. The collector checks the running project first and also attempts a CPU/memory snapshot by Compose service. |
+| `browser` | The operator signs in, exercises the synthetic Sales and auditor sessions, and signs out over SSH. |
+
+The collector only inspects the fixed local socket, the workspace and Docker
+data-root filesystem, and host counters. The `idle` mode also runs the
+read-only loopback probes. It does not launch or stop anything. The summary
+reports endpoint samples, sampled minimum available RAM and free bytes, and
+average host CPU busy and its peak over the completed two-second intervals.
+`null` means a measurement was unavailable. The measurements can miss short
+peaks and include unrelated host activity. Keep the Backend, UI and npm cache
+on the measured workspace filesystem, or record any other storage separately.
+`disk_paths_share_device` identifies a shared Linux device (including bind
+mounts on that device); limits can still differ by mount or quota. Keep both
+free-space readings and never sum them, even on different devices. Also note
+storage outside those two paths, such as a separate containerd image store.
+Compare the observations with the proposed host envelope in
+[Backend #155](https://github.com/erp4us-org/erp4us/issues/155); a completed
+sample window is not a capacity decision.
+
 ## Operator acceptance record
 
 For the separately approved single VPS and the actual operator workstation,
@@ -285,10 +349,20 @@ scope check.
   and unavailable measurements. Keep workspace and Docker disk readings
   separate; compare observed headroom to the proposed host envelope.
 - [ ] Workstation SSH host key, fixed forwards and TLS-verified issuer.
-  Complete Keycloak sign-in and sign-out for the production and auditor
-  sessions; verify the exact callback origin and the auditor's owner denial.
+  Complete Keycloak sign-in and sign-out for both accounts; verify the
+  literal callback origin, the production workflow and the auditor browser
+  denial. Record an owner `403` only if it was observed on this run.
 - [ ] Read-only reset scope and normal stop. Record destructive reset/reseed
-  separately; require independent authorization for that disposable dataset.
+  separately; without independent authorization for that disposable dataset,
+  mark it **not run**. If authorized, run the [read-only reset preflight](#reset-preflight-and-stop)
+  while the project containers still exist, then use the pinned Backend
+  `scripts/demo-reset.sh --discard-preview-data` from the same workspace
+  and dedicated daemon instead of normal `down`. Verify the Preview
+  containers, network and stores are gone and the old active identity is
+  archived, without opening it. Restart from the same pins, copy only the
+  regenerated public UI metadata and repeat readiness and browser checks.
+  Verify the previous synthetic Sales draft/order is absent and the seed
+  references are present. Record reset and reseed results separately.
 
 Share only revisions, numerical measurements and pass/fail observations.
 Exclude host and account identifiers, absolute paths, credentials, generated

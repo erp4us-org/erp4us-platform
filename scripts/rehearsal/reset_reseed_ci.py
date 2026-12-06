@@ -16,6 +16,8 @@ from reset_preflight import (
 
 
 ISSUER = "https://127.0.0.1:9443/realms/erp4us-preview"
+CLIENT_ID = "erp4us-workspace"
+CURL = ("curl", "-q", "-fsS", "--noproxy", "*", "--max-time", "5")
 MARKER = "/data/db/.platform-reset-reseed-fixture"
 
 
@@ -34,22 +36,23 @@ def run_launcher(backend, env, action, *args, timeout):
 
 
 def smoke(backend, env):
-    curl = ["curl", "-fsS", "--noproxy", "*", "--max-time", "5"]
     # Readiness is bounded even when an owner has not started listening yet.
     for port in (8080, 8090, 8092):
         subprocess.run(
-            [*curl, "--retry", "12", "--retry-connrefused", "--retry-max-time", "45",
+            [*CURL, "--retry", "12", "--retry-connrefused", "--retry-max-time", "45",
              "-o", os.devnull, f"http://127.0.0.1:{port}/health/ready"],
-            env=env, check=True, timeout=55,
+            env=env, check=True, timeout=55, stderr=subprocess.DEVNULL,
         )
     discovery = json.loads(subprocess.check_output(
-        [*curl, "--cacert", str(backend / ".erp4us-preview/provider/localhost.crt"),
+        [*CURL, "--max-filesize", "65536", "--cacert", str(backend / ".erp4us-preview/provider/localhost.crt"),
          f"{ISSUER}/.well-known/openid-configuration"],
-        env=env, timeout=10,
+        env=env, timeout=10, stderr=subprocess.DEVNULL,
     ))
     browser = json.loads((backend / "ui/public/demo-oidc.json").read_text())
-    expected = {"issuer": ISSUER, "clientId": "erp4us-workspace"}
-    require(browser == expected and discovery["issuer"] == ISSUER, "Unexpected default Preview realm or browser config")
+    require(browser == {"issuer": ISSUER, "clientId": CLIENT_ID}
+            and discovery["issuer"] == ISSUER
+            and discovery["authorization_endpoint"] == f"{ISSUER}/protocol/openid-connect/auth",
+            "Unexpected default Preview realm or browser config")
 
 
 def require_denied(backend, project, reason):

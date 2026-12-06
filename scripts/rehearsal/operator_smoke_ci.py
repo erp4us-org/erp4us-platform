@@ -14,19 +14,19 @@ import signal
 import socket
 import subprocess
 from tempfile import TemporaryDirectory
-from threading import Event, Thread
+from threading import Thread
 import time
 
 from material_allocation import BACKEND, UI, checkout
-from operator_preflight import ORIGIN, check_running, listeners, preflight, resources
+from operator_preflight import ORIGIN, check_running, container_stats, listeners, preflight, verify_browser_metadata
+from operator_resources import measure
 from reset_preflight import FILES, PROJECT, Inventory, clean_environment
-from reset_reseed_ci import ISSUER, require, require_empty, run_launcher
+from reset_reseed_ci import CURL, ISSUER, require, require_empty, run_launcher
 
 
 SSH_PORT = 22222
 SOCKS_PORT = 1080
 FORWARD_IP = "127.0.0.2"
-CURL = ["curl", "-fsS", "--noproxy", "*", "--max-time", "5"]
 HERE = Path(__file__).resolve().parent
 OPERATOR_TESTS = (
     ("ssh-sales-and-sign-out", "production user saves and confirms a priced order"),
@@ -41,42 +41,15 @@ def report(stage, **evidence):
         summary.write(f"- `{line}`\n")
 
 
-def cpu_ticks():
-    ticks = [int(value) for value in Path("/proc/stat").read_text().splitlines()[0].split()[1:9]]
-    return sum(ticks), ticks[3] + ticks[4]  # idle and I/O wait
-
-
 @contextmanager
-def measure(stage, work, docker_root):
-    before = resources(work, docker_root)
-    minimum = before.copy()
-    errors = []
-    done = Event()
-
-    def sample():
-        try:
-            while not done.wait(2):
-                for key, value in resources(work, docker_root).items():
-                    minimum[key] = min(minimum[key], value)
-        except OSError as error:
-            errors.append(error)
-
-    total_before, idle_before = cpu_ticks()
-    started = time.monotonic()
-    sampler = Thread(target=sample)
-    sampler.start()
+def measure_phase(stage, work, docker_root):
+    evidence = None
     try:
-        yield
+        with measure(work, docker_root) as evidence:
+            yield
     finally:
-        done.set()
-        sampler.join()
-        after = resources(work, docker_root)
-        total, idle = cpu_ticks()
-        report(stage, elapsed_seconds=round(time.monotonic() - started, 1),
-               host_cpu_busy_percent=round(100 * (1 - (idle - idle_before) / max(1, total - total_before)), 1),
-               before=before, after=after,
-               sampled_minimum={key: min(after[key], minimum[key]) for key in minimum if key.endswith("_bytes")})
-        require(not errors, "could not sample host resources")
+        if evidence:
+            report(stage, **evidence)
 
 
 def quiet(args, cwd, env, timeout):
@@ -232,21 +205,20 @@ def browser_through_ssh(work, backend, ui, env, docker_root, ssh_commands):
         quiet([*curl, "--connect-to", f"127.0.0.1:4200:{FORWARD_IP}:4200",
                "-o", os.devnull, f"{ORIGIN}/local-access"], work, env, 30)
         discovery = json.loads(subprocess.check_output(
-            [*curl, "--connect-to", f"127.0.0.1:9443:{FORWARD_IP}:9443", "--cacert", cert,
-             f"{ISSUER}/.well-known/openid-configuration"], cwd=work, env=env, timeout=30,
+            [*curl, "--max-filesize", "65536", "--connect-to", f"127.0.0.1:9443:{FORWARD_IP}:9443",
+             "--cacert", cert, f"{ISSUER}/.well-known/openid-configuration"],
+            cwd=work, env=env, timeout=30, stderr=subprocess.DEVNULL,
         ))
         require(discovery["issuer"] == ISSUER, "OIDC issuer through the fixed forward did not match")
-        metadata = json.loads(subprocess.check_output(
-            [*curl, "--connect-to", f"127.0.0.1:4200:{FORWARD_IP}:4200", f"{ORIGIN}/demo-oidc.json"],
-            cwd=work, env=env, timeout=30,
+        verify_browser_metadata(subprocess.check_output(
+            [*curl, "--max-filesize", "65536", "--connect-to", f"127.0.0.1:4200:{FORWARD_IP}:4200",
+             f"{ORIGIN}/demo-oidc.json"], cwd=work, env=env, timeout=30, stderr=subprocess.DEVNULL,
         ))
-        require(metadata == {"issuer": ISSUER, "clientId": "erp4us-workspace"},
-                "Unexpected default browser metadata or opt-in features")
         quiet(["node", str(script), proxy, spki, ORIGIN, ISSUER], ui, env, 60)
         report("ssh-entry", fixed_tcp_forwards="UI, default browser metadata and TLS-verified OIDC discovery passed",
                browser="Keycloak login form and exact callback target via SSH SOCKS")
         for stage, test in OPERATOR_TESTS:
-            with measure(stage, work, docker_root):
+            with measure_phase(stage, work, docker_root):
                 # Never publish Playwright output: failures can contain browser
                 # URLs, form inputs or headers from the disposable fixture.
                 result = subprocess.run(
@@ -277,7 +249,7 @@ def rehearse(work, ssh_directory, env):
     ssh_commands = prepare_ssh(ssh_directory, env)
     verify_ssh_fixture(work, env, ssh_commands)
     try:
-        with measure("cold-launcher-build-and-seed", work, docker_root):
+        with measure_phase("cold-launcher-build-and-seed", work, docker_root):
             run_launcher(backend, env, "start", timeout=2400)
         smoke_ui(work, backend, ui, env, docker_root, inventory, ssh_commands)
     finally:
@@ -289,7 +261,7 @@ def rehearse(work, ssh_directory, env):
 
 
 def smoke_ui(work, backend, ui, env, docker_root, inventory, ssh_commands):
-    with measure("ui-npm-ci", work, docker_root):
+    with measure_phase("ui-npm-ci", work, docker_root):
         quiet(["npm", "ci"], ui, env, 300)
     shutil.copyfile(backend / "ui/public/demo-oidc.json", ui / "public/demo-oidc.json")
     quiet([str(ui / "node_modules/.bin/playwright"), "install", "--with-deps", "chromium"], ui, env, 300)
@@ -301,15 +273,14 @@ def smoke_ui(work, backend, ui, env, docker_root, inventory, ssh_commands):
         containers = check_running(backend, env)
         report("ui-and-readiness", elapsed_seconds=round(time.monotonic() - started, 1),
                default_project="ready, loopback-only, and read-only reset preflight passed")
-        with measure("steady-state-idle-sample", work, docker_root):
-            stats = inventory.docker("stats", "--no-stream", "--format",
-                                     "{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}", *containers)
+        with measure_phase("steady-state-idle-sample", work, docker_root):
+            stats = container_stats(inventory, containers)
             rows = subprocess.check_output(["ps", "-eo", "pgid=,rss="], text=True, timeout=10)
             ui_rss = sum(int(rss) * 1024 for group, rss in (row.split() for row in rows.splitlines())
                          if int(group) == angular.pid)
             require(ui_rss > 0, "could not observe the Angular process group")
             report("steady-state-processes", angular_process_group_rss_bytes=ui_rss,
-                   containers=[row.split("\t") for row in sorted(stats.splitlines())])
+                   containers=stats)
         browser_through_ssh(work, backend, ui, env, docker_root, ssh_commands)
 
 

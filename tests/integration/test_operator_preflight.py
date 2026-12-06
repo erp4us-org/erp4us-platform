@@ -1,12 +1,17 @@
 import copy
+import hashlib
+import io
+import json
 import sys
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts/rehearsal"))
 
 import operator_preflight as operator
+import operator_resources as resources
 
 
 class OperatorPreflightTest(unittest.TestCase):
@@ -68,3 +73,86 @@ class OperatorPreflightTest(unittest.TestCase):
                 command.side_effect = git_results
                 with self.assertRaisesRegex(operator.Refused, "fresh checkout root"):
                     operator.verify_source(Path("/unused"), operator.BACKEND, "Cargo.lock", {})
+
+    @patch.object(operator, "command", side_effect=[operator.BACKEND, "", ""])
+    @patch.object(operator, "read_command", return_value=b"synthetic pinned lock\n")
+    def test_hashes_git_lock_and_refuses_worktree_mismatch(self, read, command):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            lockfile = root / "Cargo.lock"
+            lockfile.write_bytes(read.return_value)
+            self.assertEqual(operator.verify_source(root, operator.BACKEND, lockfile.name, {}),
+                             hashlib.sha256(read.return_value).hexdigest())
+            command.side_effect = [operator.BACKEND, "", ""]
+            lockfile.write_text("synthetic changed lock\n")
+            with self.assertRaisesRegex(operator.Refused, "working lockfile differs"):
+                operator.verify_source(root, operator.BACKEND, lockfile.name, {})
+
+    def test_requires_exact_public_metadata_without_echoing_payload(self):
+        expected = {"issuer": operator.ISSUER, "clientId": operator.CLIENT_ID}
+        operator.verify_browser_metadata(json.dumps(expected))
+        for changed in (
+            {"issuer": operator.ISSUER.replace("127.0.0.1", "localhost")},
+            {"clientId": "synthetic-private-marker"},
+            {"executionPreview": True},
+        ):
+            with self.subTest(changed=changed):
+                with self.assertRaisesRegex(operator.Refused, "^unexpected public OIDC metadata at the default UI origin$"):
+                    operator.verify_browser_metadata(json.dumps(expected | changed))
+
+    @patch.object(operator.Inventory, "docker")
+    def test_projects_container_stats_by_service_without_container_ids(self, docker):
+        inventory = operator.Inventory(Path("/unused"), {})
+        docker.return_value = "synthetic-container-id\t3.30%\t123.4MiB / 4GiB\n"
+        self.assertEqual(operator.container_stats(inventory, {"synthetic-container-id": "manufacturing"}), {
+            "manufacturing": {"cpu_percent": 3.3, "memory_usage_and_limit": "123.4MiB / 4GiB"},
+        })
+        docker.return_value = "synthetic-container-id\t3.30%\tsynthetic-private-marker\n"
+        with self.assertRaisesRegex(operator.Refused, "^Docker did not report numeric CPU and memory stats$"):
+            operator.container_stats(inventory, {"synthetic-container-id": "manufacturing"})
+
+    def test_resource_snapshot_keeps_shared_device_bytes_separate(self):
+        with TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            docker_root = workspace / "docker"
+            docker_root.mkdir()
+            usage = resources.resources(workspace, docker_root)
+        self.assertTrue(usage["disk_paths_share_device"])
+        self.assertGreater(usage["workspace_free_bytes"], 0)
+        self.assertGreater(usage["docker_root_free_bytes"], 0)
+        self.assertEqual({key for key in usage if "free_bytes" in key},
+                         {"workspace_free_bytes", "docker_root_free_bytes"})
+        self.assertGreaterEqual(usage["total_memory_bytes"], usage["available_memory_bytes"])
+
+    @patch.object(operator.time, "sleep", side_effect=KeyboardInterrupt)
+    @patch.object(operator, "check_running", return_value={"private-container-id": "manufacturing"})
+    @patch.object(operator, "container_stats", side_effect=operator.Refused("synthetic-private-marker"))
+    @patch.object(operator, "docker_data_root")
+    def test_idle_sample_handles_early_stop_and_unavailable_container_stats(self, docker_root, *_):
+        with TemporaryDirectory() as directory, patch.object(sys, "stdout", new_callable=io.StringIO) as stdout:
+            docker_root.return_value = Path(directory)
+            operator.sample_phase(Path(directory), {}, "idle", 30)
+            start, phase = map(json.loads, stdout.getvalue().splitlines())
+            self.assertEqual(start["sample_window_seconds"], 30)
+            self.assertTrue(phase["stopped_by_operator"])
+            self.assertIsNone(phase["containers"])
+            self.assertNotIn("private", stdout.getvalue())
+
+    @patch.object(resources, "Event")
+    @patch.object(resources, "cpu_ticks", side_effect=[(100, 25), (200, 45), (300, 125)])
+    @patch.object(resources, "resources")
+    def test_phase_reports_intermediate_peaks_and_endpoint_headroom(self, usage, _ticks, event):
+        usage.side_effect = [
+            {"available_memory_bytes": 100, "workspace_free_bytes": 500, "docker_root_free_bytes": 400},
+            {"available_memory_bytes": 50, "workspace_free_bytes": 350, "docker_root_free_bytes": 300},
+            {"available_memory_bytes": 80, "workspace_free_bytes": 400, "docker_root_free_bytes": 320},
+        ]
+        event.return_value.wait.side_effect = [False, True]
+        with resources.measure(Path("/unused"), Path("/unused")) as phase:
+            pass
+        self.assertEqual(phase["sample_count"], 3)
+        self.assertEqual(phase["sampled_minimum"], {
+            "available_memory_bytes": 50, "workspace_free_bytes": 350, "docker_root_free_bytes": 300,
+        })
+        self.assertEqual(phase["host_cpu_busy_percent"], 50.0)
+        self.assertEqual(phase["sampled_peak_host_cpu_busy_percent"], 80.0)
