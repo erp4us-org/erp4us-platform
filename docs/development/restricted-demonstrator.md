@@ -10,16 +10,18 @@ listeners. Use single-operator machines and a dedicated Docker daemon.
 
 | Input | Exact revision and use |
 | --- | --- |
-| Backend | [`b183cd2e4f2720eb3c0814f41673559cf382c0f2`](https://github.com/erp4us-org/erp4us/tree/b183cd2e4f2720eb3c0814f41673559cf382c0f2): use its Compose files, Preview identity recipe, launcher and synthetic seeds together. Build the owner and Keycloak images locally; MongoDB and NATS are pulled by the digests in Compose. |
-| Standalone UI | [`f0108974f3401772a74ef856d13709f4f22994d2`](https://github.com/erp4us-org/erp4us-ui/tree/f0108974f3401772a74ef856d13709f4f22994d2): run the Angular dev server on Node `24.22.3` with `npm ci` and the checked-in proxy. |
-| Identity and messaging SDK | [`4a70a6cd851de3d85a718b986c188ae4adea794f`](https://github.com/erp4us-org/erp4us-sdk/tree/4a70a6cd851de3d85a718b986c188ae4adea794f): resolved at build time by the pinned Backend's [Cargo.lock](https://github.com/erp4us-org/erp4us/blob/b183cd2e4f2720eb3c0814f41673559cf382c0f2/Cargo.lock). No separate operator SDK checkout or running SDK service. |
-| Platform proof | [#47](https://github.com/erp4us-org/erp4us-platform/issues/47): the [source rehearsal](../../scripts/rehearsal/README.md) records the qualification and rollback paths. |
+| Backend | [`54c17254677c7159e20c502fc682baeb0cc23194`](https://github.com/erp4us-org/erp4us/tree/54c17254677c7159e20c502fc682baeb0cc23194): use its Compose files, Preview identity recipe, launcher and synthetic seeds together. Build the owner and Keycloak images locally; MongoDB and NATS are pulled by the digests in Compose. |
+| Standalone UI | [`3c9fc45254354a894f1b5ae23839fa70f1423a03`](https://github.com/erp4us-org/erp4us-ui/tree/3c9fc45254354a894f1b5ae23839fa70f1423a03): run the Angular dev server on Node `24.22.3` with `npm ci` and the checked-in proxy. |
+| Identity and messaging SDK | [`4a70a6cd851de3d85a718b986c188ae4adea794f`](https://github.com/erp4us-org/erp4us-sdk/tree/4a70a6cd851de3d85a718b986c188ae4adea794f): resolved at build time by the pinned Backend's [Cargo.lock](https://github.com/erp4us-org/erp4us/blob/54c17254677c7159e20c502fc682baeb0cc23194/Cargo.lock). No separate operator SDK checkout or running SDK service. |
+| Platform proof | [#52](https://github.com/erp4us-org/erp4us-platform/issues/52): require passing upstream main checks and all four hosted [source rehearsal](../../scripts/rehearsal/README.md) jobs on the exact candidate before adopting these pins. Until then use the [last qualified combination](../../scripts/rehearsal/README.md#source-pin-rollback). |
 
 Record the exact Platform checkout (`git rev-parse HEAD`) alongside these
 inputs. Keep all three source pins together and use the SDK revision in the
-Backend lockfile.
+Backend lockfile. [SDK #33](https://github.com/erp4us-org/erp4us-sdk/pull/33)
+completed the NATS envelope authority handoff; the Backend still locks both
+SDK crates to the revision above.
 
-The [source quickstart](https://github.com/erp4us-org/erp4us/blob/b183cd2e4f2720eb3c0814f41673559cf382c0f2/README.md#run-the-first-slice)
+The [source quickstart](https://github.com/erp4us-org/erp4us/blob/54c17254677c7159e20c502fc682baeb0cc23194/README.md#run-the-first-slice)
 uses a synthetic token issuer for the Master Data slice. The operator path below
 uses the Backend's existing `demo-start.sh` and real Preview
 Keycloak. Use the Backend overlay set from that checkout throughout; see the
@@ -77,8 +79,8 @@ checkout() {
     git -C "$1" checkout --detach FETCH_HEAD
     test "$(git -C "$1" rev-parse HEAD)" = "$2"
 }
-checkout erp4us b183cd2e4f2720eb3c0814f41673559cf382c0f2
-checkout erp4us-ui f0108974f3401772a74ef856d13709f4f22994d2
+checkout erp4us 54c17254677c7159e20c502fc682baeb0cc23194
+checkout erp4us-ui 3c9fc45254354a894f1b5ae23839fa70f1423a03
 
 python3 -B "$platform/scripts/rehearsal/operator_preflight.py" \
     --backend "$demo/erp4us" --ui "$demo/erp4us-ui"
@@ -147,7 +149,7 @@ ssh -N -o ExitOnForwardFailure=yes -o StrictHostKeyChecking=yes \
 Only the UI and OIDC need forwarding. The UI's same-origin `/v1/` proxy
 reaches the owner APIs on the development host. Never forward the database,
 broker or owner API ports. Stop on a local port conflict rather than picking
-a different browser port: the [standalone UI identity client](https://github.com/erp4us-org/erp4us-ui/blob/f0108974f3401772a74ef856d13709f4f22994d2/src/browser-identity.ts)
+a different browser port: the [standalone UI identity client](https://github.com/erp4us-org/erp4us-ui/blob/3c9fc45254354a894f1b5ae23839fa70f1423a03/src/browser-identity.ts)
 requires the literal `http://127.0.0.1:4200` origin for this realm. `localhost`,
 another hostname and a different port are different origins, even over SSH.
 
@@ -175,7 +177,7 @@ curl -fsS --noproxy '*' --max-time 5 --cacert /path/to/localhost.crt \
    Confirm it, open **Check reservation**, then select **Plan and reserve
    materials** and **Send shortages to Procurement**. Expect a proposal
    ID and five shortage lines, including 12 EA of `NM-ENDPLATE`.
-   The [pinned browser walkthrough](https://github.com/erp4us-org/erp4us-ui/blob/f0108974f3401772a74ef856d13709f4f22994d2/tests/preview-signin.spec.ts)
+   The [pinned browser walkthrough](https://github.com/erp4us-org/erp4us-ui/blob/3c9fc45254354a894f1b5ae23839fa70f1423a03/tests/preview-signin.spec.ts)
    gives the existing fixture inputs and assertions. No purchase issuance
    or receipt is expected on this default stack.
 3. In a separate session, the `auditor` account must not be able to read

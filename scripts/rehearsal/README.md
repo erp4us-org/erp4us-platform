@@ -50,7 +50,9 @@ the issuance test calls `procurement_supplier_confirmation.py` with the
 synthetic supplier, purchase order and line identifiers from the issued batch.
 The owner fixture checks the proposed EA quantity and delivery date, a
 quantity difference, permission and scope denials, unmatched references,
-ambiguous input and invalid dates or requests. The initial preview leaves
+ambiguous input and invalid dates or requests. It also checks that a claimed
+requested delivery date does not become owner evidence for the issued line
+([Backend #271](https://github.com/erp4us-org/erp4us/pull/271)). The initial preview leaves
 the confirmation at revision zero with no confirmed date.
 
 The same issuance test then calls `apply_dates` from the owner suite. It
@@ -111,8 +113,10 @@ and UI pins with the `rehearsal`, `reset-reseed`, and `operator-entry` jobs.
 For the model-only check, run `python3 scripts/rehearsal/material_allocation.py --check-config`;
 standalone Compose v2 or later works without a daemon for this check.
 
-The runner checks out public Backend `b183cd2e4f2720eb3c0814f41673559cf382c0f2`
-and UI `f0108974f3401772a74ef856d13709f4f22994d2` by exact commit. It uses
+The runner checks out public Backend `54c17254677c7159e20c502fc682baeb0cc23194`
+and UI `3c9fc45254354a894f1b5ae23839fa70f1423a03` by exact commit. The UI
+includes the [accessible frozen shortage paths](https://github.com/erp4us-org/erp4us-ui/pull/47).
+The allocation probe checks the quantities separately. It uses
 the Backend execution-proof Compose overlay and the UI's existing loopback
 proxy, which routes `/v1/inventory/**` to the real Inventory process. The
 overlay builds Inventory with `preview-execution-proof` and
@@ -176,7 +180,17 @@ reset on a retained operator host.
 
 ## Source pin rollback
 
-The previous passing source inputs are preserved in Platform
+The last qualified source combination is preserved in Platform
+[`05726dbb2dd6f35519c98e275dc0caf51aa4c85f`](https://github.com/erp4us-org/erp4us-platform/tree/05726dbb2dd6f35519c98e275dc0caf51aa4c85f)
+([#51 runtime evidence](https://github.com/erp4us-org/erp4us-platform/actions/runs/47634493482)).
+All four hosted lanes used Backend `b183cd2e4f2720eb3c0814f41673559cf382c0f2`,
+UI `f0108974f3401772a74ef856d13709f4f22994d2` and locked SDK
+`4a70a6cd851de3d85a718b986c188ae4adea794f`. Reproduce it from that Platform
+revision on a fresh disposable stack. To restore it on the current branch,
+restore the Backend and UI pins together in `scenario-v1.json`, `runtime.sh`
+and both runbooks, keep the SDK bundle gate, and rerun all four hosted jobs.
+
+The earlier #46 source inputs are preserved in Platform
 [`9013a037175e89ef9738d0479abc9279e45fb80d`](https://github.com/erp4us-org/erp4us-platform/tree/9013a037175e89ef9738d0479abc9279e45fb80d)
 ([#46 runtime evidence](https://github.com/erp4us-org/erp4us-platform/actions/runs/47592395190)).
 
@@ -185,7 +199,6 @@ The previous passing source inputs are preserved in Platform
 | Platform Compose rehearsal | `7b3542da1d2e4398f72553a64c78e19e5a080a42` | `27371f5a45aebc9d4c5ad3c9ba711f34f2977ffc` | `22a40011935fa0e6d8b0c04d86812ad3db9c18ae` |
 | Material allocation, reset/reseed, operator entry | `771fe4fcf21a73ffab76887ab0de1a40af946d9a` | `c852d99310c256a5273e8166fcef16ce605837f2` | `22a40011935fa0e6d8b0c04d86812ad3db9c18ae` |
 
-Use that Platform revision and a fresh disposable stack to reproduce the
-previous combination. To roll back the pins on the current branch, revert the
-pin reconciliation together with its SDK bundle gate invocation: the prior
-Backend pins predate that gate. Rerun all four hosted jobs on the rollback.
+Use that Platform revision and a fresh disposable stack to reproduce #46.
+Those Backend pins predate the SDK bundle gate, so use the matching Platform
+runner from that revision.

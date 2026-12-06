@@ -2,7 +2,7 @@
   "schema_version": 1,
   "scenario": "novamotion-source-rehearsal",
   "backend": {
-    "revision": "b183cd2e4f2720eb3c0814f41673559cf382c0f2",
+    "revision": "54c17254677c7159e20c502fc682baeb0cc23194",
     "sdk_revision": "4a70a6cd851de3d85a718b986c188ae4adea794f",
     "fixtures": [
       "Cargo.toml",
@@ -16,7 +16,7 @@
     ]
   },
   "ui": {
-    "revision": "f0108974f3401772a74ef856d13709f4f22994d2",
+    "revision": "3c9fc45254354a894f1b5ae23839fa70f1423a03",
     "fixtures": [
       "package.json",
       "package-lock.json",
@@ -88,7 +88,7 @@
     },
     "supplier_confirmation_preview": {
       "status": "exercised",
-      "scope": "Read-only proposed EA quantity and delivery date for an issued synthetic purchase line, with scope and permission denials, unmatched references, and ambiguous or invalid input. The first preview leaves the confirmation at revision zero with no confirmed date.",
+      "scope": "Read-only proposed EA quantity and delivery date for an issued synthetic purchase line, with scope and permission denials, unmatched references, and ambiguous or invalid input. A claimed requested date does not become owner evidence. The first preview leaves the confirmation at revision zero with no confirmed date.",
       "backend_tests": [
         "tests/integration/material_plan.py",
         "tests/integration/procurement_handoff.py",
