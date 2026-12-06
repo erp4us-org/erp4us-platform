@@ -4,6 +4,7 @@
 import base64
 from contextlib import contextmanager
 import hashlib
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
 from pathlib import Path
@@ -81,9 +82,10 @@ def quiet(args, cwd, env, timeout):
 
 
 @contextmanager
-def process(args, cwd, env):
+def process(args, cwd, env, *, report_stderr=False):
     with subprocess.Popen(args, cwd=cwd, env=env, start_new_session=True,
-                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as child:
+                          stdout=subprocess.DEVNULL,
+                          stderr=None if report_stderr else subprocess.DEVNULL) as child:
         try:
             yield child
         finally:
@@ -127,7 +129,8 @@ def prepare_ssh(work, env):
     quiet(["sudo", "-n", "install", "-d", "-m", "0755", "/run/sshd"], work, env, 15)
     sshd = ["sudo", "-n", "/usr/sbin/sshd", "-f", str(config)]
     quiet([*sshd, "-t"], work, env, 15)
-    ssh = ["ssh", "-F", "/dev/null", "-N", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
+    ssh = ["ssh", "-F", "/dev/null", "-N", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
+           "-o", "IdentitiesOnly=yes",
            "-o", "IdentityAgent=none",
            "-o", "ExitOnForwardFailure=yes", "-o", "StrictHostKeyChecking=yes",
            "-o", f"UserKnownHostsFile={known_hosts}", "-o", "GlobalKnownHostsFile=/dev/null",
@@ -138,12 +141,41 @@ def prepare_ssh(work, env):
     return [*sshd, "-D", "-e"], ssh
 
 
-def browser_through_ssh(work, backend, ui, env, ssh_commands):
+@contextmanager
+def ssh_forwarding(work, env, ssh_commands):
     occupied = listeners(work, env)
     require(SSH_PORT not in occupied and SOCKS_PORT not in occupied
             and all(occupied.get(port, set()) <= {"127.0.0.1"} for port in (4200, 9443)),
             "fixture SSH or forwarding port already occupied")
     sshd, ssh = ssh_commands
+    with process(sshd, work, env, report_stderr=True):
+        wait_for_ssh()
+        with process(ssh, work, env, report_stderr=True):
+            retries = ["--retry", "5", "--retry-connrefused", "--retry-delay", "1"]
+            yield [*CURL, *retries]
+
+
+def verify_ssh_fixture(work, env, ssh_commands):
+    class Probe(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(204)
+            self.end_headers()
+
+    # Check authentication and an actual forwarded request before a cold build.
+    with HTTPServer(("127.0.0.1", 4200), Probe) as server:
+        worker = Thread(target=server.serve_forever)
+        worker.start()
+        try:
+            with ssh_forwarding(work, env, ssh_commands) as curl:
+                quiet([*curl, "--connect-to", f"127.0.0.1:4200:{FORWARD_IP}:4200",
+                       "-o", os.devnull, ORIGIN], work, env, 30)
+        finally:
+            server.shutdown()
+            worker.join()
+    report("ssh-fixture", prebuild="strict host key, public-key authentication and fixed TCP forwarding passed")
+
+
+def browser_through_ssh(work, backend, ui, env, ssh_commands):
     cert = str(backend / ".erp4us-preview/provider/localhost.crt")
     # Chromium gets only this fixture's public-key exception; curl verifies the
     # certificate and exact issuer through the fixed TCP forward.
@@ -152,23 +184,20 @@ def browser_through_ssh(work, backend, ui, env, ssh_commands):
     spki = base64.b64encode(hashlib.sha256(der).digest()).decode()
     script = ui / "platform-operator-browser.cjs"
     shutil.copyfile(Path(__file__).with_name("operator-browser.cjs"), script)
-    with process(sshd, work, env):
-        wait_for_ssh()
-        with process(ssh, work, env):
-            retries = ["--retry", "5", "--retry-connrefused", "--retry-delay", "1"]
-            quiet([*CURL, *retries, "--connect-to", f"127.0.0.1:4200:{FORWARD_IP}:4200",
-                   "-o", os.devnull, f"{ORIGIN}/local-access"], work, env, 30)
-            discovery = json.loads(subprocess.check_output(
-                [*CURL, *retries, "--connect-to", f"127.0.0.1:9443:{FORWARD_IP}:9443", "--cacert", cert,
-                 f"{ISSUER}/.well-known/openid-configuration"], cwd=work, env=env, timeout=30,
-            ))
-            require(discovery["issuer"] == ISSUER, "OIDC issuer through the fixed forward did not match")
-            quiet(["node", str(script), f"socks5://127.0.0.1:{SOCKS_PORT}", spki, ORIGIN, ISSUER], ui, env, 60)
+    with ssh_forwarding(work, env, ssh_commands) as curl:
+        quiet([*curl, "--connect-to", f"127.0.0.1:4200:{FORWARD_IP}:4200",
+               "-o", os.devnull, f"{ORIGIN}/local-access"], work, env, 30)
+        discovery = json.loads(subprocess.check_output(
+            [*curl, "--connect-to", f"127.0.0.1:9443:{FORWARD_IP}:9443", "--cacert", cert,
+             f"{ISSUER}/.well-known/openid-configuration"], cwd=work, env=env, timeout=30,
+        ))
+        require(discovery["issuer"] == ISSUER, "OIDC issuer through the fixed forward did not match")
+        quiet(["node", str(script), f"socks5://127.0.0.1:{SOCKS_PORT}", spki, ORIGIN, ISSUER], ui, env, 60)
     report("ssh-entry", fixed_tcp_forwards="UI and TLS-verified OIDC discovery passed",
            browser="Keycloak login form and exact callback target via SSH SOCKS; no sign-in submitted")
 
 
-def rehearse(work, env):
+def rehearse(work, ssh_directory, env):
     started = time.monotonic()
     backend = checkout(work, "erp4us", BACKEND)
     ui = checkout(work, "erp4us-ui", UI)
@@ -182,7 +211,8 @@ def rehearse(work, env):
                NPM_CONFIG_GLOBALCONFIG=str(work / "npm-global.conf"), NPM_CONFIG_CACHE=str(work / "npm-cache"))
     inventory = Inventory(backend, env)
     require_empty(inventory)
-    ssh_commands = prepare_ssh(work, env)
+    ssh_commands = prepare_ssh(ssh_directory, env)
+    verify_ssh_fixture(work, env, ssh_commands)
     try:
         with measure("cold-launcher-build-and-seed", work, docker_root):
             run_launcher(backend, env, "start", timeout=2400)
@@ -225,8 +255,12 @@ def main():
             "Run only in the dedicated GitHub-hosted operator smoke job")
     env = {key: value for key, value in clean_environment().items()
            if not key.upper().startswith(("NPM_CONFIG_", "NODE_OPTIONS"))}
-    with TemporaryDirectory(prefix="erp4us-operator-") as directory:
-        rehearse(Path(directory).resolve(), env)
+    # StrictModes checks AuthorizedKeysFile and its ancestors. Keep keys under
+    # the runner's home, outside the group/world-writable temporary hierarchy.
+    with TemporaryDirectory(prefix="erp4us-operator-") as directory, TemporaryDirectory(
+        prefix=".erp4us-operator-ssh-", dir=Path.home(),
+    ) as ssh_directory:
+        rehearse(Path(directory).resolve(), Path(ssh_directory).resolve(), env)
 
 
 if __name__ == "__main__":
