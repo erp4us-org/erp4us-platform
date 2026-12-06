@@ -186,10 +186,8 @@ curl -fsS --noproxy '*' --max-time 5 --cacert /path/to/localhost.crt \
    not change preview origins, redirect allowlists or the ArticleApi
    loopback restriction to make sign-in work.
 
-The earlier hosted suites establish the OIDC round trip on their respective
-loopback pairs. Record the operator's complete SSH browser round trip and
-grant checks separately; the hosted entry smoke described below stops at the
-login form.
+Record the operator's complete SSH browser round trip and grant checks on
+the actual operator workstation separately from the hosted rehearsal below.
 
 ## Reset preflight and stop
 
@@ -239,18 +237,29 @@ synthetic stack. It creates a public-key-only, loopback-only SSH server on that
 VM for the test. The two fixed TCP forwards bind to a second loopback address
 to avoid conflicts with the services and are checked with the original HTTP
 origin and TLS issuer. Chromium uses a SOCKS forward in the same SSH session
-so both browser URLs remain literal `127.0.0.1`. It verifies the real Keycloak
-login form and exact callback target without submitting credentials. This
-does not qualify remote-host SSH setup, a complete sign-in over the fixed
-operator forwards, or access from a second machine.
+so both browser URLs remain literal `127.0.0.1`. The entry smoke still checks
+the real Keycloak login form and exact callback target. The journey then
+reuses the pinned UI's Sales and auditor tests in separate disposable browser
+contexts. It checks the actual callback navigation, both sign-outs, the
+confirmed Sales order and reopened five-line shortage proposal, and the
+auditor's `403` from the Manufacturing owner through the same browser proxy.
+The forwarded public browser metadata must match the default realm and
+client with no optional feature switches. Purchase issuance and receiving
+are outside this journey.
+
+The browser proof uses SSH SOCKS on one VM. The fixed TCP forwards separately
+prove UI reachability and TLS-verified OIDC discovery. A VPS and a separate
+operator workstation still need their own SSH, browser trust, workload and
+capacity qualification.
 
 Use the job log and step summary for these separate observations:
 
 | Phase | Recorded evidence |
 | --- | --- |
-| Source and preflight | Exact Platform, Backend, UI and SDK revisions, lock hashes, OS/architecture, tools and available memory, disk and CPUs. |
+| Source and preflight | Exact Platform PR head and tested checkout (GitHub's PR merge commit), Backend, UI and SDK revisions, lock hashes, OS/architecture, tools and available memory, disk and CPUs. |
 | Cold launcher and UI preparation | Source fetch time, launcher build-and-seed time, locked `npm ci` time and separate UI startup/readiness time. Build/seed and npm phases record before/after and two-second sampled minimum available host memory and free disk, plus interval-average host CPU busy percentage. |
 | Ready, idle stack | One CPU/memory sample per running container, Angular process-group RSS (shared pages may be counted more than once), and host headroom before browser traffic. |
+| SSH browser journey | `ssh-entry` records the fixed forwards and login-form check. `ssh-sales-and-sign-out` and `ssh-auditor-and-sign-out` record elapsed time, interval-average host CPU busy and before/after and two-second sampled minimum headroom. The corresponding `-passed` markers indicate completed assertions. Playwright output and captures are disabled to keep credentials and callback query strings out of evidence. |
 
 Workspace and Docker data-root free bytes may refer to the same filesystem;
 do not sum them. Host memory/disk samples include other runner activity and

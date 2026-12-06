@@ -27,6 +27,11 @@ SSH_PORT = 22222
 SOCKS_PORT = 1080
 FORWARD_IP = "127.0.0.2"
 CURL = ["curl", "-fsS", "--noproxy", "*", "--max-time", "5"]
+HERE = Path(__file__).resolve().parent
+OPERATOR_TESTS = (
+    ("ssh-sales-and-sign-out", "production user saves and confirms a priced order"),
+    ("ssh-auditor-and-sign-out", "other tenant cannot read NovaMotion manufacturing data"),
+)
 
 
 def report(stage, **evidence):
@@ -175,15 +180,54 @@ def verify_ssh_fixture(work, env, ssh_commands):
     report("ssh-fixture", prebuild="strict host key, public-key authentication and fixed TCP forwarding passed")
 
 
-def browser_through_ssh(work, backend, ui, env, ssh_commands):
+def prepare_operator_tests(ui, backend):
+    tests = ui / "tests"
+    spec = (tests / "preview-signin.spec.ts").read_text()
+    # Keep the pinned sales and auditor assertions; adapt transport, private
+    # fixture path, and the additional operator-specific identity checks.
+    replacements = (
+        ("test.use({ ignoreHTTPSErrors: true }); // Only for the locally generated preview certificate.",
+         """import { assertAuthorizationTarget, browserGet, signOut, submitSignIn } from './platform-operator-journey';
+
+test.afterEach(async ({ page }, testInfo) => {
+  if (testInfo.status === 'passed') await signOut(page);
+});"""),
+        (": '../.erp4us-preview';", ": process.env.PLATFORM_OPERATOR_IDENTITY;"),
+        ("    await page.locator('#username').fill(user);",
+         "    await assertAuthorizationTarget(page);\n    await page.locator('#username').fill(user);"),
+        ("    await page.locator('#kc-login').click();", "    await submitSignIn(page);"),
+        ("  await login(page, 'production');\n  await page.getByRole('link', { name: 'Sales orders' }).click();",
+         """  await login(page, 'production');
+  await page.getByLabel('Company and organization').selectOption({ label: 'NovaMotion' });
+  await page.getByRole('link', { name: 'Sales orders' }).click();"""),
+        ("page.request.get('/v1/manufacturing/products'", "browserGet(page, '/v1/manufacturing/products'"),
+        ("expect(result.status()).toBe(403);", "expect(result).toBe(403);"),
+        ("      await page.request.get('/v1/admin/application-health', {\n"
+         "        headers: { Authorization: authorization },\n      })\n    ).status(),",
+         "      await browserGet(page, '/v1/admin/application-health', {\n"
+         "        headers: { Authorization: authorization },\n      })\n    ),"),
+    )
+    for anchor, replacement in replacements:
+        require(spec.count(anchor) == 1, "The pinned browser fixture no longer matches the operator adapter")
+        spec = spec.replace(anchor, replacement)
+    (tests / "platform-operator-journey.spec.ts").write_text(spec)
+    shutil.copyfile(HERE / "operator-journey.ts", tests / "platform-operator-journey.ts")
+    shutil.copyfile(HERE / "operator-playwright.config.cjs", ui / "platform-operator-playwright.config.cjs")
+    return dict(ERP4US_REAL_OIDC_E2E="1", PLATFORM_OPERATOR_IDENTITY=str(backend / ".erp4us-preview"))
+
+
+def browser_through_ssh(work, backend, ui, env, docker_root, ssh_commands):
     cert = str(backend / ".erp4us-preview/provider/localhost.crt")
     # Chromium gets only this fixture's public-key exception; curl verifies the
     # certificate and exact issuer through the fixed TCP forward.
     pubkey = subprocess.check_output(["openssl", "x509", "-in", cert, "-pubkey", "-noout"], timeout=10)
     der = subprocess.check_output(["openssl", "pkey", "-pubin", "-outform", "DER"], input=pubkey, timeout=10)
     spki = base64.b64encode(hashlib.sha256(der).digest()).decode()
+    proxy = f"socks5://127.0.0.1:{SOCKS_PORT}"
     script = ui / "platform-operator-browser.cjs"
-    shutil.copyfile(Path(__file__).with_name("operator-browser.cjs"), script)
+    shutil.copyfile(HERE / "operator-browser.cjs", script)
+    browser_env = dict(env, **prepare_operator_tests(ui, backend),
+                       PLATFORM_OPERATOR_SOCKS=proxy, PLATFORM_OPERATOR_SPKI=spki)
     with ssh_forwarding(work, env, ssh_commands) as curl:
         quiet([*curl, "--connect-to", f"127.0.0.1:4200:{FORWARD_IP}:4200",
                "-o", os.devnull, f"{ORIGIN}/local-access"], work, env, 30)
@@ -192,9 +236,27 @@ def browser_through_ssh(work, backend, ui, env, ssh_commands):
              f"{ISSUER}/.well-known/openid-configuration"], cwd=work, env=env, timeout=30,
         ))
         require(discovery["issuer"] == ISSUER, "OIDC issuer through the fixed forward did not match")
-        quiet(["node", str(script), f"socks5://127.0.0.1:{SOCKS_PORT}", spki, ORIGIN, ISSUER], ui, env, 60)
-    report("ssh-entry", fixed_tcp_forwards="UI and TLS-verified OIDC discovery passed",
-           browser="Keycloak login form and exact callback target via SSH SOCKS; no sign-in submitted")
+        metadata = json.loads(subprocess.check_output(
+            [*curl, "--connect-to", f"127.0.0.1:4200:{FORWARD_IP}:4200", f"{ORIGIN}/demo-oidc.json"],
+            cwd=work, env=env, timeout=30,
+        ))
+        require(metadata == {"issuer": ISSUER, "clientId": "erp4us-workspace"},
+                "Unexpected default browser metadata or opt-in features")
+        quiet(["node", str(script), proxy, spki, ORIGIN, ISSUER], ui, env, 60)
+        report("ssh-entry", fixed_tcp_forwards="UI, default browser metadata and TLS-verified OIDC discovery passed",
+               browser="Keycloak login form and exact callback target via SSH SOCKS")
+        for stage, test in OPERATOR_TESTS:
+            with measure(stage, work, docker_root):
+                # Never publish Playwright output: failures can contain browser
+                # URLs, form inputs or headers from the disposable fixture.
+                result = subprocess.run(
+                    [str(ui / "node_modules/.bin/playwright"), "test",
+                     "--config", "platform-operator-playwright.config.cjs", "--grep", test],
+                    cwd=ui, env=browser_env, timeout=120,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                )
+                require(result.returncode == 0, f"{stage} browser proof failed (exit {result.returncode})")
+            report(f"{stage}-passed")
 
 
 def rehearse(work, ssh_directory, env):
@@ -203,7 +265,8 @@ def rehearse(work, ssh_directory, env):
     ui = checkout(work, "erp4us-ui", UI)
     platform_root = Path(__file__).resolve().parents[2]
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=platform_root, text=True, timeout=10)
-    report("source-checkout", platform=revision.strip(), backend=BACKEND, ui=UI,
+    report("source-checkout", platform=revision.strip(), pr_head=os.environ.get("PLATFORM_OPERATOR_PR_HEAD"),
+           backend=BACKEND, ui=UI,
            elapsed_seconds=round(time.monotonic() - started, 1))
     docker_root = preflight(backend, ui, env)
     env = dict(env, DOCKER_HOST="unix:///var/run/docker.sock", DOCKER_CONFIG=str(work / "docker"),
@@ -247,7 +310,7 @@ def smoke_ui(work, backend, ui, env, docker_root, inventory, ssh_commands):
             require(ui_rss > 0, "could not observe the Angular process group")
             report("steady-state-processes", angular_process_group_rss_bytes=ui_rss,
                    containers=[row.split("\t") for row in sorted(stats.splitlines())])
-        browser_through_ssh(work, backend, ui, env, ssh_commands)
+        browser_through_ssh(work, backend, ui, env, docker_root, ssh_commands)
 
 
 def main():
