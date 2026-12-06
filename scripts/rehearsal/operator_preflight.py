@@ -8,15 +8,16 @@ import os
 from pathlib import Path
 import platform
 import re
-import shutil
 import subprocess
 import sys
+import time
 
 from material_allocation import BACKEND, SCENARIO, UI
+from operator_resources import measure, resources
 from reset_preflight import (
     LABEL, PROJECT, VOLUMES, Inventory, Refused, clean_environment, compose_model, read_command, verify,
 )
-from reset_reseed_ci import smoke
+from reset_reseed_ci import CLIENT_ID, CURL, ISSUER, smoke
 
 
 SDK = SCENARIO["backend"]["sdk_revision"]
@@ -32,35 +33,25 @@ PUBLICATIONS = {
     "preview-identity": (9443, 8443),
 }
 PORTS = {4200, *(host for host, _ in PUBLICATIONS.values())}
+PHASES = ("launcher", "ui-install", "ui-startup", "idle", "browser")
+VERSION = r"\bv?(\d+\.\d+(?:\.\d+)?)\b"
 
 
 def command(cwd, env, *args):
     return read_command(args, cwd, env, f"run {' '.join(args[:2])}").decode().strip()
 
 
-def memory_available():
-    for line in Path("/proc/meminfo").read_text().splitlines():
-        if line.startswith("MemAvailable:"):
-            return int(line.split()[1]) * 1024
-    raise Refused("Linux did not report MemAvailable")
-
-
-def resources(work, docker_root):
-    return {
-        "available_memory_bytes": memory_available(),
-        "available_logical_cpus": len(os.sched_getaffinity(0)),
-        "load_average_1m": os.getloadavg()[0],
-        "workspace_free_bytes": shutil.disk_usage(work).free,
-        "docker_root_free_bytes": shutil.disk_usage(docker_root).free,
-    }
-
-
 def verify_source(root, revision, lockfile, env):
     if (command(root, env, "git", "rev-parse", "HEAD") != revision
             or command(root, env, "git", "rev-parse", "--show-prefix")
-            or command(root, env, "git", "--no-optional-locks", "status", "--porcelain", "--ignored=matching")):
+            or command(root, env, "git", "--no-optional-locks", "-c", "core.fsmonitor=false",
+                       "status", "--porcelain", "--ignored=matching")):
         raise Refused("use a fresh checkout root at each exact pin with no local or ignored files")
-    return hashlib.sha256((root / lockfile).read_bytes()).hexdigest()
+    pinned = read_command(("git", "show", f"{revision}:{lockfile}"), root, env, "read pinned lockfile")
+    working = root / lockfile
+    if working.is_symlink() or working.read_bytes() != pinned:
+        raise Refused("working lockfile differs from the reviewed source")
+    return hashlib.sha256(pinned).hexdigest()
 
 
 def listeners(work, env):
@@ -114,10 +105,45 @@ def check_running(backend, env):
         raise Refused("unexpected running service inventory for the default Preview project")
     verify_publications({name: ports for name, (ports, _) in running.items()}, listeners(backend, env))
     smoke(backend, env)
-    command(backend, env, "curl", "-fsS", "--noproxy", "*", "--max-time", "5",
-            "-o", os.devnull, f"{ORIGIN}/local-access")
-    print("Default Preview: owner readiness, OIDC discovery, UI, loopback and reset scope passed", flush=True)
-    return [container_id for _, container_id in running.values()]
+    if command(backend, env, *CURL, "-o", os.devnull, "-w", "%{http_code}", f"{ORIGIN}/local-access") != "200":
+        raise Refused("UI route did not return HTTP 200 on the default origin")
+    verify_browser_metadata(command(backend, env, *CURL, "--max-filesize", "65536", f"{ORIGIN}/demo-oidc.json"))
+    return {container_id: name for name, (_, container_id) in running.items()}
+
+
+def verify_browser_metadata(metadata):
+    if json.loads(metadata) != {"issuer": ISSUER, "clientId": CLIENT_ID}:
+        raise Refused("unexpected public OIDC metadata at the default UI origin")
+
+
+def docker_data_root(inventory):
+    docker_root = Path(inventory.docker("info", "--format", "{{.DockerRootDir}}").strip())
+    if not docker_root.is_absolute():
+        raise Refused("Docker data root is not an absolute local path")
+    return docker_root
+
+
+def container_stats(inventory, containers):
+    stats = inventory.docker("stats", "--no-stream", "--no-trunc", "--format",
+                             "{{.ID}}\t{{.CPUPerc}}\t{{.MemUsage}}", *containers)
+    by_service = {}
+    for row in stats.splitlines():
+        container_id, cpu, memory = row.split("\t")
+        # Constrain the evidence to known services and numeric Docker stats.
+        size = r"\d+(?:\.\d+)?(?:B|[KMGTPEZY]iB)"
+        if not re.fullmatch(r"\d+(?:\.\d+)?%", cpu) or not re.fullmatch(f"{size} / {size}", memory):
+            raise Refused("Docker did not report numeric CPU and memory stats")
+        by_service[containers[container_id]] = {"cpu_percent": float(cpu[:-1]), "memory_usage_and_limit": memory}
+    if by_service.keys() != set(containers.values()):
+        raise Refused("Docker did not report stats for all running Preview services")
+    return dict(sorted(by_service.items()))
+
+
+def version_number(output):
+    match = re.search(VERSION, output)
+    if match is None:
+        raise Refused("could not identify a tool version")
+    return match[1]
 
 
 def preflight(backend, ui, env):
@@ -129,7 +155,7 @@ def preflight(backend, ui, env):
     versions = {
         "git": command(backend, env, "git", "--version"),
         "openssl": command(backend, env, "openssl", "version"),
-        "curl": command(backend, env, "curl", "--version").splitlines()[0],
+        "curl": command(backend, env, "curl", "-q", "--version"),
         "python": platform.python_version(),
         "node": command(ui, env, "node", "--version"),
         "npm": command(ui, env, "npm", "--version"),
@@ -146,27 +172,22 @@ def preflight(backend, ui, env):
     versions.update(docker_client=client, docker_engine=server,
                     compose=inventory.docker("compose", "version", "--short").strip(),
                     buildx=inventory.docker("buildx", "version").strip())
-    docker_root = Path(inventory.docker("info", "--format", "{{.DockerRootDir}}").strip())
-    if not docker_root.is_absolute():
-        raise Refused("Docker data root is not an absolute local path")
+    docker_root = docker_data_root(inventory)
     usage = resources(backend, docker_root)
     if not all(usage[key] > 0 for key in (
         "available_memory_bytes", "available_logical_cpus", "workspace_free_bytes", "docker_root_free_bytes"
     )):
         raise Refused("could not establish nonzero workspace and Docker headroom")
-    print(json.dumps({"os": platform.freedesktop_os_release()["PRETTY_NAME"],
-                      "kernel": platform.release(), "architecture": "amd64",
-                      "versions": versions, "before_build": usage}, sort_keys=True), flush=True)
-
     backend_lock = verify_source(backend, BACKEND, "Cargo.lock", env)
     ui_lock = verify_source(ui, UI, "package-lock.json", env)
     sdk_sources = {line for line in (backend / "Cargo.lock").read_text().splitlines()
                    if line.startswith('source = "git+https://github.com/erp4us-org/erp4us-sdk')}
     if sdk_sources != {f'source = "git+https://github.com/erp4us-org/erp4us-sdk?rev={SDK}#{SDK}"'}:
         raise Refused("Backend lockfile does not resolve the reviewed SDK pin")
-    print(json.dumps({"backend": BACKEND, "backend_lock_sha256": backend_lock, "ui": UI,
-                      "ui_lock_sha256": ui_lock, "sdk": SDK}, sort_keys=True), flush=True)
-
+    platform_root = Path(__file__).resolve().parents[2]
+    revision = command(platform_root, env, "git", "rev-parse", "HEAD")
+    if not re.fullmatch(r"[a-f0-9]{40}", revision):
+        raise Refused("could not identify the Platform checkout")
     project_filter = f"label={LABEL}project={PROJECT}"
     if (inventory.containers(project_filter)
             or inventory.docker("network", "ls", "--quiet", "--filter", project_filter).strip()
@@ -178,7 +199,34 @@ def preflight(backend, ui, env):
     busy = PORTS.intersection(listeners(backend, env))
     if busy:
         raise Refused(f"Preview TCP ports already in use: {', '.join(map(str, sorted(busy)))}")
+    print(json.dumps({
+        "os": "Linux", "kernel": version_number(platform.release()), "architecture": "amd64",
+        "versions": {tool: version_number(output) for tool, output in versions.items()},
+        "before_build": usage, "platform": revision, "backend": BACKEND, "backend_lock_sha256": backend_lock,
+        "ui": UI, "ui_lock_sha256": ui_lock, "sdk": SDK,
+    }, sort_keys=True), flush=True)
     return docker_root
+
+
+def sample_phase(backend, env, phase, seconds):
+    inventory = Inventory(backend, env)
+    docker_root = docker_data_root(inventory)
+    containers = check_running(backend, env) if phase == "idle" else None
+    stopped_by_operator = False
+    with measure(backend, docker_root) as evidence:
+        try:
+            print(json.dumps({"phase": phase, "sample_window_seconds": seconds}), flush=True)
+            time.sleep(seconds)
+        except KeyboardInterrupt:
+            stopped_by_operator = True
+    if containers:
+        try:
+            evidence["containers"] = container_stats(inventory, containers)
+        except (Refused, KeyError, ValueError):
+            # Optional snapshot. Never include Docker's diagnostic text.
+            evidence["containers"] = None
+    print(json.dumps({"phase": phase, "stopped_by_operator": stopped_by_operator, **evidence},
+                     sort_keys=True), flush=True)
 
 
 def main():
@@ -187,11 +235,20 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--ui", type=Path, help="check the host and fresh pinned source inputs")
     mode.add_argument("--running", action="store_true", help="check the running default Preview project")
+    mode.add_argument("--sample", choices=PHASES, help="sample host resources during a bounded window")
+    parser.add_argument("--seconds", type=int, help="sample window length (2–3600 seconds)")
     args = parser.parse_args()
+    if args.sample and (args.seconds is None or not 2 <= args.seconds <= 3600):
+        parser.error("--sample requires --seconds in the range 2–3600")
+    if not args.sample and args.seconds is not None:
+        parser.error("--seconds requires --sample")
     try:
         backend = args.backend.resolve(strict=True)
         if args.running:
             check_running(backend, clean_environment())
+            print("Default Preview: owner readiness, OIDC discovery, UI, loopback and reset scope passed")
+        elif args.sample:
+            sample_phase(backend, clean_environment(), args.sample, args.seconds)
         else:
             preflight(backend, args.ui.resolve(strict=True), os.environ)
             print("Default Preview preflight passed (read-only; no capacity or deployment approval)")
@@ -201,6 +258,9 @@ def main():
     except (OSError, ValueError, IndexError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError):
         print("Operator preflight refused: unreadable or unexpected host or source metadata", file=sys.stderr)
         return 1
+    except KeyboardInterrupt:
+        print("Operator evidence interrupted", file=sys.stderr)
+        return 130
     return 0
 
 
