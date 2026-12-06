@@ -224,8 +224,10 @@ reset on a retained operator host.
 
 On failure, the hosted reset and SSH operator jobs report the launcher action
 and exit status or timeout, public OIDC metadata presence, and a five-second
-snapshot of allowlisted states for three Preview services. These are progress
-observations, not a root-cause diagnosis. Launcher output stays suppressed.
+snapshot of allowlisted Preview container states, including nonzero init exits
+and unhealthy running containers. The report omits raw launcher output, Docker
+status text and metadata contents. These checkpoints indicate how far startup
+got. The socket-free regression runs in Platform CI with `test_reset_preflight.py`.
 
 ## Source pin rollback
 
