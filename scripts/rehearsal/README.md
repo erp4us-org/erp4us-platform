@@ -213,21 +213,20 @@ reset on a retained operator host.
 
 ## Source pin rollback
 
-Use Platform [#59 at `a8cfb6919b76c837c2c3c4a2f43f118195c11e94`](https://github.com/erp4us-org/erp4us-platform/tree/a8cfb6919b76c837c2c3c4a2f43f118195c11e94)
+Use Platform [#61 at `1af6e1f1b8ebb57e8d7792285a46762d64ddc4ff`](https://github.com/erp4us-org/erp4us-platform/tree/1af6e1f1b8ebb57e8d7792285a46762d64ddc4ff)
 if the candidate is unqualified or the source rehearsal needs to be rolled
-back. The [completed #59 runtime run](https://github.com/erp4us-org/erp4us-platform/actions/runs/47655746828)
-passed all four hosted lanes with:
+back. The [completed #61 runtime run](https://github.com/erp4us-org/erp4us-platform/actions/runs/47665739300)
+passed all four hosted lanes on a PR tree identical to the #61 merge, with:
 
-- Backend `b0c8607ccbbe1510b5e8d6cf12c4b2401a0283a6`
+- Backend `cfb16754ef3386bef893c62d5a461387fc51f18f`
 - UI `a73903cc305f57cb8ac2d1753959fff1b87a23cd`
 - SDK `4a70a6cd851de3d85a718b986c188ae4adea794f` from the Backend lock
 
 Start from that Platform revision, using its runbook and a fresh workspace
 and disposable stack. Do not mix pins or reuse candidate state. To restore the
-pins on a newer branch, restore the scenario, runner and both runbooks
-together, keep the SDK bundle gate and rerun all four hosted jobs. The #59
-evidence covers its source build; its Backend predates the publisher-input
-correction and must not be used as evidence for artifact qualification.
+pins on a newer branch, restore the scenario, runners and both runbooks
+together, keep the SDK bundle gate and rerun all four hosted jobs. #61 retains
+the corrected Preview identity source but does not demonstrate browser v2.
 
 The earlier #46 source inputs are preserved in Platform
 [`9013a037175e89ef9738d0479abc9279e45fb80d`](https://github.com/erp4us-org/erp4us-platform/tree/9013a037175e89ef9738d0479abc9279e45fb80d)
