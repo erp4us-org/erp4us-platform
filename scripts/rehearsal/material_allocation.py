@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rehearse the combined Inventory browser read in a disposable execution realm."""
+"""Rehearse delivery-date review and material allocation in a disposable execution realm."""
 
 import argparse
 import json
@@ -39,17 +39,24 @@ def checkout(work, repo, revision):
 
 def prepare_spec(ui):
     tests = ui / "tests"
-    # Keep upstream login, order, netting and issuance assertions. Attach this
-    # proof after issuance, without editing the checked-out upstream sources.
+    # Keep upstream login, order, netting, approval and issuance assertions.
+    # Insert the Platform checks only into a generated copy of the spec.
     spec = (tests / "preview-signin.spec.ts").read_text()
     insertions = [
-        ("test.use({ ignoreHTTPSErrors:", "import { verifyMaterialAllocation } from './platform-material-allocation';\n\n"
+        ("test.use({ ignoreHTTPSErrors:", "import { verifyMaterialAllocation } from './platform-material-allocation';\n"
+         "import { saveRequestedDate, verifyDeliveryDateReview } from './platform-delivery-date';\n\n"
          "test.use({ ignoreHTTPSErrors:"),
         ("    | 'production'\n", "    | 'material-evidence-planner'\n    | 'production'\n"),
         ("    | 'sales-dispatcher',\n) {", "    | 'sales-dispatcher',\n  allocationProof = false,\n) {"),
         ("route.fulfill({ json: config })",
          "route.fulfill({ json: { ...config, currentLeafAllocation: allocationProof, purchaseSupplyEvidence: false } })"),
-        ("    if (receiptProbe) {", "    await verifyMaterialAllocation(browser, login, origin, id, line.id);\n"
+        ("    await page\n      .getByRole('button', { name: 'Save draft purchase terms' })\n      .click();",
+         "    const savedTerms = page.waitForResponse((response) =>\n"
+         "      response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/terms'));\n"
+         "    await page.getByRole('button', { name: 'Save draft purchase terms' }).click();\n"
+         "    await saveRequestedDate(page, await savedTerms);"),
+        ("    if (receiptProbe) {", "    await verifyDeliveryDateReview(page, issued, response);\n"
+         "    await verifyMaterialAllocation(browser, login, origin, id, line.id);\n"
          "    if (receiptProbe) {"),
     ]
     for anchor, replacement in insertions:
@@ -58,6 +65,7 @@ def prepare_spec(ui):
         spec = spec.replace(anchor, replacement)
     (tests / "platform-material-allocation.spec.ts").write_text(spec)
     shutil.copyfile(HERE / "material-allocation.ts", tests / "platform-material-allocation.ts")
+    shutil.copyfile(HERE / "delivery-date.ts", tests / "platform-delivery-date.ts")
 
 
 def execution_environment(work, backend, execution, stock_credentials, stock_users):
@@ -90,7 +98,24 @@ def execution_environment(work, backend, execution, stock_credentials, stock_use
     )
     execution.run(["sh", "scripts/init-dev.sh"], env, timeout=30)
     execution.run(["python3", "scripts/preview-identity.py", "prepare-execution", str(identity)], env, timeout=30)
-    policy = json.loads((identity / "identity-policy.json").read_text())
+    policy_path = identity / "identity-policy.json"
+    policy = json.loads(policy_path.read_text())
+    if policy["issuer"] != "https://127.0.0.1:19443/realms/erp4us-execution":
+        raise RuntimeError("The browser proof requires the isolated execution issuer")
+    # Authorize the buyer's explicit apply only in this throwaway OIDC realm.
+    # The ordinary Preview launcher never uses this policy.
+    [(actor, buyer_grant)] = [
+        (entry["actor_id"], grant)
+        for entry in policy["principals"].values()
+        for grant in entry["grants"]
+        if grant["tenant_id"] == "ddcae139-c1e8-47d2-8b48-349cb6f30ce5"
+        and grant["organization_id"] == "3e793fb5-75a7-45f6-8f66-45a58fcec674"
+        and "procurement.proposal.terms.write" in grant["permissions"]
+        and "procurement.purchase-order.read" in grant["permissions"]
+    ]
+    buyer_grant["permissions"].append("procurement.purchase-order.confirmation.write")
+    policy_path.write_text(json.dumps(policy))
+    env["ERP4US_TEST_CONFIRMATION_BUYER"] = actor
     for key, permission in (
         ("ERP4US_MFG_COMPLETER_ACTOR_ID", "manufacturing.production-run.complete"),
         ("ERP4US_SALES_DISPATCHER_ACTOR_ID", "sales.order.dispatch"),

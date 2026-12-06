@@ -51,7 +51,7 @@ that omission retains the original request. The issuance test verifies the
 date, actor and source terms revision in both the exact issued line and its
 approved terms snapshot ([Backend #273](https://github.com/erp4us-org/erp4us/pull/273)).
 After explicit issuance, the same test and `procurement_supplier_confirmation.py`
-exercise the [Procurement v2 contract](https://github.com/erp4us-org/erp4us/blob/cfb16754ef3386bef893c62d5a461387fc51f18f/contracts/openapi/procurement-v2.yaml)
+exercise the [Procurement v2 contract](https://github.com/erp4us-org/erp4us/blob/76cd182b8c3c2760bdacae6dc863237ba7b89e9e/contracts/openapi/procurement-v2.yaml)
 against the real owner. The scoped GET and read-only paste preview return the
 requested date, recording actor and source terms revision from the approved
 snapshot. The fixture compares 12 March with the proposed 17 March 2027 (five
@@ -70,16 +70,12 @@ Procurement, it verifies that the latest confirmed date and original requested
 evidence are returned by v2, v1 replay still returns the original result, and
 the neighboring line, issued batch and stored approval snapshot are unchanged.
 
-The [pinned UI main browser job](https://github.com/erp4us-org/erp4us-ui/actions/runs/47654925676/job/146099042198)
-checks direct entry and paste in browser fixtures: both use the same read-only
-v1 preview and review the same order-line facts before explicit apply. Direct
-entry generates the labeled excerpt; paste preserves entered text. The browser
-fixture is evidence for the UI, while the live Platform owner suite above is
-evidence for the HTTP contract. The pinned UI still shows the requested date
-as unknown; browser comparison against v2 remains a follow-up in
-[UI #55](https://github.com/erp4us-org/erp4us-ui/pull/55), which was unmerged
-at candidate selection. The UI's pinned compatibility workflow uses an older
-Backend; use this Platform workflow for proof of the new combination.
+The [pinned UI main workflow](https://github.com/erp4us-org/erp4us-ui/actions/runs/47673740218)
+checks direct entry and paste with browser fixtures. The UI's [pinned
+compatibility workflow](https://github.com/erp4us-org/erp4us-ui/actions/runs/47673740263)
+uses an older Backend. The [material-allocation lane](#current-material-allocation-source-rehearsal)
+checks the actual v2 browser comparison against the same candidate Backend
+as the owner tests above.
 
 The observer and live diagnostic browser checks use the pinned UI. After
 shutting down the cross-service stack, the runner reuses the pinned Master Data
@@ -146,8 +142,8 @@ and UI pins with the `rehearsal`, `reset-reseed`, and `operator-entry` jobs.
 For the model-only check, run `python3 scripts/rehearsal/material_allocation.py --check-config`;
 standalone Compose v2 or later works without a daemon for this check.
 
-The runner checks out public Backend `cfb16754ef3386bef893c62d5a461387fc51f18f`
-and UI `a73903cc305f57cb8ac2d1753959fff1b87a23cd` by exact commit. The UI
+The runner checks out public Backend `76cd182b8c3c2760bdacae6dc863237ba7b89e9e`
+and UI `b8695b3ddea6e731a251bd56b856bae416bbf0d8` by exact commit. The UI
 includes the [accessible frozen shortage paths](https://github.com/erp4us-org/erp4us-ui/pull/47).
 The allocation probe checks the quantities separately. It uses
 the Backend execution-proof Compose overlay and the UI's existing loopback
@@ -166,9 +162,21 @@ tenant `ddcae139-c1e8-47d2-8b48-349cb6f30ce5` and organization
 `49e7372b-0b8d-4363-b610-99ce38348825`; use a fresh, single-warehouse
 dataset because frozen history is organization-scoped.
 
-In the temporary UI checkout, the runner attaches the allocation probe to
-the pinned browser fixture after it issues the purchase for ten `NM-1000/A`.
-The probe checks **20 required / 8 held / 12 missing** while the issued
+In the temporary UI checkout, the runner extends the existing real-Keycloak
+browser fixture for ten `NM-1000/A`. Before approvals it saves the buyer's
+12 March 2027 request for `NM-ENDPLATE` through the owner terms API with the
+browser's scoped preparer session. The two approvals and issuance remain
+separate browser actions. After issuance the buyer opens **Review delivery
+dates** from that exact line and sees blank acknowledgment fields; navigation
+issues no preview or apply. The v2 preview and verification read show
+12 March requested, no current confirmation and 17 March 2027 proposed
+(**five days later**). Owner reads assert unchanged revision and date after
+navigation and preview. Only **Confirm and apply date** sends the v1
+command; v2 then returns revision one, the confirmed date and the unchanged
+original requested-date provenance. The confirmation grant is limited to
+the production fixture actor in this disposable execution realm.
+
+The allocation probe checks **20 required / 8 held / 12 missing** while the issued
 purchase is still unreceived. A separate receiver posts six physical
 `NM-ENDPLATE` pieces. The planner then sees **20 required / 14 held / 6
 missing** and the same frozen response and **20 requested / 8 reserved / 12
