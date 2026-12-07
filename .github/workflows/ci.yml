@@ -61,6 +61,46 @@ jobs:
           python3 -B -m unittest discover -s tests/integration -p test_alpha_model_profile.py
       - name: Validate partial product intake boundaries
         run: python3 -B -m unittest discover -s tests/integration -p test_alpha_intake.py
+      - name: Validate isolated MongoDB candidate fixture syntax
+        env:
+          MONGO_CANDIDATE_IMAGE: mongo-candidate:syntax
+        run: |
+          docker compose --env-file /dev/null -f infrastructure/mongo-candidate/compose.yaml config --quiet
+          bash -n infrastructure/mongo-candidate/start.sh
+          bash -n infrastructure/mongo-candidate/rehearse.sh
+          bash -n infrastructure/mongo-candidate/inspect-candidate.sh
+          node --check infrastructure/mongo-candidate/fixture.js
+  mongo-candidate-evidence:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+      - id: changed
+        name: Detect candidate source changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git diff --name-only "$BASE"...HEAD -- infrastructure/mongo-candidate/ > "$RUNNER_TEMP/candidate-changes"
+          if test -s "$RUNNER_TEMP/candidate-changes"; then
+            echo 'candidate=true' >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.changed.outputs.candidate == 'true'
+        name: Assemble candidate and collect advisory evidence
+        env:
+          TMPDIR: ${{ runner.temp }}
+          COMPOSE_PROJECT_NAME: mongo-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+        run: bash infrastructure/mongo-candidate/inspect-candidate.sh "$RUNNER_TEMP/mongo-evidence"
+      - if: always() && steps.changed.outputs.candidate == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: mongo-candidate-evidence
+          path: ${{ runner.temp }}/mongo-evidence/
+          retention-days: 7
   quality-gate:
     needs: [erpctl, compose-syntax]
     if: ${{ always() }}
