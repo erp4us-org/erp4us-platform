@@ -7,8 +7,9 @@ found no complete, verified registry image set. [Platform #81](https://github.co
 adds the AI-off intake and clean-host rehearsal. Product signing and
 qualification remain open. For today's operator-only workflow, use the
 [restricted source rehearsal](restricted-demonstrator.md).
-See [#88's demonstrator qualification record](demonstrator-qualification-88.md)
-for the current producer, store and operator-boundary gaps.
+See [#94's partial product intake](product-intake-94.md) for the current
+producer and store evidence, and [#88's qualification record](demonstrator-qualification-88.md)
+for the operator boundary.
 
 ## Producer intake
 
@@ -50,6 +51,10 @@ and [#157](https://github.com/erp4us-org/erp4us/issues/157). No published
 product image is an input to Platform's #72 fixture tests.
 
 ### Product handoff
+
+Use the [#94 partial review](product-intake-94.md) for the newer Backend
+and compatible Workspace publications. The earlier handoffs below are
+historical.
 
 The [#84 preflight](alpha-preflight-84.md) adds the verified Backend and
 Workspace publication inputs, per-package anonymous pull results, and
