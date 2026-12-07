@@ -16,14 +16,18 @@ identifies the image bytes; publisher-signed provenance and recovery
 qualification remain separate.
 
 The [draft risk review](../../infrastructure/alpha/restricted-development-alpha.json)
-pins the image, config and complete report for each store. Scanned on
+pins the image, config and replayable report digest for each store. Scanned on
 2026-12-07 with Trivy 0.76.2 (`--image-src remote --platform linux/amd64
 --scanners vuln --severity HIGH,CRITICAL --format json`) and vulnerability DB
 `2026-12-07T13:03:22.937857819Z`. The scan had no unfixed HIGH/CRITICAL
 matches in either image.
-The full reports, including fixed versions, are retained under
-`.sortie/issue-99-evidence/{mongo,nats}.json` on the assigned checkout. The
-counts below are per target and package, not deduplicated CVEs.
+The exact-head `restricted-alpha-public-evidence` CI artifact contains the
+unmodified JSON reports, raw manifest/config documents, and their SHA-256
+evidence index. The scanner executable and database are pinned by both
+download identity and checksum. The review digest retains every report field
+except Trivy's per-run `CreatedAt` and `ReportID`; the index also hashes the
+exact raw bytes. The counts below are per target and package, not deduplicated
+CVEs. This job uses remote scanning and never starts stores.
 
 | Affected component | Exact advisories | Rehearsal reachability and controls |
 |---|---|---|
@@ -59,34 +63,38 @@ production hardening.
 
 The risk proposal covers one isolated rehearsal only, with expiry
 `2026-12-14T00:00:00Z`; it does not itself authorize a signer or a run.
+The planner and verifier both reject future review timestamps and bound
+acceptance to seven days from the recorded review time. The review pins the
+entire rendered Compose model and the publication/static-input index.
 Use a dedicated disposable Ed25519 signer and separately provisioned nightly
 trust policy for this rehearsal. Before signing, review the complete scan
 reports, this assessment and the specific host isolation controls against the
 exact policy pin. Sign using the
 [existing release statement](../rfc/platform-release-trust.md#signed-release-statement).
 
-On the review workstation, place the raw store scans at `evidence/mongo.json`
-and `evidence/nats.json`, and the ten pinned Backend inputs under
-`evidence/static/`. For all eleven images, place the raw registry manifest
-and its linked config in `evidence/`, named by digest without `sha256:`.
-Fetch the Docker Hub configs as registry **blobs**, not as manifest URLs.
-The planner checks the exact scan bytes, manifest, config, platform, scan
-subject and filesystem diff IDs. New scan bytes, an expired review or changed
-image require a fresh pinned review. The nine non-store images come from
-#95's reviewed publication evidence and are not eligible for a store exception.
+Use the exact-head CI evidence artifact on the review workstation, or
+reproduce it using `python3 -B scripts/restricted-alpha-evidence.py --out
+"$TMPDIR/restricted-evidence" --platform-sha "$REVIEWED_SHA" --candidate "$N"`.
+The planner checks report subjects, diff IDs, canonical report digests and
+the raw manifest/config identities for all eleven exact Linux amd64 images.
+Different findings or other stable report fields, expired reviews, and changed
+image/topology inputs require a new pinned review. The nine non-store images
+come from #95 and are not eligible for a store exception.
 
-Prepare a release metadata document with the `release` fields in the
-[product planner guide](pull-only-alpha.md#prepare-an-unsigned-candidate-plan),
-plus `published_service_versions`, a map of the nine published role names to
-reviewed SemVer versions. Use the exact Platform source revision, real owner
-schema and protocol identifiers, a synthetic dataset version, a unique
-`0.1.0-alpha.N`, and explicitly describe the isolated development profile in
-the release notes. The planner sets nightly and empty upgrade paths.
+The evidence collector generates `release-metadata.json` from the exact
+published owners: Cargo/package versions and Preview Keycloak's config label;
+the Sales order, Master Data partner and Procurement manual draft document
+schema revisions; the OpenAPI and material-plan event contracts; and the
+NovaMotion v1 reference scenario. `1.0.0` encodes that scenario's integer
+version `1`; the actual default seed programs are independently pinned in
+the evidence index. This is not a version claim about every collection
+or a claim that the optional upstream scenario seed ran. The planner sets
+nightly and empty upgrade paths.
 
 ```sh
 python3 -B scripts/plan-alpha-candidate.py --restricted-development-alpha \
   --review infrastructure/alpha/restricted-development-alpha.json \
-  --review-sha256 "$RISK_REVIEW_SHA256" --release release-metadata.json \
+  --review-sha256 "$RISK_REVIEW_SHA256" --release evidence/release-metadata.json \
   --evidence-dir evidence --erpctl bundle/erpctl \
   --verifier /absolute/path/to/trusted/erpctl \
   --minimum-free-bytes "$MINIMUM_BYTES" --output-dir unsigned
@@ -98,17 +106,55 @@ inventory even with a valid signature. Only explicit
 `verify-bundle --restricted-development-alpha` accepts it; fixture lifecycle,
 component update and the production review format do not consume it.
 
-Follow the [clean-host operator runbook](pull-only-alpha.md#clean-host-rehearsal)
-with `--restricted-development-alpha` on `rehearse-alpha-product.py`. Pull on
-a fresh isolated host with an empty daemon. Restrict its egress to registry
-transport for pull and close external egress before starting containers.
-Retain only the expected loopback UI and OIDC listeners. At the browser pause
-run both the five pinned product checks (including order, manufacturing,
-inventory and procurement) and the [UI #98 restricted probe][ui-probe] from a
-separate isolated probe workstation, with the authenticated manifest hash and
-the operator's local synthetic identity material. Record their revisions
-separately. Complete with stop, volume retention and `down --volumes`; retain
-sanitized results and timings. There is no upgrade, backup or production
-promotion claim.
+### Standalone live lane — only after risk and isolation review
+
+The [host driver](../../scripts/restricted-alpha-host.sh) is for a dedicated
+ephemeral Linux amd64 VM, such as a standard GitHub-hosted runner. It is not
+invoked by a pull request or by the evidence job. The assigned agent sandbox
+has neither the tools nor permission to create the namespaces, so it cannot
+qualify this lane. On the dedicated VM, use a trusted kernel, Docker Engine
+and Compose, `ip`/network namespace support, `socat`, `runuser`, `curl`, `jq`,
+Python 3, OpenSSL and the pinned UI Node version. Do not mount repository
+secrets or host credential directories. Use a short private `$TMPDIR` so
+the Unix socket paths fit, a fresh explicit Compose project name and an
+independently built `erpctl` from the exact reviewed Platform revision.
+
+Before entering the offline phase, prepare `product/` at published Workspace
+commit `06f97616fc6333ec05444855abc4345b6cb1e088` and `restricted/` at the
+[UI #98 probe revision][ui-probe] under a private directory owned by a
+dedicated non-root probe user. Install each checkout's locked dependencies
+using `npm ci`; with `PLAYWRIGHT_BROWSERS_PATH="$PROBE_ROOT/browsers"`, install
+each checkout's pinned Chromium with its Playwright CLI. This does not start
+Angular or any product image. Do not add a pre-existing `.erp4us-preview`.
+
+```sh
+# On the dedicated VM, after maintainer review; preserve this short allowlist in sudo.
+sudo --preserve-env=PATH,TMPDIR,COMPOSE_PROJECT_NAME \
+  bash scripts/restricted-alpha-host.sh --live-reviewed "$REVIEWED_SHA" \
+  "$RISK_REVIEW_SHA256" "$REVIEWED_EVIDENCE_INDEX_SHA256" \
+  "$TRUSTED_ERPCTL" "$CI_EVIDENCE" "$PROBE_ROOT" "$PROBE_USER" "$SANITIZED_RESULT"
+```
+
+Provision the evidence-index digest independently after reviewing the
+exact-head CI artifact. The driver binds owner metadata to that index,
+signs locally with a disposable key and pins its trust policy.
+It times `compose pull` using a fresh private Docker data root and an
+anonymous pull-only daemon with no bridge or firewall changes on the VM.
+It stops that daemon without creating containers. A second daemon opens
+the same verified image store inside a separate namespace with no uplink
+or default route. Before creating containers, the runner verifies the
+daemon PID's namespace, its private root, the interface/route inventory and
+every pulled image again. The probe namespace has loopback only; two local
+Unix-socket relays forward only loopback UI and OIDC, without a routable link
+between namespaces. Runtime health and port observations use the signed model.
+
+The non-root browser process runs both the five pinned product tests and the
+UI #98 probe with synthetic identity material and a verified local certificate.
+It must record five passes without skips/retries and a passing restricted
+probe. The workflow retains only the sanitized result (including separate
+probe revisions) and performs Compose stop/volume checks and `down --volumes`.
+Raw browser output, passwords, rendered Compose and signer material are
+excluded from artifacts; discard all private scratch with the VM. There is
+no upgrade, backup or production promotion claim.
 
 [ui-probe]: https://github.com/erp4us-org/erp4us-ui/blob/8b566e779d4a1366a001f362d3fe3d229601634f/docs/ui-evidence/87/restricted-acceptance.md#replay-from-the-separate-probe-workstation

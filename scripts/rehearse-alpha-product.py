@@ -2,6 +2,7 @@
 """Rehearse a signed AI-off product bundle on a disposable, empty Docker host."""
 
 import argparse
+from datetime import datetime, timezone
 import hashlib
 import io
 import json
@@ -77,6 +78,8 @@ def prepare_inputs(args):
         args.bundle / "inventory.json", manifest["alpha_bundle"]["inventory_sha256"]))
     if args.restricted_development_alpha:
         require(inventory["profile"] == RESTRICTED_DEVELOPMENT_ALPHA, "restricted development inventory")
+        verified["risk_expires_at"] = min(datetime.fromisoformat(store["expires_at"])
+                                          for store in inventory["stores"].values())
         product = json.loads(verified_bytes(
             args.bundle / "rehearsal.json", inventory["rehearsal_sha256"]))
         require(product["profile"] == RESTRICTED_DEVELOPMENT_ALPHA, "restricted development profile")
@@ -262,6 +265,27 @@ def start_identity(runtime, work, helper):
     runtime.stage("ui-public", helper, [public / "demo-oidc.json"])
 
 
+def check_isolated_daemon(runtime):
+    root = Path(runtime.docker_run(
+        "isolated Docker root lookup failed", "info", "--format", "{{.DockerRootDir}}"
+    ).decode().strip())
+    pid = int((root.parent / "daemon.pid").read_text())
+    namespace = Path("/proc/self/ns/net").stat()
+    require(root.name == "docker-data" and pid > 1
+            and os.path.samestat(namespace, Path(f"/proc/{pid}/ns/net").stat())
+            and not os.path.samestat(namespace, Path("/proc/1/ns/net").stat()),
+            "Docker daemon is not in the dedicated runtime namespace")
+    links = json.loads(command("runtime interface inventory failed", ["ip", "-j", "link"]))
+    require({item["ifname"] for item in links} == {"lo", "docker0"},
+            "unexpected runtime interface before startup")
+    for family in ("-4", "-6"):
+        routes = json.loads(command("runtime routing inventory failed", [
+            "ip", "-j", family, "route", "show", "table", "all",
+        ]))
+        require(all(route.get("dst") != "default" for route in routes),
+                "external route exists in runtime namespace")
+
+
 def rehearse(args, evidence):
     verified, snapshot, components, profile, ui_revision = prepare_inputs(args)
     model = json.loads(verified_bytes(snapshot))
@@ -278,9 +302,12 @@ def rehearse(args, evidence):
     evidence["cold_pull_seconds"] = round(time.monotonic() - started, 2)
     runtime.check_images(components)
     if args.restricted_development_alpha:
-        closed = input("Close external egress for the disposable runtime and probe. Type 'isolated': ")
-        require(closed == "isolated", "runtime isolation not confirmed")
-        evidence["isolation_operator_confirmation"] = True
+        command("isolated daemon handoff failed", [args.host_driver, "isolate"], timeout=90)
+        check_isolated_daemon(runtime)
+        runtime.check_images(components)
+        require(datetime.now(timezone.utc) < verified["risk_expires_at"],
+                "store risk review expired before container creation")
+        evidence["runtime_and_probe_namespace_checks"] = "passed"
     try:
         started = time.monotonic()
         runtime.compose_run("product container creation failed", "create", "--no-build", "--pull", "never",
@@ -302,16 +329,21 @@ def rehearse(args, evidence):
             }, "UI served unexpected OIDC configuration")
         evidence["stack_start_seconds"] = round(time.monotonic() - started, 2)
         evidence["seed_jobs_and_container_readiness"] = "passed"
-        print("Stack ready. Run the pinned product browser suite on the separate probe workstation.",
-              file=sys.stderr)
-        print(f"Private synthetic identity directory: {args.work / '.erp4us-preview'}", file=sys.stderr)
-        confirmed = input("Enter the tested UI commit after the full product browser suite passes: ")
-        require(confirmed == ui_revision, "product browser result not confirmed")
-        evidence["browser_operator_confirmation"] = confirmed
         if args.restricted_development_alpha:
-            probe = input("Enter the UI #98 probe commit after restricted browser acceptance passes: ")
-            require(probe == RESTRICTED_BROWSER_PROBE, "restricted browser result not confirmed")
-            evidence["restricted_probe_operator_confirmation"] = probe
+            command("isolated pinned product browser suite failed",
+                    [args.host_driver, "product-probe", args.work, ui_revision], timeout=420)
+            evidence["product_probe"] = {"revision": ui_revision, "outcome": "five-passed"}
+            command("isolated UI #98 probe failed",
+                    [args.host_driver, "restricted-probe", args.work, RESTRICTED_BROWSER_PROBE,
+                     args.manifest, verified["manifest_sha256"]], timeout=300)
+            evidence["restricted_probe"] = {"revision": RESTRICTED_BROWSER_PROBE, "outcome": "passed"}
+        else:
+            print("Stack ready. Run the pinned product browser suite on the separate probe workstation.",
+                  file=sys.stderr)
+            print(f"Private synthetic identity directory: {args.work / '.erp4us-preview'}", file=sys.stderr)
+            confirmed = input("Enter the tested UI commit after the full product browser suite passes: ")
+            require(confirmed == ui_revision, "product browser result not confirmed")
+            evidence["browser_operator_confirmation"] = confirmed
         runtime.check_services(model)
         volumes = {name: runtime.volume(name) for name in model["volumes"]}
         runtime.compose_run("Compose stop failed", "stop", timeout=120)
@@ -336,11 +368,15 @@ def main():
     parser.add_argument("--trust-sha256", required=True)
     parser.add_argument("--restricted-development-alpha", action="store_true",
                         help="select the signed synthetic rehearsal profile; requires both browser probes")
+    parser.add_argument("--host-driver", type=Path,
+                        help="absolute reviewed standalone isolation and probe driver")
     parser.add_argument("--project", default=os.environ.get("COMPOSE_PROJECT_NAME"))
     args = parser.parse_args()
     if (not args.erpctl.is_absolute() or not args.work.is_absolute()
             or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,62}", args.project or "")):
         parser.error("absolute --erpctl, absolute new --work and a valid project name are required")
+    if args.restricted_development_alpha != bool(args.host_driver and args.host_driver.is_absolute()):
+        parser.error("restricted development alpha requires an absolute --host-driver")
     os.umask(0o077)
     evidence = {"outcome": "failed"}
     try:
@@ -349,7 +385,8 @@ def main():
         sys.exit("Cannot create new private work directory")
     try:
         rehearse(args, evidence)
-        evidence["outcome"] = "completed-with-operator-confirmed-browser-probe"
+        evidence["outcome"] = ("completed-with-isolated-browser-probes" if args.restricted_development_alpha
+                               else "completed-with-operator-confirmed-browser-probe")
     except RehearsalError as error:
         evidence["failure"] = str(error)
     except (OSError, KeyError, TypeError, AttributeError, ValueError, EOFError, URLError, KeyboardInterrupt):

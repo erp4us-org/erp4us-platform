@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, path::Path};
 
 use semver::Version;
 use serde::Deserialize;
-use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
+use time::{Duration, OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
 
 use super::{ReleaseError, VerifiedAlphaBundle, VerifiedManifest, lower_hex};
 
@@ -28,6 +28,8 @@ struct Review {
     profile: String,
     #[serde(deserialize_with = "super::unique_map")]
     stores: BTreeMap<String, StoreRisk>,
+    reviewed_at: String,
+    compose_sha256: String,
     rehearsal_sha256: String,
 }
 
@@ -61,8 +63,13 @@ impl VerifiedManifest {
         let review: Review = serde_json::from_slice(&inventory).map_err(|_| INVALID)?;
         let images = &self.manifest.images;
         let now = OffsetDateTime::now_utc();
+        let reviewed_at =
+            OffsetDateTime::parse(&review.reviewed_at, &Rfc3339).map_err(|_| INVALID)?;
         if review.profile != PROFILE
             || !lower_hex(&review.rehearsal_sha256, 64)
+            || review.compose_sha256 != binding.compose_sha256
+            || reviewed_at.offset() != UtcOffset::UTC
+            || reviewed_at > now
             || review.stores.len() != 2
             || images.len() != ROLES.len()
             || images
@@ -81,6 +88,7 @@ impl VerifiedManifest {
                 OffsetDateTime::parse(&risk.expires_at, &Rfc3339).map_err(|_| INVALID)?;
             if expires_at.offset() != UtcOffset::UTC
                 || expires_at <= now
+                || expires_at - reviewed_at > Duration::days(7)
                 || !lower_hex(&risk.scan_sha256, 64)
                 || store.repository != format!("docker.io/library/{role}")
                 || risk.image != format!("{}@{}", store.repository, store.digest)

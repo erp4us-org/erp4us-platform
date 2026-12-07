@@ -2,7 +2,7 @@
 """Assemble unsigned alpha inputs from a pinned, independently reviewed intake."""
 
 import argparse
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 from pathlib import Path
@@ -310,12 +310,45 @@ def product_manifest(release, manifest_inputs):
     }
 
 
-def restricted_plan(document, pin, evidence, erpctl, minimum_free_bytes, release):
+def restricted_review(document, pin, now):
     require(matches(HEX, pin) and hashlib.sha256(document).hexdigest() == pin, "risk review SHA-256")
     review = json.loads(document, object_pairs_hook=unique_object)
-    fields(review, "profile", "stores")
+    fields(review, "profile", "stores", "reviewed_at", "compose_sha256", "publications_sha256")
     require(review["profile"] == RESTRICTED_DEVELOPMENT_ALPHA, "restricted development profile")
     fields(review["stores"], *STORE_ROLES)
+    utc = r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"
+    require(matches(utc, review["reviewed_at"]), "review timestamp")
+    reviewed = datetime.fromisoformat(review["reviewed_at"])
+    for store in review["stores"].values():
+        fields(store, "image", "config_digest", "service_version", "scan_sha256",
+               "expires_at", "remediation")
+        require(matches(utc, store["expires_at"])
+                and reviewed <= now < datetime.fromisoformat(store["expires_at"])
+                <= reviewed + timedelta(days=7)
+                and matches(r"https://github\.com/erp4us-org/[a-z0-9-]+/issues/[1-9][0-9]*",
+                            store["remediation"]), "store risk expiry or remediation")
+    return review
+
+
+def store_scan(scan, store, config):
+    require(scan.is_file() and not scan.is_symlink(), "regular store scan file")
+    raw = read_document(scan)
+    report = json.loads(raw, object_pairs_hook=unique_object)
+    require(report["ArtifactName"] == store["image"]
+            and report["Metadata"]["ImageID"] == store["config_digest"]
+            and report["Metadata"]["DiffIDs"] == config["rootfs"]["diff_ids"]
+            and report["Trivy"]["Version"] == "0.76.2"
+            and report["Results"], "reviewed store scan subject or scanner")
+    # Trivy writes a new timestamp and UUID on each run. Retain all other fields.
+    del report["ReportID"], report["CreatedAt"]
+    require(matches(HEX, store["scan_sha256"])
+            and hashlib.sha256(json_bytes(report)).hexdigest() == store["scan_sha256"],
+            "reviewed store scan digest")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def restricted_plan(document, pin, evidence, erpctl, minimum_free_bytes, release):
+    review = restricted_review(document, pin, datetime.now(timezone.utc))
     fields(release, "platform_version", "git_commit", "created_at", "database_schemas",
            "protocol_versions", "demo_dataset_version", "min_erpctl_version", "release_notes",
            "published_service_versions")
@@ -323,7 +356,10 @@ def restricted_plan(document, pin, evidence, erpctl, minimum_free_bytes, release
     fields(versions, *(PRODUCT_ROLES - STORE_ROLES))
     require(valid_version(release["demo_dataset_version"]), "synthetic dataset version")
 
-    published = json.loads(read_document(PUBLICATIONS), object_pairs_hook=unique_object)
+    publications = read_document(PUBLICATIONS)
+    require(hashlib.sha256(publications).hexdigest() == review["publications_sha256"],
+            "reviewed publications and static input pins")
+    published = json.loads(publications, object_pairs_hook=unique_object)
     backend, ui = published["backend"], published["workspace"]
     require(ui["backend_revision"] == backend["revision"], "published pair compatibility")
     require(published["static_inputs"].keys() == STATIC_INPUTS, "published static inputs")
@@ -343,27 +379,11 @@ def restricted_plan(document, pin, evidence, erpctl, minimum_free_bytes, release
 
     store_inventory = {}
     for role, store in review["stores"].items():
-        fields(store, "image", "config_digest", "service_version", "scan_sha256",
-               "expires_at", "remediation")
         ref = matches(rf"docker\.io/library/{role}@(sha256:{HEX})", store["image"])
         require(ref and check_platform_manifest(evidence, ref[1]) == store["config_digest"],
                 "restricted store image config")
-        require(matches(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", store["expires_at"])
-                and datetime.fromisoformat(store["expires_at"]) > datetime.now(timezone.utc)
-                and matches(r"https://github\.com/erp4us-org/[a-z0-9-]+/issues/[1-9][0-9]*",
-                            store["remediation"]), "store risk expiry or remediation")
-        scan = evidence / f"{role}.json"
-        require(scan.is_file() and not scan.is_symlink(), "regular store scan file")
-        scan_bytes = read_document(scan)
-        require(matches(HEX, store["scan_sha256"])
-                and hashlib.sha256(scan_bytes).hexdigest() == store["scan_sha256"],
-                "reviewed store scan digest")
-        report = json.loads(scan_bytes, object_pairs_hook=unique_object)
         config = registry_document(evidence, store["config_digest"])
-        require(report["ArtifactName"] == store["image"]
-                and report["Metadata"]["ImageID"] == store["config_digest"]
-                and report["Metadata"]["DiffIDs"] == config["rootfs"]["diff_ids"]
-                and report["Results"], "reviewed store scan subject")
+        store_scan(evidence / f"{role}.json", store, config)
         components[role] = {key: store[key] for key in ("image", "config_digest")}
         store_inventory[role] = {key: store[key] for key in (
             "image", "scan_sha256", "expires_at", "remediation")}
@@ -387,9 +407,12 @@ def restricted_plan(document, pin, evidence, erpctl, minimum_free_bytes, release
         "risk_review_sha256": pin,
     })
     inventory = {"profile": RESTRICTED_DEVELOPMENT_ALPHA, "stores": store_inventory,
+                 "reviewed_at": review["reviewed_at"], "compose_sha256": review["compose_sha256"],
                  "rehearsal_sha256": hashlib.sha256(rehearsal).hexdigest()}
     files, manifest_inputs = bind_bundle(compose, services, images, inventory,
                                          erpctl, minimum_free_bytes)
+    require(manifest_inputs["alpha_bundle"]["compose_sha256"] == review["compose_sha256"],
+            "risk review does not cover the rendered synthetic topology")
     manifest_inputs["alpha_bundle"]["profile"] = RESTRICTED_DEVELOPMENT_ALPHA
     return {**files, "manifest.json": json_bytes(product_manifest(release, manifest_inputs)),
             "rehearsal.json": rehearsal}

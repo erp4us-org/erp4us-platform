@@ -163,6 +163,8 @@ def restricted_development_checks(work, cli):
                                              "published": published}]
     review = {
         "profile": "restricted-development-alpha", "rehearsal_sha256": "e" * 64,
+        "reviewed_at": (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat(),
+        "compose_sha256": hashlib.sha256(json.dumps(model).encode()).hexdigest(),
         "stores": {role: {
             "image": refs[role], "scan_sha256": "f" * 64,
             "expires_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
@@ -198,6 +200,7 @@ def restricted_development_checks(work, cli):
 
     verify(review, model)
     for key, value in (("expires_at", "2020-01-01T00:00:00Z"),
+                       ("expires_at", (datetime.now(timezone.utc) + timedelta(days=8)).isoformat()),
                        ("remediation", "https://example.org"),
                        ("image", refs["nats"]), ("scan_sha256", "")):
         invalid = deepcopy(review)
@@ -207,6 +210,8 @@ def restricted_development_checks(work, cli):
     exposed["services"]["mongo"]["ports"] = [{"host_ip": "127.0.0.1", "target": 27017,
                                                "published": "27017"}]
     verify(review, exposed, denied=True)
+    exposed_review = {**review, "compose_sha256": hashlib.sha256(json.dumps(exposed).encode()).hexdigest()}
+    verify(exposed_review, exposed, denied=True)
     print("Signed restricted development alpha: opt-in, expiry, digest and store-port checks passed")
 
 
