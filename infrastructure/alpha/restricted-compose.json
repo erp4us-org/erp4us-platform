@@ -499,9 +499,16 @@
         {"type": "volume", "source": "ui-public", "target": "/etc/erp4us/public", "read_only": true, "volume": {"nocopy": true}}
       ],
       "depends_on": {
+        "diagnostics": {"condition": "service_started"},
+        "inventory": {"condition": "service_started"},
         "inventory-seed": {"condition": "service_completed_successfully"},
+        "manufacturing": {"condition": "service_started"},
         "manufacturing-seed": {"condition": "service_completed_successfully"},
-        "master-data-seed": {"condition": "service_completed_successfully"}
+        "master-data": {"condition": "service_started"},
+        "master-data-seed": {"condition": "service_completed_successfully"},
+        "preview-identity": {"condition": "service_started"},
+        "procurement": {"condition": "service_started"},
+        "sales": {"condition": "service_started"}
       }
     }
   },
