@@ -1,6 +1,6 @@
 use std::{
     fs::{self, File, OpenOptions, TryLockError},
-    io::{self, Read, Write},
+    io::{self, Read, Seek, Write},
     net::{Ipv4Addr, SocketAddr, TcpStream},
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -20,6 +20,8 @@ use crate::{
 
 pub mod alpha;
 pub mod backup;
+#[cfg(target_os = "linux")]
+pub mod restart_agent;
 pub mod update;
 
 const LOCAL_HOST: &str = "unix:///var/run/docker.sock";
@@ -676,6 +678,44 @@ fn local_docker() -> Command {
 
 fn run_command(command: Command, timeout: Duration) -> io::Result<Option<bool>> {
     run_command_with_io(command, timeout, Stdio::null(), Stdio::null())
+}
+
+fn capture_command(
+    command: Command,
+    timeout: Duration,
+    limit: u64,
+    operation: &'static str,
+) -> Result<String, InstallError> {
+    let mut output = tempfile::tempfile()?;
+    let stdout = output.try_clone()?;
+    match run_command_with_io(command, timeout, Stdio::null(), stdout.into())? {
+        Some(true) => {}
+        Some(false) => return Err(InstallError::Compose(operation)),
+        None => return Err(InstallError::Timeout(operation)),
+    }
+    output.rewind()?;
+    let mut bytes = Vec::new();
+    output.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(InstallError::UnsafeInput);
+    }
+    String::from_utf8(bytes)
+        .map(|text| text.trim_end_matches('\n').to_owned())
+        .map_err(|_| InstallError::UnsafeInput)
+}
+
+fn full_id(id: &str) -> bool {
+    id.len() == 64
+        && id
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn valid_project(name: &str) -> bool {
+    let alphanumeric = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
+    name.len() <= 63
+        && name.bytes().next().is_some_and(alphanumeric)
+        && name.bytes().all(|byte| alphanumeric(byte) || byte == b'-')
 }
 
 fn run_command_with_io(
