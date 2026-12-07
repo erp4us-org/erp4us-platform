@@ -10,6 +10,7 @@ use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
 mod bundle;
 mod trust;
 pub use bundle::{ComponentPlan, ComponentSelection, VerifiedAlphaBundle};
+pub(crate) use bundle::{FixtureBaseline, FixtureState};
 pub use trust::TrustPolicy;
 
 const MAX_BYTES: u64 = 1024 * 1024;

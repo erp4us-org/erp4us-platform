@@ -6,6 +6,7 @@ use std::{
 };
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use erpctl::compose::alpha::{self, BaselineError};
 use erpctl::compose::backup::{self, BackupError};
 use erpctl::compose::update::{self, DownloadError};
 use erpctl::compose::{self, Control, InstallError, ProbeError};
@@ -80,6 +81,11 @@ enum Command {
     Restart,
     /// Print the erpctl version.
     Version,
+    /// Prepare or verify the installed baseline of an isolated nightly fixture.
+    Alpha {
+        #[command(subcommand)]
+        command: AlphaCommand,
+    },
     /// Inspect local release metadata without deploying it.
     Release {
         #[command(subcommand)]
@@ -95,6 +101,26 @@ enum Command {
         #[command(subcommand)]
         command: BackupCommand,
     },
+}
+
+#[derive(Subcommand)]
+enum AlphaCommand {
+    /// Bind an authenticated fixture snapshot to an unused local Compose project.
+    Prepare(AlphaInput),
+    /// Record the baseline after verifying the prepared project on the local daemon.
+    Attest(AlphaInput),
+}
+
+#[derive(Args)]
+struct AlphaInput {
+    #[command(flatten)]
+    release: ReleaseInput,
+    #[arg(long)]
+    bundle: PathBuf,
+    #[arg(long)]
+    project: String,
+    #[arg(long)]
+    operator_config: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -284,8 +310,20 @@ enum CliError {
     Backup(BackupError),
     #[error(transparent)]
     Download(DownloadError),
+    #[error(transparent)]
+    Baseline(BaselineError),
     #[error("cannot write command output")]
     Output,
+}
+
+impl From<BaselineError> for CliError {
+    fn from(error: BaselineError) -> Self {
+        match error {
+            BaselineError::Install(error) => Self::Install(error),
+            BaselineError::Release(error) => Self::Release(error),
+            error => Self::Baseline(error),
+        }
+    }
 }
 
 impl From<BackupError> for CliError {
@@ -354,6 +392,7 @@ impl CliError {
             Self::DeploymentRecoveryRequired => ("recovery_required", 8),
             Self::Install(InstallError::Locked) => ("operation_locked", 8),
             Self::Install(InstallError::ReleaseConflict) => ("install_conflict", 8),
+            Self::Install(InstallError::AlphaState) => ("alpha_lifecycle_unsupported", 5),
             Self::Install(InstallError::NotInstalled) => ("not_installed", 7),
             Self::Install(InstallError::RestoreIncomplete | InstallError::UpdateIncomplete) => {
                 ("recovery_required", 8)
@@ -383,6 +422,9 @@ impl CliError {
                 ("update_preflight_failed", 9)
             }
             Self::Download(_) => ("update_download_failed", 9),
+            Self::Baseline(BaselineError::InvalidTarget) => ("invalid_alpha_target", 6),
+            Self::Baseline(BaselineError::Conflict) => ("alpha_baseline_conflict", 8),
+            Self::Baseline(_) => ("alpha_runtime_mismatch", 9),
             Self::Version | Self::Output => ("internal", 1),
         }
     }
@@ -407,6 +449,35 @@ fn main() -> ExitCode {
 
 fn run(command: Command, output: Output, root: &std::path::Path) -> Result<(), CliError> {
     match command {
+        Command::Alpha { command } => {
+            let (action, input) = match command {
+                AlphaCommand::Prepare(input) => (alpha::Action::Prepare, input),
+                AlphaCommand::Attest(input) => (alpha::Action::Attest, input),
+            };
+            let config = DeploymentConfig::load(root)?;
+            let manifest = input.release.verify(Channel::Nightly)?;
+            let result = alpha::baseline(
+                &config,
+                root,
+                alpha::Inputs {
+                    project: &input.project,
+                    manifest: &manifest,
+                    bundle: &input.bundle,
+                    operator_config: input.operator_config.as_deref(),
+                    client_version: &client_version()?,
+                },
+                action,
+            )?;
+            let message = match &result {
+                alpha::ResultState::Prepared { compose_file, .. } => {
+                    format!("Prepared fixture snapshot: {}", compose_file.display())
+                }
+                alpha::ResultState::Installed(_) => {
+                    "Verified installed fixture baseline".to_owned()
+                }
+            };
+            write_result(output, &result, format_args!("{message}"))
+        }
         Command::Install {
             release,
             port,

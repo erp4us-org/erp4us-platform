@@ -614,10 +614,131 @@ def configure_runtime_fixture(fixture):
         ]
     config = fixture.work / "operator.json"
     config.write_text(json.dumps({"secrets": {"FIXTURE_TOKEN": TOKEN}}))
+    config.chmod(0o600)
     expected = deepcopy(fixture.model)
     expected["services"]["seed"]["environment"]["FIXTURE_TOKEN"] = TOKEN
     fixture.sign(alter_binding=runtime_binding)
     return fixture.verify(operator=config, expected=expected)
+
+
+def baseline_rehearsal(work, fixture, docker, env, project, configs, *, host_probe=False):
+    root = work / "deployment"
+    cli = fixture.verify_args[0]
+    run((cli, "--root", root, "init", "--profile", "development", "--channel", "nightly"), env=env)
+    snapshot = root / "alpha.compose.json"
+    committed = root / "alpha.installed.json"
+
+    def compose(*args):
+        return docker("compose", "--env-file", "/dev/null", "--project-directory", root,
+                      "-p", project, "-f", snapshot, *args)
+
+    def baseline(action, *, denied=None, target=root):
+        result = run((
+            cli, "--root", target, "--output", "json", "alpha", action,
+            "--manifest", fixture.manifest, "--signature", fixture.statement, *fixture.trust,
+            "--bundle", fixture.bundle, "--project", project,
+            "--operator-config", fixture.work / "operator.json",
+        ), env=env, check=False)
+        if denied:
+            assert result.returncode != 0 and not result.stdout
+            assert json.loads(result.stderr)["code"] == denied, result.stderr.decode()
+            return None
+        assert result.returncode == 0, result.stderr.decode()
+        return json.loads(result.stdout)
+
+    baseline("attest", denied="alpha_baseline_conflict")
+    prepared = baseline("prepare")
+    # Emulate interruption after the intent was committed but before snapshot publication.
+    snapshot.unlink()
+    assert baseline("prepare") == prepared
+    assert prepared["phase"] == "prepared" and prepared["compose_file"] == str(snapshot)
+    assert snapshot.stat().st_mode & 0o777 == 0o600
+    baseline("attest", denied="alpha_runtime_mismatch")
+    assert not committed.exists()
+    status = run((cli, "--root", root, "--output", "json", "status"), env=env, check=False)
+    assert status.returncode != 0 and not status.stdout
+    assert json.loads(status.stderr)["code"] == "alpha_lifecycle_unsupported"
+    compose("config", "--quiet")
+    volume = f"{project}_fixture-data"
+    try:
+        start = time.monotonic()
+        compose("pull")
+        pull = time.monotonic() - start
+        for expected in fixture.document["images"]:
+            reference = f'{expected["repository"]}@{expected["digest"]}'
+            image = json.loads(docker("image", "inspect", reference).stdout)[0]
+            assert (image["Os"], image["Architecture"], image["Id"]) == (
+                "linux", "amd64", configs[expected["service"]],
+            )
+            familiar = reference.removeprefix("docker.io/library/")
+            assert {reference, familiar}.intersection(image["RepoDigests"])
+
+        start = time.monotonic()
+        compose("up", "-d", "--no-build", "--pull", "never")
+        if host_probe:
+            wait_http(f"http://127.0.0.1:{PORT}/", b"alpha-fixture\n")
+        assert compose("exec", "-T", "api", "wget", "-qO-", "http://127.0.0.1:8080/").stdout == b"alpha-fixture\n"
+        startup = time.monotonic() - start
+        foreign = work / "foreign"
+        run((cli, "--root", foreign, "init", "--profile", "development", "--channel", "nightly"), env=env)
+        baseline("prepare", denied="invalid_alpha_target", target=foreign)
+        baseline("attest", denied="alpha_baseline_conflict", target=foreign)
+
+        with (root / "operation.lock").open() as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            baseline("attest", denied="operation_locked")
+        compose("stop", "reader")
+        baseline("attest", denied="alpha_runtime_mismatch")
+        assert not committed.exists()
+        assert (root / "alpha.intent.json").is_file()
+        compose("start", "reader")
+
+        saved = snapshot.read_bytes()
+        snapshot.write_bytes(saved + b"\n")
+        baseline("attest", denied="alpha_baseline_conflict")
+        snapshot.write_bytes(saved)
+        installed = baseline("attest")
+        assert installed["phase"] == "installed"
+        assert installed["baseline"] == prepared["baseline"]
+        assert installed["baseline"]["base_manifest_sha256"] == digest(fixture.manifest)
+        assert installed["baseline"]["overrides"] == {}
+        assert installed["image_ids"] == configs
+        assert set(installed["containers"]) == {"api", "reader", "seed"}
+        assert baseline("attest") == installed
+        assert committed.stat().st_mode & 0o777 == 0o600
+        recorded = committed.read_bytes()
+
+        compose("up", "-d", "--no-deps", "--no-build", "--pull", "never", "--force-recreate", "reader")
+        baseline("attest", denied="alpha_baseline_conflict")
+        assert committed.read_bytes() == recorded
+        assert compose("exec", "-T", "api", "wget", "-qO-", "http://127.0.0.1:8080/").stdout == b"alpha-fixture\n"
+        assert compose("ps", "--quiet", "api").stdout.decode().strip() == installed["containers"]["api"]
+        compose("stop")
+        assert not compose("ps", "--quiet").stdout.strip()
+        docker("volume", "inspect", volume)
+    finally:
+        compose("down", "--volumes")
+    assert docker("volume", "inspect", volume, check=False).returncode != 0
+    print(f"Fixture pull: {pull:.2f}s; start through fixture readiness: {startup:.2f}s")
+    print("Attested fixture baseline; lock, failed readiness, resumed attestation, snapshot tamper and runtime drift checks passed.")
+
+
+def local_baseline(work, cli):
+    # Keep the same-run hosted rehearsal separate from this public-image proof.
+    project = os.environ["COMPOSE_PROJECT_NAME"]
+    env = {key: value for key, value in os.environ.items() if not key.startswith("COMPOSE_")}
+    env["DOCKER_CONFIG"] = str(work / "docker")
+    (work / "docker").mkdir()
+
+    def docker(*args, **kwargs):
+        return run(("docker", *args), env=env, **kwargs)
+
+    docker("image", "pull", "--platform", "linux/amd64", BUSYBOX)
+    image = docker("image", "inspect", "--format", "{{.Id}}", BUSYBOX).stdout.decode().strip()
+    refs = dict.fromkeys(("api", "store"), BUSYBOX)
+    fixture = Fixture(work, cli, refs, [producer(role, "a" * 64) for role in refs])
+    configure_runtime_fixture(fixture)
+    baseline_rehearsal(work, fixture, docker, env, project, dict.fromkeys(refs, image))
 
 
 def live_rehearsal(work, cli):
@@ -648,50 +769,12 @@ def live_rehearsal(work, cli):
         store = docker("info", "--format", "{{.DockerRootDir}}").stdout.decode().strip()
         assert shutil.disk_usage(store).free >= evidence["minimum_free_bytes"]
 
-        def compose(*args):
-            return docker("compose", "--env-file", "/dev/null", "-p", project,
-                          "-f", fixture.snapshot, *args)
-
-        compose("config", "--quiet")
-        volume = f"{project}_fixture-data"
-        try:
-            start = time.monotonic()
-            compose("pull")
-            pull = time.monotonic() - start
-            for role, reference in references.items():
-                image = json.loads(docker("image", "inspect", reference).stdout)[0]
-                assert (image["Os"], image["Architecture"], image["Id"]) == (
-                    "linux", "amd64", configs[role],
-                )
-                assert reference in image["RepoDigests"]
-
-            start = time.monotonic()
-            compose("up", "-d", "--no-build", "--pull", "never")
-            wait_http(f"http://127.0.0.1:{PORT}/", b"alpha-fixture\n")
-            startup = time.monotonic() - start
-            for service, role in (("api", "api"), ("seed", "store"), ("reader", "store")):
-                container_id = compose("ps", "--all", "--quiet", service).stdout.decode().strip()
-                container = json.loads(docker("inspect", container_id).stdout)[0]
-                assert container["Image"] == configs[role]
-                if service == "seed":
-                    assert container["State"]["Status"] == "exited" and container["State"]["ExitCode"] == 0
-                else:
-                    assert container["State"]["Running"]
-                    assert not container["Mounts"][0]["RW"]
-                    if service == "api":
-                        assert container["State"]["Health"]["Status"] == "healthy"
-            compose("stop")
-            assert not compose("ps", "--quiet").stdout.strip()
-            docker("volume", "inspect", volume)
-        finally:
-            compose("down", "--volumes")
-        assert docker("volume", "inspect", volume, check=False).returncode != 0
+        baseline_rehearsal(work, fixture, docker, env, project, configs, host_probe=True)
         engine = docker("version", "--format", "{{.Server.Version}}").stdout.decode().strip()
         compose_version = docker("compose", "version", "--short").stdout.decode().strip()
         print(f"Docker Engine {engine}; Compose {compose_version}")
         print(f"Same-run OCI fixtures only: manifest {digest(fixture.manifest)}")
         print("Fixture platform digests: " + ", ".join(ref.split("@")[1] for ref in references.values()))
-        print(f"Loopback registry pull: {pull:.2f}s; start through fixture readiness: {startup:.2f}s")
         print("Seed, loopback HTTP readback, stop and volume cleanup passed.")
     finally:
         docker("rm", "-f", registry)
@@ -701,10 +784,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--erpctl", type=Path, required=True)
     parser.add_argument("--live", action="store_true", help="run OCI fixtures on a disposable hosted runner")
+    parser.add_argument("--local-baseline", action="store_true", help="run a digest-pinned public fixture on the assigned daemon")
     args = parser.parse_args()
     with TemporaryDirectory(prefix="erpctl-alpha-") as directory:
         if args.live:
             live_rehearsal(Path(directory), args.erpctl.resolve())
+        elif args.local_baseline:
+            local_baseline(Path(directory), args.erpctl.resolve())
         else:
             for name, check in (("legacy", negative_checks), ("runtime", runtime_profile_checks),
                                 ("candidate", candidate_checks), ("component", component_plan_checks)):
