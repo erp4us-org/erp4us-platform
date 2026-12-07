@@ -95,15 +95,14 @@ existing destination is preserved.
 
 Platform CI runs the offline positive and negative checks with disposable
 keys. The `alpha-bundle` job in [Pinned runtime rehearsal](../../.github/workflows/runtime-rehearsal.yml)
-produces two amd64 fixtures in the same attempt, pushes them to a disposable
+produces amd64 fixtures from the exact PR head in the same attempt, pushes them to a disposable
 loopback registry and removes their local image references. It verifies the
 signed bundle and runs Compose `pull`, validates platform, digest reference
 and image IDs, starts with `up -d --no-build --pull never`, checks successful
 seed exit and loopback HTTP readback from a project-owned volume, verifies
 stop preserves the volume, and tears down with `down --volumes`. The job
 reports loopback pull and startup separately. This fixture exercise does
-not establish a clean operator registry pull, real OIDC/UI/business
-behavior, or upgrade/recovery qualification.
+not establish a clean product registry pull or real OIDC/UI/business behavior.
 
 ### Record the installed baseline of a disposable fixture
 
@@ -157,15 +156,73 @@ conflict; keep the intent and record for diagnosis. Neither command
 deletes volumes, pulls images, or changes containers. The disposable test
 harness tears down its own project with `down --volumes`.
 
-The legacy provider and offline component planner do not operate on a
-root with alpha intent or installed state. The remaining update slice
-must consume the installed record, bind plan approval to its effective
-state under the exclusive lock, and support only an explicitly approved
-migration-free UI change. Exact cache inspection, selective pulls and
-recreation, post-update checks, update intent and prior-image rollback,
-and subsequent override policy still need implementation and live proof.
-The product profile additionally needs trusted configuration-volume
-staging and readiness/identity evidence from the real producer set.
+### Plan, apply and recover a fixture component
+
+[Platform #78](https://github.com/erp4us-org/erp4us-platform/issues/78)
+adds a state-bound path for the attested nightly development fixture. The
+offline `update plan-component` remains a bundle comparison; its hash
+cannot approve an `alpha apply-component` operation. Use the same signed
+base and reviewed candidate bundles, independently pinned trust policy,
+project and private operator configuration for all three commands:
+
+```bash
+fixture=(
+  --project "$COMPOSE_PROJECT_NAME"
+  --base-manifest base/manifest.json --base-signature base/statement.json --base-bundle base/bundle
+  --expected-base-sha256 "$BASE_SHA256"
+  --manifest candidate/manifest.json --signature candidate/statement.json --bundle candidate/bundle
+  --trust-policy policy.json --trust-sha256 "$TRUST_SHA256"
+  --image-role reader --digest "$CANDIDATE_DIGEST"
+)
+erpctl --root "$ROOT" alpha plan-component "${fixture[@]}" --output json
+# Inspect the observed deployment, selected change and affected service. Approve its plan_sha256:
+erpctl --root "$ROOT" alpha apply-component "${fixture[@]}" \
+  --expected-plan-sha256 "$APPROVED_PLAN_SHA256" --output json
+```
+
+Add `--operator-config operator.json` to the array if the baseline uses
+secret slots. The plan binds the root, deployment UUID, daemon, Compose
+version and snapshots, project resources, recorded and observed container
+and image identities, and authenticated release selection. Cache availability
+is advisory at planning time and is checked again on apply. Under the
+exclusive operation lock, apply rejects drift and journals the approved
+operation before pulling or recreating a service. A same-digest plan is a
+no-op. A changed role must select one healthy leaf service with no writable
+mounts or image-declared volumes, using a digest from a disposable `127.0.0.1`
+registry. The migration and data contracts must be unchanged. Only a
+missing selected digest is pulled, and the previous exact image must
+already be available locally. Compose recreates only the selected service,
+without dependencies, builds or implicit pulls.
+
+On success, `alpha.installed.json` atomically records the base release,
+effective role references, override, candidate and approval hashes, and
+verified runtime identities. The updated service uses the private
+`alpha.override-<sha256>.json` snapshot; the original snapshot is kept for
+the other services and recovery. A further override on a committed
+override, dependency fan-out, and product-profile updates are unsupported.
+
+Failed readiness triggers a verified rollback when the previous image and
+project still match. The `alpha_component_rolled_back` result means the
+operation failed and the prior digest is healthy again; replan before any
+retry. On an interruption or an uncertain result, preserve the journal,
+snapshots, candidate and base bundles, and the previous image. Keep other
+Docker clients away from the project. Verify that the interrupted Compose
+invocation and its daemon work have stopped before explicit recovery:
+
+```bash
+erpctl --root "$ROOT" alpha recover-component "${fixture[@]}" \
+  --expected-plan-sha256 "$APPROVED_PLAN_SHA256" --output json
+```
+
+Recovery reauthenticates the same approved operation and checks all
+unrelated services and project resources before it can restore the prior
+digest. It performs no pull and leaves the journal in place if project
+ownership, prior image or readiness cannot be verified. Resolve the cause
+within the isolated fixture before retrying; do not remove the journal to
+clear the denial. The rehearsal checks reader HTTP content before and
+after a digest change and both recovery paths, alongside the unchanged API
+and seed container IDs and the API's volume-backed HTTP response. The
+rehearsal alone tears down its disposable project with `down --volumes`.
 
 ## Clean-host rehearsal
 

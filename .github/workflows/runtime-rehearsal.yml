@@ -71,6 +71,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
       - run: cargo build --locked -p erpctl
-      - name: Authenticate and rehearse a pull-only bundle with same-run OCI fixtures
+      - name: Authenticate, selectively update and recover same-run OCI fixtures
         run: python3 tests/integration/erpctl_alpha_bundle.py --erpctl target/debug/erpctl --live

@@ -266,7 +266,11 @@ pub fn plan_component(
     })
 }
 
-fn persist_state(root: &Path, name: &str, state: &impl Serialize) -> Result<(), InstallError> {
+pub(super) fn persist_state(
+    root: &Path,
+    name: &str,
+    state: &impl Serialize,
+) -> Result<(), InstallError> {
     let bytes = serde_json::to_vec(state).map_err(|_| InstallError::UnsafeInput)?;
     let mut file = NamedTempFile::new_in(root)?;
     file.write_all(&bytes)?;

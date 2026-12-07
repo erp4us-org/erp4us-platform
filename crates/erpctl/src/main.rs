@@ -6,7 +6,7 @@ use std::{
 };
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use erpctl::compose::alpha::{self, BaselineError};
+use erpctl::compose::alpha::{self, BaselineError, component};
 use erpctl::compose::backup::{self, BackupError};
 use erpctl::compose::update::{self, DownloadError};
 use erpctl::compose::{self, Control, InstallError, ProbeError};
@@ -109,6 +109,82 @@ enum AlphaCommand {
     Prepare(AlphaInput),
     /// Record the baseline after verifying the prepared project on the local daemon.
     Attest(AlphaInput),
+    /// Report a selective plan bound to the attested local fixture.
+    PlanComponent(AlphaComponentInput),
+    /// Apply only the exact runtime-bound plan approved by its SHA-256.
+    ApplyComponent {
+        #[command(flatten)]
+        input: AlphaComponentInput,
+        #[arg(long)]
+        expected_plan_sha256: String,
+    },
+    /// Restore the previous digest for an interrupted approved plan.
+    RecoverComponent {
+        #[command(flatten)]
+        input: AlphaComponentInput,
+        #[arg(long)]
+        expected_plan_sha256: String,
+    },
+}
+
+#[derive(Args)]
+struct AlphaComponentInput {
+    #[command(flatten)]
+    component: ComponentInput,
+    #[arg(long)]
+    project: String,
+    #[arg(long)]
+    operator_config: Option<PathBuf>,
+}
+
+#[derive(Args)]
+struct ComponentInput {
+    #[arg(long)]
+    base_manifest: PathBuf,
+    #[arg(long)]
+    base_signature: PathBuf,
+    #[arg(long)]
+    base_bundle: PathBuf,
+    /// Independently recorded SHA-256 of the current curated alpha baseline.
+    #[arg(long)]
+    expected_base_sha256: String,
+    #[command(flatten)]
+    candidate: ReleaseInput,
+    #[arg(long)]
+    bundle: PathBuf,
+    #[arg(long)]
+    image_role: String,
+    /// Exact OCI manifest digest (sha256:...).
+    #[arg(long)]
+    digest: String,
+}
+
+impl ComponentInput {
+    fn verify(&self) -> Result<(VerifiedManifest, VerifiedManifest), CliError> {
+        let policy = self.candidate.policy()?;
+        Ok((
+            read_verified(
+                &self.base_manifest,
+                &self.base_signature,
+                &policy,
+                Channel::Nightly,
+            )?,
+            read_verified(
+                &self.candidate.manifest,
+                &self.candidate.signature,
+                &policy,
+                Channel::Nightly,
+            )?,
+        ))
+    }
+
+    fn selection(&self) -> ComponentSelection<'_> {
+        ComponentSelection {
+            expected_base_sha256: &self.expected_base_sha256,
+            image_role: &self.image_role,
+            digest: &self.digest,
+        }
+    }
 }
 
 #[derive(Args)]
@@ -151,24 +227,8 @@ enum UpdateCommand {
     },
     /// Plan one reviewed development image override without changing a deployment.
     PlanComponent {
-        #[arg(long)]
-        base_manifest: PathBuf,
-        #[arg(long)]
-        base_signature: PathBuf,
-        #[arg(long)]
-        base_bundle: PathBuf,
-        /// Independently recorded SHA-256 of the current curated alpha baseline.
-        #[arg(long)]
-        expected_base_sha256: String,
         #[command(flatten)]
-        candidate: ReleaseInput,
-        #[arg(long)]
-        bundle: PathBuf,
-        #[arg(long)]
-        image_role: String,
-        /// Exact OCI manifest digest (sha256:...).
-        #[arg(long)]
-        digest: String,
+        input: ComponentInput,
         /// Reject if the regenerated plan differs from this previously reported SHA-256.
         #[arg(long)]
         expected_plan_sha256: Option<String>,
@@ -424,6 +484,9 @@ impl CliError {
             Self::Download(_) => ("update_download_failed", 9),
             Self::Baseline(BaselineError::InvalidTarget) => ("invalid_alpha_target", 6),
             Self::Baseline(BaselineError::Conflict) => ("alpha_baseline_conflict", 8),
+            Self::Baseline(BaselineError::RecoveryRequired) => ("recovery_required", 8),
+            Self::Baseline(BaselineError::NoRecovery) => ("no_update_recovery", 7),
+            Self::Baseline(BaselineError::RolledBack) => ("alpha_component_rolled_back", 9),
             Self::Baseline(_) => ("alpha_runtime_mismatch", 9),
             Self::Version | Self::Output => ("internal", 1),
         }
@@ -453,6 +516,31 @@ fn run(command: Command, output: Output, root: &std::path::Path) -> Result<(), C
             let (action, input) = match command {
                 AlphaCommand::Prepare(input) => (alpha::Action::Prepare, input),
                 AlphaCommand::Attest(input) => (alpha::Action::Attest, input),
+                AlphaCommand::PlanComponent(input) => {
+                    return run_alpha_component(root, output, input, component::Action::Plan);
+                }
+                AlphaCommand::ApplyComponent {
+                    input,
+                    expected_plan_sha256,
+                } => {
+                    return run_alpha_component(
+                        root,
+                        output,
+                        input,
+                        component::Action::Apply(&expected_plan_sha256),
+                    );
+                }
+                AlphaCommand::RecoverComponent {
+                    input,
+                    expected_plan_sha256,
+                } => {
+                    return run_alpha_component(
+                        root,
+                        output,
+                        input,
+                        component::Action::Recover(&expected_plan_sha256),
+                    );
+                }
             };
             let config = DeploymentConfig::load(root)?;
             let manifest = input.release.verify(Channel::Nightly)?;
@@ -655,37 +743,18 @@ fn run(command: Command, output: Output, root: &std::path::Path) -> Result<(), C
         Command::Update {
             command:
                 UpdateCommand::PlanComponent {
-                    base_manifest,
-                    base_signature,
-                    base_bundle,
-                    expected_base_sha256,
-                    candidate,
-                    bundle,
-                    image_role,
-                    digest,
+                    input,
                     expected_plan_sha256,
                 },
         } => {
             let config = DeploymentConfig::load(root)?;
-            let policy = candidate.policy()?;
-            let base = read_verified(base_manifest, base_signature, &policy, Channel::Nightly)?;
-            let candidate = read_verified(
-                candidate.manifest,
-                candidate.signature,
-                &policy,
-                Channel::Nightly,
-            )?;
-            let selection = ComponentSelection {
-                expected_base_sha256: &expected_base_sha256,
-                image_role: &image_role,
-                digest: &digest,
-            };
+            let (base, candidate) = input.verify()?;
             let result = update::plan_component(
                 &config,
                 root,
-                (&base, &base_bundle),
-                (&candidate, &bundle),
-                &selection,
+                (&base, &input.base_bundle),
+                (&candidate, &input.bundle),
+                &input.selection(),
                 &client_version()?,
             )?;
             if expected_plan_sha256.is_some_and(|expected| expected != result.plan_sha256) {
@@ -695,7 +764,8 @@ fn run(command: Command, output: Output, root: &std::path::Path) -> Result<(), C
                 output,
                 &result,
                 format_args!(
-                    "Development override for {image_role}: {} changed image(s); plan SHA-256 {}",
+                    "Development override for {}: {} changed image(s); plan SHA-256 {}",
+                    input.image_role,
                     result.plan.changed_image_count(),
                     result.plan_sha256,
                 ),
@@ -936,9 +1006,53 @@ fn client_version() -> Result<Version, CliError> {
     Version::parse(VERSION).map_err(|_| CliError::Version)
 }
 
+fn run_alpha_component(
+    root: &std::path::Path,
+    output: Output,
+    input: AlphaComponentInput,
+    action: component::Action<'_>,
+) -> Result<(), CliError> {
+    let config = DeploymentConfig::load(root)?;
+    if config.profile() != Profile::Development || config.channel() != Channel::Nightly {
+        return Err(BaselineError::InvalidTarget.into());
+    }
+    let (base, candidate) = input.component.verify()?;
+    let result = component::execute(
+        root,
+        component::ComponentInputs {
+            base: alpha::Inputs {
+                project: &input.project,
+                manifest: &base,
+                bundle: &input.component.base_bundle,
+                operator_config: input.operator_config.as_deref(),
+                client_version: &client_version()?,
+            },
+            candidate: &candidate,
+            candidate_bundle: &input.component.bundle,
+            selection: input.component.selection(),
+        },
+        action,
+    )?;
+    let message = match &result {
+        component::Outcome::Plan {
+            plan_sha256,
+            pull_required,
+            ..
+        } => {
+            format!("Fixture component plan SHA-256 {plan_sha256} (pull required: {pull_required})")
+        }
+        component::Outcome::NoChange => {
+            "The approved fixture digest is already installed".to_owned()
+        }
+        component::Outcome::Applied => "Applied and verified the fixture override".to_owned(),
+        component::Outcome::Recovered => "Verified the restored fixture digest".to_owned(),
+    };
+    write_result(output, &result, format_args!("{message}"))
+}
+
 fn read_verified(
-    manifest: PathBuf,
-    signature: PathBuf,
+    manifest: impl AsRef<std::path::Path>,
+    signature: impl AsRef<std::path::Path>,
     policy: &TrustPolicy,
     channel: Channel,
 ) -> Result<VerifiedManifest, CliError> {

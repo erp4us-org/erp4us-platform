@@ -7,7 +7,10 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{Architecture, Channel, Compose, Inventory, Manifest, ReleaseError, VerifiedManifest};
+use super::{
+    Architecture, Channel, Compose, FixtureBaseline, Inventory, Manifest, ReleaseError,
+    VerifiedManifest,
+};
 use crate::release::{Migration, lower_hex};
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -94,6 +97,40 @@ impl ComponentPlan {
         let bytes = serde_json::to_vec(&(deployment_id, self))
             .map_err(|_| ReleaseError::InvalidBundle("component plan encoding"))?;
         Ok(hex::encode(Sha256::digest(bytes)))
+    }
+
+    pub(crate) fn fixture_change(
+        &self,
+        fixture: &FixtureBaseline,
+    ) -> Result<Option<(&str, &str, &str)>, ReleaseError> {
+        let Some(service) = self.recreate_services.first() else {
+            return Ok(None);
+        };
+        if self.recreate_services.len() != 1
+            || self.affected_services != self.recreate_services
+            || !fixture
+                .services
+                .get(service)
+                .is_some_and(|binding| binding.selective_update)
+        {
+            return Err(ReleaseError::IncompatibleComponent(
+                "fixture updates require one healthy leaf service with no writable mounts",
+            ));
+        }
+        let reference = self
+            .changed_images
+            .first()
+            .ok_or(ReleaseError::InvalidBundle("component image"))?;
+        if !reference
+            .split_once('/')
+            .and_then(|(registry, _)| registry.strip_prefix("127.0.0.1:"))
+            .is_some_and(|port| port.parse::<u16>().is_ok_and(|value| value != 0))
+        {
+            return Err(ReleaseError::IncompatibleComponent(
+                "the changed fixture image must come from a disposable loopback registry",
+            ));
+        }
+        Ok(Some((service, &self.selected_role, reference)))
     }
 }
 

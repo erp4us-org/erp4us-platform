@@ -23,6 +23,8 @@ use crate::{
     release::{Channel, FixtureBaseline, FixtureState, ReleaseError, VerifiedManifest},
 };
 
+pub mod component;
+
 const INTENT: &str = "alpha.intent.json";
 const BASELINE: &str = "alpha.installed.json";
 const SNAPSHOT: &str = "alpha.compose.json";
@@ -57,9 +59,16 @@ pub enum BaselineError {
     Conflict,
     #[error("the fixture project is not ready or does not match the prepared Compose model")]
     RuntimeMismatch,
+    #[error("a fixture component operation is incomplete; use alpha recover-component")]
+    RecoveryRequired,
+    #[error("no interrupted fixture component operation was recorded")]
+    NoRecovery,
+    #[error("the fixture update failed; the verified previous digest was restored")]
+    RolledBack,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Intent {
     schema_version: u32,
     deployment_id: Uuid,
@@ -72,11 +81,41 @@ pub struct Intent {
     overrides: BTreeMap<String, String>,
 }
 
-#[derive(Serialize)]
+impl Intent {
+    fn new(
+        config: &DeploymentConfig,
+        inputs: &Inputs<'_>,
+        fixture: &FixtureBaseline,
+    ) -> Result<Self, BaselineError> {
+        Ok(Self {
+            schema_version: 1,
+            deployment_id: config.deployment_id(),
+            project: inputs.project.to_owned(),
+            daemon_id: daemon_id()?,
+            platform_version: inputs.manifest.summary().platform_version.clone(),
+            base_manifest_sha256: inputs.manifest.manifest_sha256().to_owned(),
+            compose_sha256: hex::encode(Sha256::digest(&fixture.snapshot)),
+            images: fixture.images.clone(),
+            overrides: BTreeMap::new(),
+        })
+    }
+}
+
+#[derive(Clone, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Installed {
     baseline: Intent,
     containers: BTreeMap<String, String>,
     image_ids: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    override_approval: Option<OverrideApproval>,
+}
+
+#[derive(Clone, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct OverrideApproval {
+    candidate_manifest_sha256: String,
+    plan_sha256: String,
 }
 
 #[derive(Serialize)]
@@ -111,6 +150,7 @@ pub fn baseline(
     }
     let root = DeploymentConfig::normalize_root(root).map_err(|_| InstallError::UnsafeInput)?;
     let _lock = lock_operations(&root)?;
+    component::ensure_no_recovery(&root)?;
     if let Some(path) = inputs.operator_config
         && read_private(path)?.is_none()
     {
@@ -130,17 +170,7 @@ pub fn baseline(
         name: inputs.project,
         snapshot: &snapshot,
     };
-    let intent = Intent {
-        schema_version: 1,
-        deployment_id: config.deployment_id(),
-        project: inputs.project.to_owned(),
-        daemon_id: daemon_id()?,
-        platform_version: inputs.manifest.summary().platform_version.clone(),
-        base_manifest_sha256: inputs.manifest.manifest_sha256().to_owned(),
-        compose_sha256: hex::encode(Sha256::digest(&fixture.snapshot)),
-        images: fixture.images.clone(),
-        overrides: BTreeMap::new(),
-    };
+    let intent = Intent::new(config, &inputs, &fixture)?;
     let existing = read_private(&root.join(INTENT))?;
     let intent_bytes = encode(&intent)?;
     if existing
@@ -184,6 +214,7 @@ pub fn baseline(
                 baseline: intent,
                 containers,
                 image_ids,
+                override_approval: None,
             };
             let bytes = encode(&installed)?;
             if committed.is_some_and(|previous| previous != bytes) {
@@ -217,6 +248,23 @@ struct Project<'a> {
 }
 
 impl Project<'_> {
+    fn compose(&self) -> Command {
+        let mut command = local_docker();
+        command
+            .args([
+                "--host",
+                LOCAL_HOST,
+                "compose",
+                "--project-name",
+                self.name,
+                "--project-directory",
+            ])
+            .arg(self.root)
+            .args(["--env-file", "/dev/null", "--file"])
+            .arg(self.snapshot);
+        command
+    }
+
     fn container_ids(&self) -> Result<Vec<String>, BaselineError> {
         let output = docker(&[
             "container",
@@ -292,31 +340,59 @@ impl Project<'_> {
         format!("{}_{name}", self.name)
     }
 
+    fn model_hashes(&self) -> Result<Identities, BaselineError> {
+        let mut command = self.compose();
+        command.args(["config", "--hash=*"]);
+        capture(command)?
+            .lines()
+            .map(|line| {
+                line.split_once(' ')
+                    .map(|(name, hash)| (name.to_owned(), hash.to_owned()))
+                    .ok_or(BaselineError::RuntimeMismatch)
+            })
+            .collect()
+    }
+
+    fn containers(&self) -> Result<BTreeMap<String, ObservedContainer>, BaselineError> {
+        let ids = self.container_ids()?;
+        let mut containers = BTreeMap::new();
+        for id in &ids {
+            let container: Container = decode(&docker(&[
+                "container",
+                "inspect",
+                "--format",
+                CONTAINER_FIELDS,
+                id,
+            ])?)?;
+            if container.project != self.name
+                || container.directory != self.root
+                || container.one_off != "False"
+                || containers
+                    .insert(
+                        container.service.clone(),
+                        ObservedContainer {
+                            id: id.clone(),
+                            container,
+                        },
+                    )
+                    .is_some()
+            {
+                return Err(BaselineError::RuntimeMismatch);
+            }
+        }
+        if self.container_ids()? != ids {
+            return Err(BaselineError::RuntimeMismatch);
+        }
+        Ok(containers)
+    }
+
     fn observe(
         &self,
         fixture: &FixtureBaseline,
     ) -> Result<(Identities, Identities), BaselineError> {
-        let mut command = local_docker();
-        command
-            .args([
-                "--host",
-                LOCAL_HOST,
-                "compose",
-                "--project-name",
-                self.name,
-                "--project-directory",
-            ])
-            .arg(self.root)
-            .args(["--env-file", "/dev/null", "--file"])
-            .arg(self.snapshot)
-            .args(["config", "--hash=*"]);
-        let hashes = capture(command)?;
-        let hashes: BTreeMap<_, _> = hashes
-            .lines()
-            .map(|line| line.split_once(' ').ok_or(BaselineError::RuntimeMismatch))
-            .collect::<Result<_, _>>()?;
-        let ids = self.container_ids()?;
-        if ids.len() != fixture.services.len() || hashes.len() != fixture.services.len() {
+        let hashes = self.model_hashes()?;
+        let containers = self.containers()?;
+        if containers.len() != fixture.services.len() || hashes.len() != fixture.services.len() {
             return Err(BaselineError::RuntimeMismatch);
         }
         let image_ids = fixture
@@ -327,37 +403,31 @@ impl Project<'_> {
         for volume in &fixture.volumes {
             self.check_volume(volume)?;
         }
-        let mut containers = BTreeMap::new();
-        for id in &ids {
-            let container: Container = decode(&docker(&[
-                "container",
-                "inspect",
-                "--format",
-                CONTAINER_FIELDS,
-                id,
-            ])?)?;
-            let service = fixture
-                .services
-                .get(&container.service)
-                .ok_or(BaselineError::RuntimeMismatch)?;
-            if container.files != self.snapshot
-                || container.directory != self.root
-                || container.one_off != "False"
-                || hashes.get(container.service.as_str()).copied()
-                    != Some(container.config_hash.as_str())
-                || fixture.images.get(&service.role) != Some(&container.reference)
-                || image_ids.get(&service.role) != Some(&container.image_id)
-                || !container.matches_state(&service.expected_state)
-                || !self.matches_mounts(&container.mounts, &service.mounts)
-                || containers.insert(container.service, id.clone()).is_some()
-            {
-                return Err(BaselineError::RuntimeMismatch);
-            }
-        }
-        if self.container_ids()? != ids {
-            return Err(BaselineError::RuntimeMismatch);
-        }
+        let containers = containers
+            .into_iter()
+            .map(|(name, observed)| {
+                let service = fixture
+                    .services
+                    .get(&name)
+                    .ok_or(BaselineError::RuntimeMismatch)?;
+                let container = observed.container;
+                if !self.matches_model(&container, &hashes)
+                    || fixture.images.get(&service.role) != Some(&container.reference)
+                    || image_ids.get(&service.role) != Some(&container.image_id)
+                    || !container.matches_state(&service.expected_state)
+                    || !self.matches_mounts(&container.mounts, &service.mounts)
+                {
+                    return Err(BaselineError::RuntimeMismatch);
+                }
+                Ok((name, observed.id))
+            })
+            .collect::<Result<_, _>>()?;
         Ok((containers, image_ids))
+    }
+
+    fn matches_model(&self, container: &Container, hashes: &Identities) -> bool {
+        container.files == self.snapshot
+            && hashes.get(&container.service) == Some(&container.config_hash)
     }
 
     fn matches_mounts(
@@ -379,27 +449,33 @@ impl Project<'_> {
             })
     }
 
-    fn check_volume(&self, name: &str) -> Result<(), BaselineError> {
+    fn check_volume(&self, name: &str) -> Result<String, BaselineError> {
         let volume: Volume = decode(&docker(&[
             "volume",
             "inspect",
             "--format",
-            r#"[{{json .Driver}},{{json .Scope}},{{json (index .Labels "com.docker.compose.project")}},{{json (index .Labels "com.docker.compose.volume")}},{{json .Options}}]"#,
+            r#"[{{json .Driver}},{{json .Scope}},{{json (index .Labels "com.docker.compose.project")}},{{json (index .Labels "com.docker.compose.volume")}},{{json .Options}},{{json .CreatedAt}}]"#,
             &self.volume_name(name),
         ])?)?;
         if volume.driver != "local"
             || volume.scope != "local"
             || volume.project != self.name
             || volume.name != name
+            || volume.created_at.is_empty()
             || volume.options.is_some_and(|options| !options.is_empty())
         {
             return Err(BaselineError::RuntimeMismatch);
         }
-        Ok(())
+        Ok(volume.created_at)
     }
 }
 
 type Identities = BTreeMap<String, String>;
+
+struct ObservedContainer {
+    id: String,
+    container: Container,
+}
 
 #[derive(Deserialize)]
 struct Volume {
@@ -408,22 +484,26 @@ struct Volume {
     project: String,
     name: String,
     options: Option<BTreeMap<String, String>>,
+    created_at: String,
 }
 
 const CONTAINER_FIELDS: &str = concat!(
     r#"{"service":{{json (index .Config.Labels "com.docker.compose.service")}},"#,
+    r#""project":{{json (index .Config.Labels "com.docker.compose.project")}},"#,
     r#""files":{{json (index .Config.Labels "com.docker.compose.project.config_files")}},"#,
     r#""directory":{{json (index .Config.Labels "com.docker.compose.project.working_dir")}},"#,
     r#""config_hash":{{json (index .Config.Labels "com.docker.compose.config-hash")}},"#,
     r#""one_off":{{json (index .Config.Labels "com.docker.compose.oneoff")}},"#,
     r#""reference":{{json .Config.Image}},"image_id":{{json .Image}},"#,
     r#""status":{{json .State.Status}},"exit_code":{{json .State.ExitCode}},"#,
-    r#""health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}null{{end}},"mounts":{{json .Mounts}}}"#,
+    r#""health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}null{{end}},"mounts":{{json .Mounts}},"#,
+    r#""networks":{{json .NetworkSettings.Networks}}}"#,
 );
 
 #[derive(Deserialize)]
 struct Container {
     service: String,
+    project: String,
     files: PathBuf,
     directory: PathBuf,
     config_hash: String,
@@ -434,6 +514,13 @@ struct Container {
     exit_code: i32,
     health: Option<String>,
     mounts: Vec<Mount>,
+    networks: BTreeMap<String, NetworkAttachment>,
+}
+
+#[derive(Deserialize)]
+struct NetworkAttachment {
+    #[serde(rename = "NetworkID")]
+    id: String,
 }
 
 impl Container {
@@ -467,13 +554,19 @@ struct Mount {
 }
 
 fn inspect_image(reference: &str) -> Result<String, BaselineError> {
-    let (id, os, arch, digests): (String, String, String, Vec<String>) = decode(&docker(&[
-        "image",
-        "inspect",
-        "--format",
-        "[{{json .Id}},{{json .Os}},{{json .Architecture}},{{json .RepoDigests}}]",
-        reference,
-    ])?)?;
+    inspect_fixture_image(reference, false)
+}
+
+fn inspect_fixture_image(reference: &str, without_volumes: bool) -> Result<String, BaselineError> {
+    let (id, os, arch, digests, has_volumes): (String, String, String, Vec<String>, bool) = decode(
+        &docker(&[
+            "image",
+            "inspect",
+            "--format",
+            r#"[{{json .Id}},{{json .Os}},{{json .Architecture}},{{json .RepoDigests}},{{if index .Config "Volumes"}}true{{else}}false{{end}}]"#,
+            reference,
+        ])?,
+    )?;
     // Docker reports Docker Hub RepoDigests in familiar (unqualified) form.
     let familiar = reference
         .strip_prefix("docker.io/")
@@ -484,6 +577,7 @@ fn inspect_image(reference: &str) -> Result<String, BaselineError> {
             .iter()
             .any(|digest| digest == reference || Some(digest.as_str()) == familiar)
         || !id.strip_prefix("sha256:").is_some_and(full_id)
+        || (without_volumes && has_volumes)
     {
         return Err(BaselineError::RuntimeMismatch);
     }

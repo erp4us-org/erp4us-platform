@@ -31,10 +31,28 @@ pub(crate) struct FixtureBaseline {
     pub volumes: BTreeSet<String>,
 }
 
+impl FixtureBaseline {
+    pub(crate) fn override_snapshot(
+        &self,
+        service: &str,
+        reference: &str,
+    ) -> Result<Vec<u8>, ReleaseError> {
+        let invalid = ReleaseError::InvalidBundle("fixture override snapshot");
+        let mut model: Compose = serde_json::from_slice(&self.snapshot).map_err(|_| invalid)?;
+        model
+            .services
+            .get_mut(service)
+            .ok_or(ReleaseError::InvalidBundle("fixture override service"))?
+            .image = reference.to_owned();
+        model.snapshot()
+    }
+}
+
 pub(crate) struct FixtureService {
     pub role: String,
     pub expected_state: FixtureState,
     pub mounts: BTreeMap<String, (String, bool)>,
+    pub selective_update: bool,
 }
 
 pub(crate) enum FixtureState {
@@ -666,6 +684,11 @@ impl VerifiedManifest {
                 role.service.clone(),
                 FixtureService {
                     role: role.image_role.clone(),
+                    selective_update: matches!(expected_state, FixtureState::Healthy)
+                        && service.volumes.iter().all(|mount| {
+                            mount.read_only == Some(true)
+                                && mount.volume.as_ref().is_some_and(|options| options.nocopy)
+                        }),
                     expected_state,
                     mounts: service
                         .volumes
