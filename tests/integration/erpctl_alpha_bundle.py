@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import time
 from urllib.error import URLError
@@ -42,6 +43,7 @@ class Fixture:
         self.snapshot = work / "verified.compose.json"
         self.key, pin = new_key(work, "test.pem")
         self.trust = write_trust_policy(work / "policy.json", pin)
+        self.reader_role = "reader" if "reader" in references else "store"
         shutil.copyfile(cli, self.bundle / "erpctl")
         (self.bundle / "inventory.json").write_text(json.dumps({
             "schema_version": 1,
@@ -63,7 +65,7 @@ class Fixture:
                     "volumes": [volume],
                 },
                 "reader": {
-                    "image": references["store"], "platform": "linux/amd64",
+                    "image": references[self.reader_role], "platform": "linux/amd64",
                     "command": ["tail", "-f", "/dev/null"],
                     "depends_on": {"seed": {"condition": "service_completed_successfully"}},
                     "volumes": [volume],
@@ -100,7 +102,7 @@ class Fixture:
             "minimum_free_bytes": 64 * 1024 * 1024,
             "services": [
                 {"service": service, "image_role": role}
-                for service, role in (("seed", "store"), ("api", "api"), ("reader", "store"))
+                for service, role in (("seed", "store"), ("api", "api"), ("reader", self.reader_role))
             ],
         }
         if alter_binding is not None:
@@ -124,10 +126,10 @@ class Fixture:
         return evidence
 
 
-def producer(role, metadata, source=None):
+def producer(role, metadata, source=None, revision="1" * 40):
     return {
         "image_role": role, "source_repository": source or "github.com/example/platform",
-        "source_revision": os.environ["GITHUB_SHA"] if source else "1" * 40,
+        "source_revision": revision,
         "workflow": ".github/workflows/runtime-rehearsal.yml",
         "run_id": int(os.environ["GITHUB_RUN_ID"]) if source else 1,
         "run_attempt": int(os.environ["GITHUB_RUN_ATTEMPT"]) if source else 1,
@@ -565,37 +567,288 @@ def wait_http(url, expected, timeout=45):
     raise RuntimeError("loopback fixture readiness deadline exceeded")
 
 
-def produce_images(work, address, docker):
+def wait_command(command, *args, expected):
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        result = command(*args, check=False, timeout=5)
+        if result.returncode == 0 and result.stdout == expected:
+            return
+        time.sleep(0.25)
+    raise AssertionError(f"fixture readiness deadline exceeded: {args}")
+
+
+def sign_component(base, work, reference, *, role="reader", migration="none"):
+    work.mkdir()
+    refs = {image["service"]: f'{image["repository"]}@{image["digest"]}'
+            for image in base.document["images"]}
+    refs[role] = reference
+    records = json.loads((base.bundle / "inventory.json").read_text())["images"]
+    for record in records:
+        record.update(image=refs[record["image_role"]], evidence={
+            "kind": "candidate", "provenance_sha256": "1" * 64, "sbom_sha256": "2" * 64,
+            "scan_sha256": "3" * 64, "run_sha256": "4" * 64,
+        })
+    target = Fixture(work, base.verify_args[0], refs, records)
+    target.key = base.key
+    target.document = deepcopy(base.document)
+    target.document["platform_version"] = "0.1.0-alpha.2"
+    for image in target.document["images"]:
+        if image["service"] == role:
+            image.update(repository=reference.split("@")[0], digest=reference.split("@")[1])
+    inventory = target.bundle / "inventory.json"
+    inventory.write_text(json.dumps({"schema_version": 2, "images": records, "review_sha256": "5" * 64}))
+    target.model = deepcopy(base.model)
+    for name in (("seed", "reader") if role == "store" and base.reader_role == "store" else (role,)):
+        target.model["services"][name]["image"] = reference
+
+    def binding(document):
+        runtime_binding(document)
+        document["development_override"] = {
+            "base_manifest_sha256": digest(base.manifest), "image_role": role, "migration": migration,
+        }
+
+    target.sign(alter_binding=binding)
+    return target
+
+
+def component_command(base, target, root, project, reference, role="reader"):
+    def args(action, approval=None):
+        command = (
+            base.verify_args[0], "--root", root, "--output", "json", "alpha", action,
+            "--base-manifest", base.manifest, "--base-signature", base.statement,
+            "--base-bundle", base.bundle, "--expected-base-sha256", digest(base.manifest),
+            "--manifest", target.manifest, "--signature", target.statement, "--bundle", target.bundle,
+            *base.trust, "--project", project, "--operator-config", base.work / "operator.json",
+            "--image-role", role, "--digest", reference.split("@")[1],
+        )
+        return command if approval is None else (*command, "--expected-plan-sha256", approval)
+    return args
+
+
+def component_call(args, env, action, approval=None, *, denied=None):
+    result = run(args(action, approval), env=env, check=False)
+    if denied:
+        assert result.returncode != 0 and not result.stdout
+        assert json.loads(result.stderr)["code"] == denied, result.stderr.decode()
+        return None
+    assert result.returncode == 0, result.stderr.decode()
+    return json.loads(result.stdout)
+
+
+def interruption_adapter(work, env):
+    """Pause only after the actual Compose mutation, leaving its inherited lock open."""
+    bin_dir = work / "bin"
+    bin_dir.mkdir()
+    path = bin_dir / "docker"
+    ready = work / "compose-finished"
+    resume = work / "compose-release"
+    pulls = work / "pulls"
+    real_docker = shutil.which("docker", path=env["PATH"])
+    assert real_docker
+    path.write_text(f"""#!{sys.executable}
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+args = sys.argv[1:]
+if "image" in args and "pull" in args:
+    with open({str(pulls)!r}, "a") as log:
+        print(args[-1], file=log)
+if "up" in args and "--force-recreate" in args:
+    subprocess.run([{real_docker!r}, *args], check=True)
+    Path({str(ready)!r}).touch()
+    until = time.monotonic() + 20
+    while not Path({str(resume)!r}).exists() and time.monotonic() < until:
+        time.sleep(0.05)
+else:
+    os.execv({real_docker!r}, [{real_docker!r}, *args])
+""")
+    path.chmod(0o700)
+    return {**env, "PATH": f"{bin_dir}:{env['PATH']}"}, ready, resume, pulls
+
+
+def assert_noop(base, work, root, project, env, reference, role):
+    committed = root / "alpha.installed.json"
+    initial = committed.read_bytes()
+    candidate = sign_component(base, work / "noop", reference, role=role)
+    command = component_command(base, candidate, root, project, reference, role)
+    plan = component_call(command, env, "plan-component")
+    assert not plan["pull_required"] and plan["plan"]["changed_images"] == []
+    assert component_call(command, env, "apply-component", plan["plan_sha256"]) == {"action": "no_change"}
+    assert committed.read_bytes() == initial and not (root / "alpha.component.incomplete.json").exists()
+
+
+def component_rehearsal(work, base, refs, configs, docker, env, project, root, foreign, compose, installed):
+    committed = root / "alpha.installed.json"
+    journal = root / "alpha.component.incomplete.json"
+    volume = f"{project}_fixture-data"
+    volume_before = docker("volume", "inspect", volume).stdout
+    initial = committed.read_bytes()
+
+    def assert_runtime(reader, image):
+        assert docker("volume", "inspect", volume).stdout == volume_before
+        assert compose("ps", "--quiet", "api").stdout.decode().strip() == installed["containers"]["api"]
+        assert compose("ps", "--all", "--quiet", "seed").stdout.decode().strip() == installed["containers"]["seed"]
+        assert compose("exec", "-T", "api", "wget", "-qO-", "http://127.0.0.1:8080/").stdout == b"alpha-fixture\n"
+        assert compose("exec", "-T", "api", "wget", "-qO-", "http://reader:8080/").stdout == reader
+        reader_id = compose("ps", "--quiet", "reader").stdout.decode().strip()
+        observed = docker("container", "inspect", "--format", "{{.Config.Image}} {{.Image}}", reader_id)
+        assert observed.stdout.decode().strip() == f"{refs[image]} {configs[image]}"
+        return reader_id
+
+    def command(name, *, image=None, role="reader", migration="none"):
+        reference = refs[image or name]
+        candidate = sign_component(base, work / name, reference, role=role, migration=migration)
+        return component_command(base, candidate, root, project, reference, role), candidate
+
+    assert_noop(base, work, root, project, env, refs["reader"], "reader")
+    assert assert_runtime(b"reader-base\n", "reader") == installed["containers"]["reader"]
+    following, candidate = command("next")
+    migration, _ = command("migration", image="next", migration="backup_required")
+    dependency, _ = command("dependency", image="next", role="api")
+    component_call(migration, env, "apply-component", "0" * 64, denied="incompatible_component")
+    component_call(dependency, env, "apply-component", "0" * 64, denied="incompatible_component")
+    plan = component_call(following, env, "plan-component")
+    approval = plan["plan_sha256"]
+    assert plan["pull_required"] and plan["plan"]["affected_services"] == ["reader"]
+    component_call(following, env, "apply-component", "0" * 64, denied="stale_component_plan")
+    component_call(component_command(base, candidate, foreign, project, refs["next"]),
+                   env, "apply-component", approval, denied="alpha_baseline_conflict")
+    component_call(component_command(base, candidate, root, project + "-foreign", refs["next"]),
+                   env, "apply-component", approval, denied="alpha_baseline_conflict")
+    product = work / "product"
+    run((base.verify_args[0], "--root", product, "init", "--profile", "production"), env=env)
+    component_call(component_command(base, candidate, product, project, refs["next"]),
+                   env, "apply-component", approval, denied="invalid_alpha_target")
+    contents = (candidate.bundle / "compose.json").read_bytes()
+    (candidate.bundle / "compose.json").write_bytes(contents + b"\n")
+    component_call(following, env, "apply-component", approval, denied="bundle_digest_mismatch")
+    (candidate.bundle / "compose.json").write_bytes(contents)
+    compose("stop", "reader")
+    component_call(following, env, "apply-component", approval, denied="alpha_runtime_mismatch")
+    compose("start", "reader")
+    wait_command(docker, "inspect", "--format", "{{.State.Health.Status}}",
+                 installed["containers"]["reader"], expected=b"healthy\n")
+    assert committed.read_bytes() == initial and not journal.exists()
+    assert docker("image", "inspect", refs["next"], check=False).returncode != 0
+
+    adapted, ready, resume, pulls = interruption_adapter(work, env)
+    with subprocess.Popen(following("apply-component", approval), env=adapted,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) as process:
+        try:
+            deadline = time.monotonic() + 30
+            while not ready.exists() and process.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.05)
+            if not ready.exists():
+                if process.poll() is None:
+                    process.kill()
+                raise AssertionError(process.communicate(timeout=5)[1].decode())
+            process.kill()
+            process.wait(timeout=5)
+            assert journal.exists() and committed.read_bytes() == initial
+            component_call(following, env, "recover-component", approval, denied="operation_locked")
+        finally:
+            resume.touch()
+    # Wait until the orphaned, completed Compose invocation releases the inherited lock.
+    deadline = time.monotonic() + 5
+    with (root / "operation.lock").open() as lock:
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                assert time.monotonic() < deadline
+                time.sleep(0.05)
+    interrupted_id = assert_runtime(b"reader-updated\n", "next")
+    assert interrupted_id != installed["containers"]["reader"]
+    assert pulls.read_text().splitlines() == [refs["next"]]
+    component_call(following, env, "apply-component", approval, denied="recovery_required")
+    component_call(following, env, "recover-component", "0" * 64, denied="stale_component_plan")
+    compose("stop", "api")
+    component_call(following, env, "recover-component", approval, denied="recovery_required")
+    assert journal.exists() and committed.read_bytes() == initial
+    compose("start", "api")
+    wait_command(docker, "inspect", "--format", "{{.State.Health.Status}}",
+                 installed["containers"]["api"], expected=b"healthy\n")
+    assert component_call(following, env, "recover-component", approval) == {"action": "recovered"}
+    assert not journal.exists()
+    assert assert_runtime(b"reader-base\n", "reader") != interrupted_id
+    restored = json.loads(committed.read_bytes())
+    assert restored["baseline"] == installed["baseline"] and restored["image_ids"] == installed["image_ids"]
+    component_call(following, env, "apply-component", approval, denied="stale_component_plan")
+
+    broken, _ = command("broken")
+    failed_plan = component_call(broken, env, "plan-component")
+    assert failed_plan["pull_required"]
+    component_call(broken, adapted, "apply-component", failed_plan["plan_sha256"],
+                   denied="alpha_component_rolled_back")
+    assert not journal.exists()
+    restored_reader = assert_runtime(b"reader-base\n", "reader")
+    assert json.loads(committed.read_bytes())["containers"]["reader"] == restored_reader
+
+    warm_plan = component_call(following, env, "plan-component")
+    assert not warm_plan["pull_required"]
+    assert component_call(following, adapted, "apply-component", warm_plan["plan_sha256"]) == {"action": "applied"}
+    assert pulls.read_text().splitlines() == [refs["next"], refs["broken"]]
+    assert not journal.exists()
+    updated_reader = assert_runtime(b"reader-updated\n", "next")
+    effective = json.loads(committed.read_bytes())
+    assert effective["baseline"]["base_manifest_sha256"] == digest(base.manifest)
+    assert effective["baseline"]["overrides"] == {"reader": refs["next"]}
+    assert effective["baseline"]["images"] == {**installed["baseline"]["images"], "reader": refs["next"]}
+    assert effective["containers"] == {**installed["containers"], "reader": updated_reader}
+    assert effective["image_ids"] == {**installed["image_ids"], "reader": configs["next"]}
+    assert effective["override_approval"] == {
+        "candidate_manifest_sha256": digest(candidate.manifest), "plan_sha256": warm_plan["plan_sha256"],
+    }
+    assert updated_reader != restored_reader
+    component_call(following, env, "plan-component", denied="incompatible_component")
+    component_call(broken, env, "apply-component", failed_plan["plan_sha256"], denied="incompatible_component")
+    print("Selective fixture update: cold pull, no-op, interruption lock, fail-closed recovery, "
+          "failed readiness rollback, warm apply, reader HTTP change and untouched API/seed/volume passed.")
+
+
+def produce_images(work, address, docker, revision):
     references, producers, configs = {}, [], {}
-    for role in ("api", "store"):
-        tag = f"{address}/alpha-{role}:fixture"
-        metadata = work / f"{role}.metadata.json"
+    for build, role, content in (
+        ("api", "api", None), ("store", "store", None),
+        ("reader", "reader", "reader-base"), ("next", "reader", "reader-updated"),
+        ("broken", "reader", None),
+    ):
+        tag = f"{address}/alpha-{role}:{build}"
+        metadata = work / f"{build}.metadata.json"
         dockerfile = (
             f"FROM {BUSYBOX}\n"
-            f"LABEL org.opencontainers.image.revision={os.environ['GITHUB_SHA']}\n"
-            f"LABEL io.erp4us.fixture.role={role}\n"
+            f"LABEL org.opencontainers.image.revision={revision}\n"
+            f"LABEL io.erp4us.fixture.build={build}\n"
         )
+        if role == "reader":
+            dockerfile += "RUN mkdir /www\n"
+            if content:
+                dockerfile += f"RUN echo {content} > /www/index.html\n"
         docker("buildx", "build", "--load", "--platform=linux/amd64", "--provenance=false",
                "--metadata-file", metadata, "-t", tag, "-f", "-", work / "context",
                data=dockerfile.encode(), timeout=240)
         docker("push", tag)
-        request = Request(f"http://{address}/v2/alpha-{role}/manifests/fixture", headers={
+        request = Request(f"http://{address}/v2/alpha-{role}/manifests/{build}", headers={
             "Accept": "application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json",
         })
         with HTTP.open(request, timeout=10) as response:
             contents = response.read(1024 * 1024)
             manifest_digest = "sha256:" + hashlib.sha256(contents).hexdigest()
             assert response.headers["Docker-Content-Digest"] == manifest_digest
-        configs[role] = json.loads(contents)["config"]["digest"]
-        assert docker("image", "inspect", "-f", "{{.Id}}", tag).stdout.decode().strip() == configs[role]
-        references[role] = f"{address}/alpha-{role}@{manifest_digest}"
-        producers.append(producer(role, digest(metadata), f"github.com/{os.environ['GITHUB_REPOSITORY']}"))
+        configs[build] = json.loads(contents)["config"]["digest"]
+        assert docker("image", "inspect", "-f", "{{.Id}}", tag).stdout.decode().strip() == configs[build]
+        references[build] = f"{address}/alpha-{role}@{manifest_digest}"
+        producers.append(producer(build, digest(metadata), f"github.com/{os.environ['GITHUB_REPOSITORY']}", revision))
         docker("image", "rm", tag)
-        assert docker("image", "inspect", references[role], check=False).returncode != 0
+        assert docker("image", "inspect", references[build], check=False).returncode != 0
     return references, producers, configs
 
 
-def configure_runtime_fixture(fixture):
+def configure_runtime_fixture(fixture, reader_directory="/www"):
     fixture.model["services"]["seed"].update(
         entrypoint=["sh", "-ec"],
         command=["printenv FIXTURE_TOKEN | grep -Eq '^[a-f0-9]{64}'; "
@@ -607,6 +860,11 @@ def configure_runtime_fixture(fixture):
         "interval": "1s", "timeout": "1s", "retries": 10,
     }
     fixture.model["services"]["reader"]["depends_on"]["api"] = {"condition": "service_healthy"}
+    if fixture.reader_role == "reader":
+        fixture.model["services"]["reader"].update(
+            command=["httpd", "-f", "-p", "8080", "-h", reader_directory],
+            healthcheck={**fixture.model["services"]["api"]["healthcheck"], "retries": 3},
+        )
     for service in ("api", "reader"):
         fixture.model["services"][service]["volumes"] = [
             {**fixture.model["services"][service]["volumes"][0],
@@ -621,16 +879,16 @@ def configure_runtime_fixture(fixture):
     return fixture.verify(operator=config, expected=expected)
 
 
-def baseline_rehearsal(work, fixture, docker, env, project, configs, *, host_probe=False):
+def baseline_rehearsal(work, fixture, docker, env, project, configs, *, host_probe=False, update=None):
     root = work / "deployment"
     cli = fixture.verify_args[0]
     run((cli, "--root", root, "init", "--profile", "development", "--channel", "nightly"), env=env)
     snapshot = root / "alpha.compose.json"
     committed = root / "alpha.installed.json"
 
-    def compose(*args):
+    def compose(*args, **kwargs):
         return docker("compose", "--env-file", "/dev/null", "--project-directory", root,
-                      "-p", project, "-f", snapshot, *args)
+                      "-p", project, "-f", snapshot, *args, **kwargs)
 
     def baseline(action, *, denied=None, target=root):
         result = run((
@@ -678,6 +936,10 @@ def baseline_rehearsal(work, fixture, docker, env, project, configs, *, host_pro
         if host_probe:
             wait_http(f"http://127.0.0.1:{PORT}/", b"alpha-fixture\n")
         assert compose("exec", "-T", "api", "wget", "-qO-", "http://127.0.0.1:8080/").stdout == b"alpha-fixture\n"
+        if fixture.reader_role == "reader":
+            expected = b"reader-base\n" if update else b"alpha-fixture\n"
+            wait_command(compose, "exec", "-T", "api", "wget", "-qO-", "http://reader:8080/",
+                         expected=expected)
         startup = time.monotonic() - start
         foreign = work / "foreign"
         run((cli, "--root", foreign, "init", "--profile", "development", "--channel", "nightly"), env=env)
@@ -692,6 +954,10 @@ def baseline_rehearsal(work, fixture, docker, env, project, configs, *, host_pro
         assert not committed.exists()
         assert (root / "alpha.intent.json").is_file()
         compose("start", "reader")
+        if fixture.reader_role == "reader":
+            wait_command(docker, "inspect", "--format", "{{.State.Health.Status}}",
+                         compose("ps", "--quiet", "reader").stdout.decode().strip(),
+                         expected=b"healthy\n")
 
         saved = snapshot.read_bytes()
         snapshot.write_bytes(saved + b"\n")
@@ -708,9 +974,23 @@ def baseline_rehearsal(work, fixture, docker, env, project, configs, *, host_pro
         assert committed.stat().st_mode & 0o777 == 0o600
         recorded = committed.read_bytes()
 
-        compose("up", "-d", "--no-deps", "--no-build", "--pull", "never", "--force-recreate", "reader")
-        baseline("attest", denied="alpha_baseline_conflict")
-        assert committed.read_bytes() == recorded
+        if update:
+            update(root, foreign, compose, installed)
+        else:
+            assert_noop(fixture, work, root, project, env, fixture.model["services"]["reader"]["image"], "reader")
+            absent = "127.0.0.1:1/alpha-reader@sha256:" + "f" * 64
+            candidate = sign_component(fixture, work / "absent", absent)
+            command = component_command(fixture, candidate, root, project, absent)
+            plan = component_call(command, env, "plan-component")
+            assert plan["pull_required"] and plan["plan"]["affected_services"] == ["reader"]
+            component_call(command, env, "apply-component", "0" * 64, denied="stale_component_plan")
+            assert committed.read_bytes() == recorded
+            compose("up", "-d", "--no-deps", "--no-build", "--pull", "never", "--force-recreate", "reader")
+            wait_command(docker, "inspect", "--format", "{{.State.Health.Status}}",
+                         compose("ps", "--quiet", "reader").stdout.decode().strip(),
+                         expected=b"healthy\n")
+            baseline("attest", denied="alpha_baseline_conflict")
+            assert committed.read_bytes() == recorded
         assert compose("exec", "-T", "api", "wget", "-qO-", "http://127.0.0.1:8080/").stdout == b"alpha-fixture\n"
         assert compose("ps", "--quiet", "api").stdout.decode().strip() == installed["containers"]["api"]
         compose("stop")
@@ -735,17 +1015,19 @@ def local_baseline(work, cli):
 
     docker("image", "pull", "--platform", "linux/amd64", BUSYBOX)
     image = docker("image", "inspect", "--format", "{{.Id}}", BUSYBOX).stdout.decode().strip()
-    refs = dict.fromkeys(("api", "store"), BUSYBOX)
+    refs = dict.fromkeys(("api", "store", "reader"), BUSYBOX)
     fixture = Fixture(work, cli, refs, [producer(role, "a" * 64) for role in refs])
-    configure_runtime_fixture(fixture)
+    configure_runtime_fixture(fixture, reader_directory="/data/www")
     baseline_rehearsal(work, fixture, docker, env, project, dict.fromkeys(refs, image))
 
 
 def live_rehearsal(work, cli):
     project = os.environ["COMPOSE_PROJECT_NAME"]
     assert re.fullmatch(r"[a-z0-9][a-z0-9-]*", project)
-    assert re.fullmatch(r"[0-9a-f]{40}", os.environ["GITHUB_SHA"])
     env = {key: value for key, value in os.environ.items() if not key.startswith("COMPOSE_")}
+    revision = run(("git", "-C", ROOT, "rev-parse", "HEAD"), env=env).stdout.decode().strip()
+    assert re.fullmatch(r"[0-9a-f]{40}", revision)
+    print(f"Fixture source commit: {revision}", flush=True)
     env["DOCKER_CONFIG"] = str(work / "docker")
     (work / "docker").mkdir()
     (work / "context").mkdir()
@@ -761,15 +1043,21 @@ def live_rehearsal(work, cli):
         address = docker("port", registry, "5000/tcp").stdout.decode().strip()
         assert re.fullmatch(r"127\.0\.0\.1:[0-9]+", address)
         wait_http(f"http://{address}/v2/", b"{}")
-        references, producers, configs = produce_images(work, address, docker)
-        fixture = Fixture(work, cli, references, producers)
-        fixture.document["git_commit"] = os.environ["GITHUB_SHA"]
+        references, producers, configs = produce_images(work, address, docker, revision)
+        base_roles = ("api", "store", "reader")
+        fixture = Fixture(work, cli, {role: references[role] for role in base_roles}, producers[:3])
+        fixture.document["git_commit"] = revision
         evidence = configure_runtime_fixture(fixture)
 
         store = docker("info", "--format", "{{.DockerRootDir}}").stdout.decode().strip()
         assert shutil.disk_usage(store).free >= evidence["minimum_free_bytes"]
 
-        baseline_rehearsal(work, fixture, docker, env, project, configs, host_probe=True)
+        def update(root, foreign, compose, installed):
+            component_rehearsal(work, fixture, references, configs, docker, env, project,
+                                root, foreign, compose, installed)
+
+        baseline_rehearsal(work, fixture, docker, env, project,
+                           {role: configs[role] for role in base_roles}, host_probe=True, update=update)
         engine = docker("version", "--format", "{{.Server.Version}}").stdout.decode().strip()
         compose_version = docker("compose", "version", "--short").stdout.decode().strip()
         print(f"Docker Engine {engine}; Compose {compose_version}")
