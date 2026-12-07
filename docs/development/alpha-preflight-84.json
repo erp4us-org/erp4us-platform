@@ -1,0 +1,302 @@
+{
+  "anonymous_ghcr_probes": {
+    "article-delivery": {
+      "docker_pull": "unauthorized",
+      "image": "ghcr.io/erp4us-org/erp4us-runtime-article-delivery@sha256:ab9be319884788bc6689e16a8c944c7064309887feb241ede20f87cae3d64013",
+      "manifest_http": 401,
+      "token_http": 401
+    },
+    "diagnostics": {
+      "docker_pull": "unauthorized",
+      "image": "ghcr.io/erp4us-org/erp4us-runtime-diagnostics@sha256:db996fb9dbf5eda8b04db4c5cf4354d67d92a21521e57d265d5c570c1f88f367",
+      "manifest_http": 401,
+      "token_http": 401
+    },
+    "inventory": {
+      "docker_pull": "unauthorized",
+      "image": "ghcr.io/erp4us-org/erp4us-runtime-inventory@sha256:1ec3fa3d420fe996458ec9321cfa80b9901cecf465c5b09280b8dc99d73a10d6",
+      "manifest_http": 401,
+      "token_http": 401
+    },
+    "manufacturing": {
+      "docker_pull": "unauthorized",
+      "image": "ghcr.io/erp4us-org/erp4us-runtime-manufacturing@sha256:e2711e098f159a710e28a6f5c25b43d4097513bc2ed0252fc84206cbf9b413a5",
+      "manifest_http": 401,
+      "token_http": 401
+    },
+    "master-data": {
+      "docker_pull": "unauthorized",
+      "image": "ghcr.io/erp4us-org/erp4us-runtime-master-data@sha256:b506017ffaaed30b545fd93ae50c922ab93c75ae50409bd485f1707253b5205e",
+      "manifest_http": 401,
+      "token_http": 401
+    },
+    "preview-identity": {
+      "docker_pull": "unauthorized",
+      "image": "ghcr.io/erp4us-org/preview-keycloak@sha256:6516ee25d7eb95cc6eaf222eace815333314d8f52ddae74fcbcaf7d6d1cd9520",
+      "manifest_http": 401,
+      "token_http": 401
+    },
+    "procurement": {
+      "docker_pull": "unauthorized",
+      "image": "ghcr.io/erp4us-org/erp4us-runtime-procurement@sha256:c88069ea58a5a8ece0eb3f02e90713614e519bf7aea0179cac80f6726c5881b3",
+      "manifest_http": 401,
+      "token_http": 401
+    },
+    "public-control": {
+      "image": "ghcr.io/oras-project/oras:latest",
+      "manifest_http": 401,
+      "manifest_with_anonymous_token_http": 200,
+      "token_http": 200
+    },
+    "registry": {
+      "docker_pull": "unauthorized",
+      "image": "ghcr.io/erp4us-org/erp4us-runtime-registry@sha256:c9d6859cf7e2ac461bc774e8ce54c78c9b56ed30c0f26d3aee64b0206de9c74b",
+      "manifest_http": 401,
+      "token_http": 401
+    },
+    "sales": {
+      "docker_pull": "unauthorized",
+      "image": "ghcr.io/erp4us-org/erp4us-runtime-sales@sha256:23bccef0570b0006fc27c811372dc11117a85dfd9ef5a2aad73b5a459aed98cd",
+      "manifest_http": 401,
+      "token_http": 401
+    },
+    "workspace-ui": {
+      "docker_pull": "unauthorized",
+      "image": "ghcr.io/erp4us-org/workspace-ui@sha256:f5fe531f0f86d236ccc2ecda95638d108a77450878db9699ed939f887e477196",
+      "manifest_http": 401,
+      "token_http": 401
+    }
+  },
+  "compatibility": {
+    "backend_revision": "21b1b57d5a4d6fa2bff66930161309b688ffc884",
+    "sdk_revision": "4a70a6cd851de3d85a718b986c188ae4adea794f",
+    "ui_backend_revision": "21b1b57d5a4d6fa2bff66930161309b688ffc884",
+    "ui_revision": "46f9655255306191cf1989b3cedf2d636c6c326b"
+  },
+  "disposition": "partial producer evidence only",
+  "excluded_optional_component": {
+    "config_digest": "sha256:a4a9a94f0934d909bf18db9d7f1c814921845992ec634022555cf2bc17ca8f6e",
+    "image": "ghcr.io/erp4us-org/erp4us-runtime-registry@sha256:c9d6859cf7e2ac461bc774e8ce54c78c9b56ed30c0f26d3aee64b0206de9c74b",
+    "kind": "registry_manifest",
+    "platform": "linux/amd64",
+    "provenance_sha256": "19c95929094272e10223d1c6e2d81247fb8ccff02c7d272017da50e3640987ce",
+    "publication_sha256": "f503184391d846f7ea3813432426055c508b40206cc0214f45bb28e9c90aede0",
+    "role": "registry",
+    "sbom_sha256": "dbaa1908e6ef7a9c065102417ea2693f6ef7aed872da33ab9c878c09b8e38224",
+    "scan_sha256": "7f807d0bd9a142ec6e231d534b171f9cb6cdb38674808e3d93933154feb256c8",
+    "service_version": "0.1.0"
+  },
+  "missing_producer_inputs": {
+    "mongo": "passing exact-image advisory gate",
+    "nats": "passing exact-image advisory gate and reviewed SBOM",
+    "preview-identity": "raw manifest, linked config, SBOM and raw exact-image scan"
+  },
+  "observed_at": "2026-12-07",
+  "preview_identity_owner_evidence": {
+    "attestations_response_sha256": "774dff1b103a252a82211aa38b4b70d5d24812f76fa5f85f0612cdef511c0a96",
+    "image": "ghcr.io/erp4us-org/preview-keycloak@sha256:6516ee25d7eb95cc6eaf222eace815333314d8f52ddae74fcbcaf7d6d1cd9520",
+    "owner_oidc_job": "https://github.com/erp4us-org/erp4us/actions/runs/47762610847/job/146441071034",
+    "publisher_attempt": "https://github.com/erp4us-org/erp4us/actions/runs/47141478750/attempts/1",
+    "source_revision": "014ce2eae7cfba52aae415027e45597f6591be14"
+  },
+  "producer_runs": [
+    {
+      "components": [
+        {
+          "config_digest": "sha256:bccaf4f35e67bf39ed60f7c602b202f0c8d48e299e145979676d410ae05b133a",
+          "image": "ghcr.io/erp4us-org/erp4us-runtime-article-delivery@sha256:ab9be319884788bc6689e16a8c944c7064309887feb241ede20f87cae3d64013",
+          "kind": "registry_manifest",
+          "platform": "linux/amd64",
+          "provenance_sha256": "2b5bd276679a2a64494cfed720b77bd5e12334d2cd2283898d02313cb5fb0eb8",
+          "publication_sha256": "f503184391d846f7ea3813432426055c508b40206cc0214f45bb28e9c90aede0",
+          "role": "article-delivery",
+          "sbom_sha256": "e2677f058031174dd4eddec96d830560b67a9323e837288a7d4dfbe57ed4b74b",
+          "scan_sha256": "b7622aca8ce803aebba88bb94ca7812a0c838ce1f893f336dc8d69721b903d79",
+          "service_version": "0.1.0"
+        },
+        {
+          "config_digest": "sha256:3faef7e8198a2d164df9e7be6d736037385e48c9c8f36217056851fb34d2160b",
+          "image": "ghcr.io/erp4us-org/erp4us-runtime-diagnostics@sha256:db996fb9dbf5eda8b04db4c5cf4354d67d92a21521e57d265d5c570c1f88f367",
+          "kind": "registry_manifest",
+          "platform": "linux/amd64",
+          "provenance_sha256": "403e221499cec5a85bbfc0417e455a93dac81b7f55c73685565aadf3dbb1f38d",
+          "publication_sha256": "f503184391d846f7ea3813432426055c508b40206cc0214f45bb28e9c90aede0",
+          "role": "diagnostics",
+          "sbom_sha256": "665a1840a7e35dfdc8c7fa4e5acca0ff683a5f38021c9e6174577f51fce84386",
+          "scan_sha256": "b5fa70c44d5e089c56aa734e4e4a317af1681a5bd7d7bafd645d84ddee3c15d7",
+          "service_version": "0.1.0"
+        },
+        {
+          "config_digest": "sha256:4c46566d85906c7df4b7a8903947da0a844c8fb1f7ee2a4f83acdb91db55f2de",
+          "image": "ghcr.io/erp4us-org/erp4us-runtime-inventory@sha256:1ec3fa3d420fe996458ec9321cfa80b9901cecf465c5b09280b8dc99d73a10d6",
+          "kind": "registry_manifest",
+          "platform": "linux/amd64",
+          "provenance_sha256": "590624bb8b307bc54a81668c6368f54402a0f9480746562a97ecbd8ffd6f88dc",
+          "publication_sha256": "f503184391d846f7ea3813432426055c508b40206cc0214f45bb28e9c90aede0",
+          "role": "inventory",
+          "sbom_sha256": "a81ecfb367808636ae6261f9a9a3f1022b956835728dacc2c0d92784bb357676",
+          "scan_sha256": "81bf2e3459a2ce3b386cd506382bcb01177b5e541221dd3946c631cb26704664",
+          "service_version": "0.1.0"
+        },
+        {
+          "config_digest": "sha256:75e65e3830011a4be0666778c7a5ddc7cf7e9bb41ccd9687c0605184c6deb91f",
+          "image": "ghcr.io/erp4us-org/erp4us-runtime-manufacturing@sha256:e2711e098f159a710e28a6f5c25b43d4097513bc2ed0252fc84206cbf9b413a5",
+          "kind": "registry_manifest",
+          "platform": "linux/amd64",
+          "provenance_sha256": "5fc82f06f75b8c532fdd83367d4ea20198e18d2e8c946f1e63a57689c80f07db",
+          "publication_sha256": "f503184391d846f7ea3813432426055c508b40206cc0214f45bb28e9c90aede0",
+          "role": "manufacturing",
+          "sbom_sha256": "cdf478074940bd04e273d8278dba401df8e78fa86c0d3c4fa95e3a21d8acea0f",
+          "scan_sha256": "93e6e948a22d7f85504b555749e36abf0d8211f095e29f2a2aed30403f70d5fd",
+          "service_version": "0.1.0"
+        },
+        {
+          "config_digest": "sha256:f59c426bb5bac599b70b8e8aba25a51048667b4194dd964871bb0700799ffe76",
+          "image": "ghcr.io/erp4us-org/erp4us-runtime-master-data@sha256:b506017ffaaed30b545fd93ae50c922ab93c75ae50409bd485f1707253b5205e",
+          "kind": "registry_manifest",
+          "platform": "linux/amd64",
+          "provenance_sha256": "7dd7b19528ad6db9abae789500dd737b6de2da34f351baf6566874a02cbdbba9",
+          "publication_sha256": "f503184391d846f7ea3813432426055c508b40206cc0214f45bb28e9c90aede0",
+          "role": "master-data",
+          "sbom_sha256": "d7fa2874a66a4db9c7d81595f2e323374e9ad9b829918aee9b530efc152caba4",
+          "scan_sha256": "15bbbeb3772b839ed1d9d7747d59e5c926232924400e155f06686e927d018cca",
+          "service_version": "0.2.0"
+        },
+        {
+          "config_digest": "sha256:aefd1c9a64f86b60fb0836e2e7ea427423d07c5bca4274332e2b158aa04f2c92",
+          "image": "ghcr.io/erp4us-org/erp4us-runtime-procurement@sha256:c88069ea58a5a8ece0eb3f02e90713614e519bf7aea0179cac80f6726c5881b3",
+          "kind": "registry_manifest",
+          "platform": "linux/amd64",
+          "provenance_sha256": "643e1cc6d0bcee0dd6cc584ffc9ca30b570e0c735af7022095454b63ca886bc8",
+          "publication_sha256": "f503184391d846f7ea3813432426055c508b40206cc0214f45bb28e9c90aede0",
+          "role": "procurement",
+          "sbom_sha256": "569e55ed57e774565ebad14be09074cd501c434890fe45d09bb2a4c265863c4a",
+          "scan_sha256": "c8547de7a808bf5e2720f4501883baf4c33cf0cdc0a1e4450bf58632882310d7",
+          "service_version": "0.1.0"
+        },
+        {
+          "config_digest": "sha256:8ec4d6bfe5ace0382a002ee563b72dc8bc4dfb0e00c8d8afcaf3b7b402f27458",
+          "image": "ghcr.io/erp4us-org/erp4us-runtime-sales@sha256:23bccef0570b0006fc27c811372dc11117a85dfd9ef5a2aad73b5a459aed98cd",
+          "kind": "registry_manifest",
+          "platform": "linux/amd64",
+          "provenance_sha256": "78daf08f7e2914bca1e3f3a74580ef2def050a0b3a7e97f7dca41a37ea7a6f5f",
+          "publication_sha256": "f503184391d846f7ea3813432426055c508b40206cc0214f45bb28e9c90aede0",
+          "role": "sales",
+          "sbom_sha256": "507ba9af1e9d7705f3e0cd9732c4350cd9c9f0ffa24c3b974ad80d31f92951aa",
+          "scan_sha256": "93ea44f550dfa420e133bb86292e8292f78022549a01154d38aa778669395c48",
+          "service_version": "0.1.0"
+        }
+      ],
+      "run_attempt": 1,
+      "run_id": 47748891517,
+      "run_sha256": "a33ea04a909e8fdc96102c273b749e996e1546414ee2de77fa9e7b0fc3c1a1c0",
+      "source_branch": "main",
+      "source_repository": "github.com/erp4us-org/erp4us",
+      "source_revision": "21b1b57d5a4d6fa2bff66930161309b688ffc884",
+      "workflow": ".github/workflows/ci.yml"
+    },
+    {
+      "components": [
+        {
+          "config_digest": "sha256:804433054f192e6f9b4f946faf0d890c81234c7d3d3e34e5e4d739aa8632cf7b",
+          "image": "ghcr.io/erp4us-org/workspace-ui@sha256:f5fe531f0f86d236ccc2ecda95638d108a77450878db9699ed939f887e477196",
+          "kind": "registry_manifest",
+          "platform": "linux/amd64",
+          "provenance_sha256": "a7c1274dfad9abae125e09d1aeb1d7bc104d0a498c241e69a0d8f0afad2eef58",
+          "publication_sha256": "3e2e38683ba031e4cc705d8e468fd7a6344c5d149f4c46ec6db06be91b1362f9",
+          "role": "workspace-ui",
+          "sbom_sha256": "6bfc029dcfacedaa92c16fde2d19109a6c996975f57dc67c49515c9f43e6e4b0",
+          "scan_sha256": "22382b6ce21d61662110dfc486ecabf9160f4f922682448b3ff8466e476b3be2",
+          "service_version": "0.1.0"
+        }
+      ],
+      "run_attempt": 1,
+      "run_id": 47755760779,
+      "run_sha256": "ed338e59d5fbcef24173644f3a86461a26aeafa051fa071a28b3df72f094b934",
+      "source_branch": "main",
+      "source_repository": "github.com/erp4us-org/erp4us-ui",
+      "source_revision": "46f9655255306191cf1989b3cedf2d636c6c326b",
+      "workflow": ".github/workflows/backend-compatibility.yml"
+    }
+  ],
+  "profile": "restricted-ai-off",
+  "promotion_runs": [
+    {
+      "run_attempt": 1,
+      "run_id": 47769038130,
+      "run_sha256": "09f54219a694f26374fba18907ada73ab5f0cd892ba16bf6e5d74084cee6abba",
+      "source_branch": "main",
+      "source_repository": "github.com/erp4us-org/erp4us",
+      "source_revision": "e9125cd1f0cc8a954e5404e45aa8009646fa2c8a",
+      "workflow": ".github/workflows/promote-backend-runtime.yml"
+    },
+    {
+      "run_attempt": 1,
+      "run_id": 47762110229,
+      "run_sha256": "5ddedbc2de0e6edd25d260a07e04eb0a593d9b9d95bf7487cae2481d990b7ac5",
+      "source_branch": "main",
+      "source_repository": "github.com/erp4us-org/erp4us-ui",
+      "source_revision": "6b5d5b53494f10e9122af8f69e6ce962cb2ba21d",
+      "workflow": ".github/workflows/promote-workspace-runtime.yml"
+    }
+  ],
+  "source_platform_checkout": "88f1c4f4e05012eed1e0a43467769ecd560374db",
+  "static_inputs": {
+    "infrastructure/compose/article-nats.conf": "3623091a02d3523a1182d17d730a4f0c62c6be24cd763691aedc388471c12e7d",
+    "infrastructure/compose/init-inventory-db.sh": "0824f32572220467af22c26ec89dba6466d161f35f2c0073c7b0079d4aaa40f9",
+    "infrastructure/compose/init-manufacturing-db.sh": "d7563d796355020ac50db5f16ee7da44a828eee1fbaeb60ccfbc38709761faeb",
+    "infrastructure/compose/init-master-data.sh": "6584483d4a0ca4d42d05253d8cba25fa2fe9e7486521c98255a3001e84e27cc1",
+    "infrastructure/compose/init-procurement-db.sh": "a89738f15c3e165e97aff712aff56558fbde7c39cee07513e18be1a86a35a74d",
+    "infrastructure/compose/init-receipts-db.sh": "3eed2a5d237a1d19fabf80d497b6723605690dab8a8ca49cd6e6b51138e90e25",
+    "infrastructure/compose/init-replica-set.sh": "003d1307836550e7bd59c9dda2ec9cfdaa594616271e2bc5675edd38530f3f99",
+    "infrastructure/compose/init-sales-db.sh": "e5b9221315f72167306bf726b979ae9389037bb4c79c0b70fd3e6c364ac94401",
+    "infrastructure/compose/start-mongo.sh": "7cd03c5c246499f1ab5f89b93d62e0125801be7aaa8098fc1d3335f5a2898033",
+    "scripts/preview-identity.py": "93c367073118730dbd60428b0682c44d3bd11e22e70ca4eb0f17fdaf0a956e15"
+  },
+  "ui_quality_run": {
+    "run_attempt": 1,
+    "run_id": 47755760567,
+    "run_sha256": "48f16565cb0c3f8ad99afd964914ef03362f878d562e6b780eb097f98fe55a19",
+    "source_branch": "main",
+    "source_repository": "github.com/erp4us-org/erp4us-ui",
+    "source_revision": "46f9655255306191cf1989b3cedf2d636c6c326b",
+    "workflow": ".github/workflows/ci.yml"
+  },
+  "upstream_failed_gate": {
+    "mongo": {
+      "compose_tag": "8.0.38",
+      "config_digest": "sha256:e5d4f450ea262f258d06f8e1acc476916f21577065d5e57e5f291cdb14a365f6",
+      "fixable_findings": {
+        "CRITICAL": 1,
+        "HIGH": 36
+      },
+      "image": "docker.io/library/mongo@sha256:d819ca7f8e564eb253ae6dc9cac330386c56e6919f3570a74c04f04679433117",
+      "pins": {
+        "attestation": "850c6479dcea1addbcdcb963dab1257331f2a06d7cea234b0818ee83a2005f0e",
+        "config": "e5d4f450ea262f258d06f8e1acc476916f21577065d5e57e5f291cdb14a365f6",
+        "index": "479e85ced54ffb8a40dade1dcde2da2a9ae858515b9415e9cc54bfb8f0575d01",
+        "manifest": "d819ca7f8e564eb253ae6dc9cac330386c56e6919f3570a74c04f04679433117",
+        "provenance": "c89f1c7849dec96ac4e4eaec36a10ae0db92164e757f210f6744de222d860e35",
+        "sbom": "7cf094450b022d0a28499bbc3c4e6170947604c45c8440135d880313bb9324df",
+        "scan": "9765b630cc26a41db148528a10f4c3404f67655560e8e20c186d67042412de80"
+      }
+    },
+    "nats": {
+      "compose_tag": "2.12.15-alpine",
+      "config_digest": "sha256:138f6ccc9fd034c76ac3cee7faed6c5fdb874fd333f477b91f52b4052f6669ce",
+      "fixable_findings": {
+        "CRITICAL": 0,
+        "HIGH": 23
+      },
+      "image": "docker.io/library/nats@sha256:e01e9f09c03f60a8ded4785444ec4c5b2fd18a773b8b874daeefeff559119316",
+      "pins": {
+        "attestation": "bd7b6b9d268b4f710ebfa82c87dc953c7483fde8345ab0ff74f19764617a96a0",
+        "config": "138f6ccc9fd034c76ac3cee7faed6c5fdb874fd333f477b91f52b4052f6669ce",
+        "index": "b270f5e2428354c0335612694d7dd2fb588148e567a5757fdff325ef9c9332e6",
+        "manifest": "e01e9f09c03f60a8ded4785444ec4c5b2fd18a773b8b874daeefeff559119316",
+        "provenance": "a2493cff6e6153d1620f84c697ae05d30c0d6069a662e8e799911a7f0e10ca33",
+        "scan": "76a14387ad850e2085f8bc346b312afb5e0fc638dee3b0f4f009d73975a3cac6"
+      }
+    }
+  }
+}
