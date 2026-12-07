@@ -5,6 +5,9 @@ BACKEND_ROLES = {
     "master-data", "procurement", "sales",
 }
 PRODUCT_ROLES = BACKEND_ROLES | {"workspace-ui", "preview-identity", "mongo", "nats"}
+RESTRICTED_DEVELOPMENT_ALPHA = "restricted-development-alpha"
+RESTRICTED_BROWSER_PROBE = "8b566e779d4a1366a001f362d3fe3d229601634f"
+STORE_ROLES = {"mongo", "nats"}
 STATIC_VOLUMES = {
     "mongo-bootstrap": ("init-master-data.sh",),
     "mongo-scripts": (

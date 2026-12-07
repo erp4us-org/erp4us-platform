@@ -19,7 +19,8 @@ import time
 from urllib.error import URLError
 from urllib.request import HTTPSHandler, ProxyHandler, build_opener
 
-from alpha_product import IDENTITY_SCRIPT, PRODUCT_ROLES, STATIC_INPUTS, STATIC_VOLUMES
+from alpha_product import (IDENTITY_SCRIPT, PRODUCT_ROLES, RESTRICTED_BROWSER_PROBE,
+                           RESTRICTED_DEVELOPMENT_ALPHA, STATIC_INPUTS, STATIC_VOLUMES)
 
 
 ISSUER = "https://127.0.0.1:9443/realms/erp4us-preview"
@@ -62,23 +63,35 @@ def prepare_inputs(args):
     config = args.work / "operator.json"
     config.write_text(json.dumps({"secrets": {slot: secrets.token_hex(32) for slot in slots}}))
     snapshot = args.work / "verified.compose.json"
-    verified = json.loads(command("erpctl bundle verification failed", [
+    verification = [
         args.erpctl, "release", "verify-bundle", "--manifest", args.manifest,
         "--signature", args.signature, "--trust-policy", args.trust_policy,
         "--trust-sha256", args.trust_sha256, "--bundle", args.bundle,
         "--operator-config", config, "--compose-output", snapshot, "--output", "json",
-    ]))
+    ]
+    if args.restricted_development_alpha:
+        verification.append("--restricted-development-alpha")
+    verified = json.loads(command("erpctl bundle verification failed", verification))
     manifest = json.loads(verified_bytes(args.manifest, verified["manifest_sha256"]))
     inventory = json.loads(verified_bytes(
         args.bundle / "inventory.json", manifest["alpha_bundle"]["inventory_sha256"]))
-    require(inventory["schema_version"] == 2, "product rehearsal requires candidate evidence")
-    review = json.loads(verified_bytes(args.bundle / "review.json", inventory["review_sha256"]))
-    product = review["product"]
-    require(review["schema_version"] == 2 and product["profile"] == "restricted-ai-off"
-            and all(manifest.get(key) == value for key, value in product["release"].items()),
-            "product profile or reviewed release mismatch")
-    components = {component["role"]: component for run in review["runs"]
-                  for component in run["components"]}
+    if args.restricted_development_alpha:
+        require(inventory["profile"] == RESTRICTED_DEVELOPMENT_ALPHA, "restricted development inventory")
+        product = json.loads(verified_bytes(
+            args.bundle / "rehearsal.json", inventory["rehearsal_sha256"]))
+        require(product["profile"] == RESTRICTED_DEVELOPMENT_ALPHA, "restricted development profile")
+        components = product["components"]
+        ui_revision = product["ui_revision"]
+    else:
+        require(inventory["schema_version"] == 2, "product rehearsal requires candidate evidence")
+        review = json.loads(verified_bytes(args.bundle / "review.json", inventory["review_sha256"]))
+        product = review["product"]
+        require(review["schema_version"] == 2 and product["profile"] == "restricted-ai-off"
+                and all(manifest.get(key) == value for key, value in product["release"].items()),
+                "product profile or reviewed release mismatch")
+        components = {component["role"]: component for run in review["runs"]
+                      for component in run["components"]}
+        ui_revision = product["compatibility"]["ui_revision"]
     refs = {image["service"]: f'{image["repository"]}@{image["digest"]}'
             for image in manifest["images"]}
     require(refs.keys() == components.keys() == PRODUCT_ROLES
@@ -89,7 +102,7 @@ def prepare_inputs(args):
         target = args.work / name
         target.parent.mkdir(exist_ok=True, parents=True)
         target.write_bytes(verified_bytes(args.inputs / name, product["static_inputs"][name]))
-    return verified, snapshot, components, product
+    return verified, snapshot, components, product["profile"], ui_revision
 
 
 class Runtime:
@@ -119,11 +132,11 @@ class Runtime:
         identity = self.docker_run("cannot query Docker host", "info", "--format",
                                    "{{json .OSType}}\n{{json .Architecture}}\n{{json .DockerRootDir}}")
         os_type, arch, root = map(json.loads, identity.splitlines())
-        require(os_type == "linux" and arch in ("amd64", "x86_64")
-                and shutil.disk_usage(root).free >= minimum_free_bytes,
-                "Docker host platform or data-root space")
+        require(os_type == "linux" and arch in ("amd64", "x86_64"), "Docker host platform")
         require(not self.docker_run("cannot list daemon images", "image", "ls", "-aq"),
                 "cold rehearsal requires an empty image cache")
+        require(Path(root).is_dir() and shutil.disk_usage(root).free >= minimum_free_bytes,
+                "local Docker data root unavailable or insufficient free space")
         require(not any(self.project_resources(kind) for kind in ("container", "network", "volume")),
                 "rehearsal project already exists")
         self.compose_run("Compose validation failed", "config", "--quiet")
@@ -250,20 +263,24 @@ def start_identity(runtime, work, helper):
 
 
 def rehearse(args, evidence):
-    verified, snapshot, components, product = prepare_inputs(args)
+    verified, snapshot, components, profile, ui_revision = prepare_inputs(args)
     model = json.loads(verified_bytes(snapshot))
     runtime = Runtime(args.work, snapshot, args.project)
-    runtime.preflight(verified["minimum_free_bytes"])
     evidence.update(manifest_sha256=verified["manifest_sha256"],
                     images={role: component["image"] for role, component in components.items()},
-                    profile=product["profile"],
+                    profile=profile,
                     engine=runtime.docker_run("Docker version", "version", "--format",
                                               "{{.Server.Version}}").decode().strip(),
                     compose=runtime.compose_run("Compose version", "version", "--short").decode().strip())
+    runtime.preflight(verified["minimum_free_bytes"])
     started = time.monotonic()
     runtime.compose_run("cold product pull failed", "pull", timeout=900)
     evidence["cold_pull_seconds"] = round(time.monotonic() - started, 2)
     runtime.check_images(components)
+    if args.restricted_development_alpha:
+        closed = input("Close external egress for the disposable runtime and probe. Type 'isolated': ")
+        require(closed == "isolated", "runtime isolation not confirmed")
+        evidence["isolation_operator_confirmation"] = True
     try:
         started = time.monotonic()
         runtime.compose_run("product container creation failed", "create", "--no-build", "--pull", "never",
@@ -285,12 +302,16 @@ def rehearse(args, evidence):
             }, "UI served unexpected OIDC configuration")
         evidence["stack_start_seconds"] = round(time.monotonic() - started, 2)
         evidence["seed_jobs_and_container_readiness"] = "passed"
-        print("Stack ready. Run the signed revision's browser probe on the separate probe workstation.",
+        print("Stack ready. Run the pinned product browser suite on the separate probe workstation.",
               file=sys.stderr)
         print(f"Private synthetic identity directory: {args.work / '.erp4us-preview'}", file=sys.stderr)
-        confirmed = input("Enter the tested UI commit after all browser checks pass: ")
-        require(confirmed == product["compatibility"]["ui_revision"], "browser result not confirmed")
+        confirmed = input("Enter the tested UI commit after the full product browser suite passes: ")
+        require(confirmed == ui_revision, "product browser result not confirmed")
         evidence["browser_operator_confirmation"] = confirmed
+        if args.restricted_development_alpha:
+            probe = input("Enter the UI #98 probe commit after restricted browser acceptance passes: ")
+            require(probe == RESTRICTED_BROWSER_PROBE, "restricted browser result not confirmed")
+            evidence["restricted_probe_operator_confirmation"] = probe
         runtime.check_services(model)
         volumes = {name: runtime.volume(name) for name in model["volumes"]}
         runtime.compose_run("Compose stop failed", "stop", timeout=120)
@@ -313,6 +334,8 @@ def main():
     for name in ("erpctl", "manifest", "signature", "trust-policy", "bundle", "inputs", "work"):
         parser.add_argument(f"--{name}", type=Path, required=True)
     parser.add_argument("--trust-sha256", required=True)
+    parser.add_argument("--restricted-development-alpha", action="store_true",
+                        help="select the signed synthetic rehearsal profile; requires both browser probes")
     parser.add_argument("--project", default=os.environ.get("COMPOSE_PROJECT_NAME"))
     args = parser.parse_args()
     if (not args.erpctl.is_absolute() or not args.work.is_absolute()

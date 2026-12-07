@@ -14,6 +14,7 @@ use super::{
 };
 
 mod component;
+mod restricted_development;
 pub use component::{ComponentPlan, ComponentSelection};
 
 const DOCUMENT_LIMIT: u64 = 1024 * 1024;
@@ -65,6 +66,8 @@ pub(crate) enum FixtureState {
 #[serde(deny_unknown_fields)]
 pub(super) struct Binding {
     schema_version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    profile: Option<BundleProfile>,
     compose_sha256: String,
     erpctl_sha256: String,
     inventory_sha256: String,
@@ -72,6 +75,12 @@ pub(super) struct Binding {
     services: Vec<ServiceRole>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     development_override: Option<component::Compatibility>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum BundleProfile {
+    RestrictedDevelopmentAlpha,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -92,6 +101,11 @@ impl Binding {
         let version = &manifest.platform_version;
         if !matches!(self.schema_version, 1 | 2) {
             return Err(ReleaseError::UnsupportedSchema);
+        }
+        if self.profile.is_some()
+            && (self.schema_version != 2 || self.development_override.is_some())
+        {
+            return Err(ReleaseError::InvalidBundle("alpha_bundle profile"));
         }
         if manifest.channel != Channel::Nightly
             || (version.major, version.minor, version.patch) != (0, 1, 0)
@@ -632,6 +646,13 @@ fn read_operator_config(path: &Path) -> Result<OperatorConfig, ReleaseError> {
 }
 
 impl VerifiedManifest {
+    pub fn is_restricted_development_alpha(&self) -> bool {
+        self.manifest
+            .alpha_bundle
+            .as_ref()
+            .is_some_and(|binding| binding.profile.is_some())
+    }
+
     pub(crate) fn fixture_baseline(
         &self,
         directory: &Path,
@@ -753,6 +774,26 @@ impl VerifiedManifest {
         directory: &Path,
         client_version: &Version,
     ) -> Result<(Compose, Inventory), ReleaseError> {
+        if self.is_restricted_development_alpha() {
+            return Err(ReleaseError::InvalidBundle("restricted-development-alpha"));
+        }
+        let binding = self
+            .manifest
+            .alpha_bundle
+            .as_ref()
+            .ok_or(ReleaseError::BundleRequired)?;
+        let (compose, inventory) = self.read_alpha_inputs(directory, client_version)?;
+        let inventory: Inventory = serde_json::from_slice(&inventory)
+            .map_err(|_| ReleaseError::InvalidBundle("inventory.json"))?;
+        inventory.validate(&self.manifest, binding)?;
+        Ok((compose, inventory))
+    }
+
+    fn read_alpha_inputs(
+        &self,
+        directory: &Path,
+        client_version: &Version,
+    ) -> Result<(Compose, Vec<u8>), ReleaseError> {
         let manifest = &self.manifest;
         let binding = manifest
             .alpha_bundle
@@ -792,9 +833,6 @@ impl VerifiedManifest {
         }
         check_digest(digest, &binding.erpctl_sha256, "erpctl")?;
 
-        let inventory: Inventory = serde_json::from_slice(&inventory)
-            .map_err(|_| ReleaseError::InvalidBundle("inventory.json"))?;
-        inventory.validate(manifest, binding)?;
         let compose: Compose = serde_json::from_slice(&compose)
             .map_err(|_| ReleaseError::InvalidBundle("Compose JSON profile"))?;
         compose.validate(binding, manifest)?;

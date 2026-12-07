@@ -11,6 +11,10 @@ See [#94's partial product intake](product-intake-94.md) for the current
 producer and store evidence, and [#88's qualification record](demonstrator-qualification-88.md)
 for the operator boundary.
 
+For the separately signed, disposable official-store rehearsal, see
+[restricted development alpha (#99)](restricted-development-alpha.md).
+Its store risk review does not satisfy this guide's production candidate intake.
+
 ## Producer intake
 
 Start with the exact source combination in the [Platform scenario](../../scripts/rehearsal/scenario-v1.json): Backend `8a4e0c15dfb205e547fd6530769a40a1453aed0b`, UI `6cf37585e9379ed1472c4e923084235a9bc130ed` and Backend-locked SDK `4a70a6cd851de3d85a718b986c188ae4adea794f`. These pins establish source compatibility evidence. An owner may supply later reviewed revisions; qualify the resulting set together. The SDK is a build input, not a runtime image.

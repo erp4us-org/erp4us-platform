@@ -2,6 +2,7 @@
 """Assemble unsigned alpha inputs from a pinned, independently reviewed intake."""
 
 import argparse
+from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
@@ -10,10 +11,12 @@ import subprocess
 import sys
 import tempfile
 
-from alpha_product import BACKEND_ROLES, PRODUCT_ROLES, STATIC_INPUTS
+from alpha_product import (BACKEND_ROLES, PRODUCT_ROLES, RESTRICTED_DEVELOPMENT_ALPHA,
+                           STATIC_INPUTS, STORE_ROLES)
 
 
 PROFILE = Path(__file__).resolve().parents[1] / "infrastructure/alpha/restricted-compose.json"
+PUBLICATIONS = PROFILE.with_name("product-intake-94.json")
 HEX = r"[0-9a-f]{64}"
 PART = r"[a-z0-9]+"
 HOST_PART = rf"{PART}(?:-{PART})*"
@@ -259,23 +262,37 @@ def read_review(document, pin, evidence_dir, required_roles):
 
 
 def plan(review, pin, evidence_dir, erpctl, minimum_free_bytes):
+    profile, services, roles = compose_profile()
+    components, product = read_review(review, pin, evidence_dir, roles)
+    inventory = {
+        "schema_version": 2, "review_sha256": pin,
+        "images": [components[role][1] for role in sorted(roles)],
+    }
+    images = [components[role][0] for role in sorted(roles)]
+    bundle_files, manifest_inputs = bind_bundle(profile, services, images, inventory,
+                                               erpctl, minimum_free_bytes)
+    if product is None:
+        return {**bundle_files, "release-inputs.json": json_bytes(manifest_inputs)}
+    manifest = product_manifest(product["release"], manifest_inputs)
+    return {**bundle_files, "manifest.json": json_bytes(manifest), "review.json": review}
+
+
+def compose_profile():
     compose = json.loads(PROFILE.read_bytes(), object_pairs_hook=unique_object)
     services = [
         {"service": name, "image_role": service.pop("image_role")}
         for name, service in sorted(compose["services"].items())
     ]
-    roles = {service["image_role"] for service in services}
-    components, product = read_review(review, pin, evidence_dir, roles)
+    return compose, services, {service["image_role"] for service in services}
+
+
+def bind_bundle(compose, services, images, inventory, erpctl, minimum_free_bytes):
+    refs = {image["service"]: f'{image["repository"]}@{image["digest"]}' for image in images}
     for binding in services:
-        _, producer = components[binding["image_role"]]
-        compose["services"][binding["service"]]["image"] = producer["image"]
-    inventory = {
-        "schema_version": 2, "review_sha256": pin,
-        "images": [components[role][1] for role in sorted(roles)],
-    }
+        compose["services"][binding["service"]]["image"] = refs[binding["image_role"]]
     bundle_files = {"compose.json": json_bytes(compose), "inventory.json": json_bytes(inventory)}
     manifest_inputs = {
-        "images": [components[role][0] for role in sorted(roles)],
+        "images": images,
         "alpha_bundle": {
             "schema_version": 2, "minimum_free_bytes": minimum_free_bytes, "services": services,
             "erpctl_sha256": digest_file(erpctl),
@@ -283,19 +300,108 @@ def plan(review, pin, evidence_dir, erpctl, minimum_free_bytes):
             "inventory_sha256": hashlib.sha256(bundle_files["inventory.json"]).hexdigest(),
         },
     }
-    if product is None:
-        return {**bundle_files, "release-inputs.json": json_bytes(manifest_inputs)}
-    manifest = {
-        **product["release"], **manifest_inputs, "schema_version": 2, "channel": "nightly",
+    return bundle_files, manifest_inputs
+
+
+def product_manifest(release, manifest_inputs):
+    return {
+        **release, **manifest_inputs, "schema_version": 2, "channel": "nightly",
         "compatible_architectures": ["amd64"], "upgrade_paths": [],
     }
-    return {**bundle_files, "manifest.json": json_bytes(manifest), "review.json": review}
+
+
+def restricted_plan(document, pin, evidence, erpctl, minimum_free_bytes, release):
+    require(matches(HEX, pin) and hashlib.sha256(document).hexdigest() == pin, "risk review SHA-256")
+    review = json.loads(document, object_pairs_hook=unique_object)
+    fields(review, "profile", "stores")
+    require(review["profile"] == RESTRICTED_DEVELOPMENT_ALPHA, "restricted development profile")
+    fields(review["stores"], *STORE_ROLES)
+    fields(release, "platform_version", "git_commit", "created_at", "database_schemas",
+           "protocol_versions", "demo_dataset_version", "min_erpctl_version", "release_notes",
+           "published_service_versions")
+    versions = release.pop("published_service_versions")
+    fields(versions, *(PRODUCT_ROLES - STORE_ROLES))
+    require(valid_version(release["demo_dataset_version"]), "synthetic dataset version")
+
+    published = json.loads(read_document(PUBLICATIONS), object_pairs_hook=unique_object)
+    backend, ui = published["backend"], published["workspace"]
+    require(ui["backend_revision"] == backend["revision"], "published pair compatibility")
+    require(published["static_inputs"].keys() == STATIC_INPUTS, "published static inputs")
+    for path, digest in published["static_inputs"].items():
+        require(digest_file(evidence / "static" / path) == digest, "published static input digest")
+
+    components = {}
+    for role, pins in published["published"].items():
+        package = {"workspace-ui": "workspace-ui", "preview-identity": "preview-keycloak"}.get(
+            role, f"erp4us-runtime-{role}")
+        require(check_platform_manifest(evidence, pins["manifest"]) == pins["config"],
+                "published image config")
+        components[role] = {
+            "image": f"ghcr.io/erp4us-org/{package}@{pins['manifest']}",
+            "config_digest": pins["config"],
+        }
+
+    store_inventory = {}
+    for role, store in review["stores"].items():
+        fields(store, "image", "config_digest", "service_version", "scan_sha256",
+               "expires_at", "remediation")
+        ref = matches(rf"docker\.io/library/{role}@(sha256:{HEX})", store["image"])
+        require(ref and check_platform_manifest(evidence, ref[1]) == store["config_digest"],
+                "restricted store image config")
+        require(matches(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", store["expires_at"])
+                and datetime.fromisoformat(store["expires_at"]) > datetime.now(timezone.utc)
+                and matches(r"https://github\.com/erp4us-org/[a-z0-9-]+/issues/[1-9][0-9]*",
+                            store["remediation"]), "store risk expiry or remediation")
+        scan = evidence / f"{role}.json"
+        require(scan.is_file() and not scan.is_symlink(), "regular store scan file")
+        scan_bytes = read_document(scan)
+        require(matches(HEX, store["scan_sha256"])
+                and hashlib.sha256(scan_bytes).hexdigest() == store["scan_sha256"],
+                "reviewed store scan digest")
+        report = json.loads(scan_bytes, object_pairs_hook=unique_object)
+        config = registry_document(evidence, store["config_digest"])
+        require(report["ArtifactName"] == store["image"]
+                and report["Metadata"]["ImageID"] == store["config_digest"]
+                and report["Metadata"]["DiffIDs"] == config["rootfs"]["diff_ids"]
+                and report["Results"], "reviewed store scan subject")
+        components[role] = {key: store[key] for key in ("image", "config_digest")}
+        store_inventory[role] = {key: store[key] for key in (
+            "image", "scan_sha256", "expires_at", "remediation")}
+        versions[role] = store["service_version"]
+
+    compose, services, roles = compose_profile()
+    require(roles == components.keys() == PRODUCT_ROLES, "restricted deployment roles")
+    images = []
+    for role, component in sorted(components.items()):
+        repository, digest = component["image"].split("@")
+        require(valid_version(versions[role]), "restricted service version")
+        images.append({"service": role, "service_version": versions[role],
+                       "repository": repository, "digest": digest})
+    rehearsal = json_bytes({
+        "profile": RESTRICTED_DEVELOPMENT_ALPHA,
+        "components": components,
+        "static_inputs": published["static_inputs"],
+        "ui_revision": ui["revision"],
+        "backend_revision": backend["revision"],
+        "sdk_revision": backend["sdk_revision"],
+        "risk_review_sha256": pin,
+    })
+    inventory = {"profile": RESTRICTED_DEVELOPMENT_ALPHA, "stores": store_inventory,
+                 "rehearsal_sha256": hashlib.sha256(rehearsal).hexdigest()}
+    files, manifest_inputs = bind_bundle(compose, services, images, inventory,
+                                         erpctl, minimum_free_bytes)
+    manifest_inputs["alpha_bundle"]["profile"] = RESTRICTED_DEVELOPMENT_ALPHA
+    return {**files, "manifest.json": json_bytes(product_manifest(release, manifest_inputs)),
+            "rehearsal.json": rehearsal}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--review", type=Path, required=True)
     parser.add_argument("--review-sha256", required=True, help="independently obtained review pin")
+    parser.add_argument("--restricted-development-alpha", action="store_true",
+                        help="read a store risk review instead of production candidate intake")
+    parser.add_argument("--release", type=Path, help="release metadata for restricted development alpha")
     parser.add_argument("--evidence-dir", type=Path, required=True)
     parser.add_argument("--erpctl", type=Path, required=True)
     parser.add_argument("--verifier", type=Path, help="independently trusted erpctl for product manifest validation")
@@ -304,8 +410,16 @@ def main():
     args = parser.parse_args()
     try:
         require(positive_int(args.minimum_free_bytes, 64), "minimum free bytes")
-        documents = plan(read_document(args.review), args.review_sha256, args.evidence_dir,
-                          args.erpctl, args.minimum_free_bytes)
+        require(args.restricted_development_alpha == (args.release is not None),
+                "--release is specific to --restricted-development-alpha")
+        review = read_document(args.review)
+        if args.restricted_development_alpha:
+            release = json.loads(read_document(args.release), object_pairs_hook=unique_object)
+            documents = restricted_plan(review, args.review_sha256, args.evidence_dir,
+                                        args.erpctl, args.minimum_free_bytes, release)
+        else:
+            documents = plan(review, args.review_sha256, args.evidence_dir,
+                             args.erpctl, args.minimum_free_bytes)
         if "manifest.json" in documents:
             require(args.verifier is not None and args.verifier.is_absolute(),
                     "product intake requires an absolute --verifier path")
@@ -324,7 +438,7 @@ def main():
                 stream.write(data)
     except InvalidIntake as error:
         sys.exit(f"Invalid candidate intake: {error}")
-    except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
+    except (OSError, ValueError, KeyError, TypeError, RecursionError, subprocess.TimeoutExpired):
         sys.exit("Cannot read or write candidate intake documents")
 
 
