@@ -86,7 +86,8 @@ probe() {
   install -m 0600 -o "$PROBE_USER" "$cert" "$inputs/localhost.crt"
   ip netns exec "$PROBE_NS" curl -fsS --noproxy '*' --max-time 5 --cacert "$cert" \
     https://127.0.0.1:9443/realms/erp4us-preview/.well-known/openid-configuration > /dev/null
-  local -a browser=(ip netns exec "$PROBE_NS" runuser -u "$PROBE_USER" -- env -i
+  local -a browser=(ip netns exec "$PROBE_NS" setpriv --reuid "$PROBE_USER"
+    --regid "$(id -g "$PROBE_USER")" --clear-groups --no-new-privs env -i
     "PATH=$PATH" "HOME=$PROBE_ROOT" "PLAYWRIGHT_BROWSERS_PATH=$PROBE_ROOT/browsers" CI=1)
   cd -- "$checkout"
   if test "$mode" = product-probe; then
@@ -143,7 +144,9 @@ test "$(id -u "$PROBE_USER")" != 0
 test "$(git -c safe.directory="$root" -C "$root" rev-parse HEAD)" = "$reviewed_sha"
 test -z "$(git -c safe.directory="$root" -C "$root" status --porcelain --untracked-files=normal)"
 test ! -e "$result"
-for tool in docker dockerd ip jq socat runuser curl openssl node python3; do command -v "$tool" > /dev/null; done
+for tool in docker dockerd ip jq socat setpriv curl openssl node python3; do command -v "$tool" > /dev/null; done
+setpriv --reuid "$PROBE_USER" --regid "$(id -g "$PROBE_USER")" --clear-groups --no-new-privs \
+  test ! -w /var/run/docker.sock
 test -r "$PROBE_ROOT/product/node_modules/playwright/cli.js"
 test -r "$PROBE_ROOT/restricted/node_modules/playwright/cli.js"
 test ! -e "$PROBE_ROOT/.erp4us-preview"

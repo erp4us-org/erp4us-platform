@@ -113,7 +113,7 @@ ephemeral Linux amd64 VM, such as a standard GitHub-hosted runner. It is not
 invoked by a pull request or by the evidence job. The assigned agent sandbox
 has neither the tools nor permission to create the namespaces, so it cannot
 qualify this lane. On the dedicated VM, use a trusted kernel, Docker Engine
-and Compose, `ip`/network namespace support, `socat`, `runuser`, `curl`, `jq`,
+and Compose, `ip`/network namespace support, `socat`, `setpriv`, `curl`, `jq`,
 Python 3, OpenSSL and the pinned UI Node version. Do not mount repository
 secrets or host credential directories. Use a short private `$TMPDIR` so
 the Unix socket paths fit, a fresh explicit Compose project name and an
@@ -148,7 +148,9 @@ every pulled image again. The probe namespace has loopback only; two local
 Unix-socket relays forward only loopback UI and OIDC, without a routable link
 between namespaces. Runtime health and port observations use the signed model.
 
-The non-root browser process runs both the five pinned product tests and the
+The browser runs without supplemental groups or privilege escalation; preflight
+denies a probe identity that can write to the VM's Docker socket. It runs both
+the five pinned product tests and the
 UI #98 probe with synthetic identity material and a verified local certificate.
 It must record five passes without skips/retries and a passing restricted
 probe. The workflow retains only the sanitized result (including separate
