@@ -132,6 +132,41 @@ impl ComponentPlan {
         }
         Ok(Some((service, &self.selected_role, reference)))
     }
+
+    /// The signed bundle still targets the immutable base; compare its selected
+    /// image against the already authenticated and attested fixture revision.
+    pub(crate) fn against_fixture_override(&mut self, current: &Self) -> Result<(), ReleaseError> {
+        let incompatible = ReleaseError::IncompatibleComponent(
+            "sequential fixture updates require a new digest for the same leaf role",
+        );
+        if self.selected_role != current.selected_role {
+            return Err(incompatible);
+        }
+        let installed = current
+            .images
+            .get(&self.selected_role)
+            .ok_or(ReleaseError::InvalidBundle("installed component image"))?;
+        let candidate = self.changed_images.first().ok_or(incompatible)?;
+        if candidate == &installed.reference {
+            self.changed_images.clear();
+            self.missing_images.clear();
+            self.recreate_services.clear();
+            self.affected_services.clear();
+            self.images
+                .insert(self.selected_role.clone(), installed.clone());
+            self.overrides.clone_from(&current.overrides);
+        } else if installed
+            .reference
+            .split_once('@')
+            .map(|(_, digest)| digest)
+            == Some(self.selected_digest.as_str())
+        {
+            return Err(ReleaseError::IncompatibleComponent(
+                "the selected digest moved to another repository",
+            ));
+        }
+        Ok(())
+    }
 }
 
 impl VerifiedManifest {
