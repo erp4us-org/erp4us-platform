@@ -2,6 +2,9 @@
 
 The current build can initialize and inspect local deployment metadata, [validate release manifests](../specifications/platform-release-manifest.md), and install, back up and apply compatible signed upgrades to the loopback-only Master Data development stack. It does not install the complete business platform or reset data.
 
+For the restricted demonstrator's authenticated manufacturing restart, see
+[Local Diagnostics manufacturing restart adapter](diagnostics-restart-agent.md).
+
 ## Try a CI candidate without a checkout
 
 In the repository's Actions tab, open a successful **CI** run on `main` and download `erpctl-linux-amd64-candidate-<commit>` from **Artifacts**. Extract the downloaded ZIP, then run these commands from its contents on Linux amd64:

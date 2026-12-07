@@ -2,9 +2,8 @@
 
 use std::{
     collections::BTreeMap,
-    io::{Read, Seek},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
     time::Duration,
 };
 
@@ -15,8 +14,8 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use super::{
-    InstallError, LOCAL_HOST, ensure_operable, local_docker, lock_operations, put_fixed,
-    read_private, run_command_with_io,
+    InstallError, LOCAL_HOST, capture_command, ensure_operable, full_id, local_docker,
+    lock_operations, put_fixed, read_private, valid_project,
 };
 use crate::{
     config::{DeploymentConfig, Profile},
@@ -224,13 +223,6 @@ pub fn baseline(
             Ok(ResultState::Installed(installed))
         }
     }
-}
-
-fn valid_project(name: &str) -> bool {
-    let alphanumeric = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
-    name.len() <= 63
-        && name.bytes().next().is_some_and(alphanumeric)
-        && name.bytes().all(|byte| alphanumeric(byte) || byte == b'-')
 }
 
 fn encode(state: &impl Serialize) -> Result<Vec<u8>, InstallError> {
@@ -584,13 +576,6 @@ fn inspect_fixture_image(reference: &str, without_volumes: bool) -> Result<Strin
     Ok(id)
 }
 
-fn full_id(id: &str) -> bool {
-    id.len() == 64
-        && id
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-}
-
 fn daemon_id() -> Result<String, BaselineError> {
     let (identity, os, arch): (String, String, String) = decode(&docker(&[
         "info",
@@ -618,30 +603,14 @@ fn docker(args: &[&str]) -> Result<String, BaselineError> {
 }
 
 fn capture(command: Command) -> Result<String, BaselineError> {
-    let operation = "inspect alpha fixture on the local daemon";
-    let mut output = tempfile::tempfile().map_err(InstallError::from)?;
-    let stdout = output.try_clone().map_err(InstallError::from)?;
-    match run_command_with_io(
+    capture_command(
         command,
         Duration::from_secs(15),
-        Stdio::null(),
-        stdout.into(),
+        DOCUMENT_LIMIT as u64,
+        "inspect alpha fixture on the local daemon",
     )
-    .map_err(InstallError::from)?
-    {
-        Some(true) => {}
-        Some(false) => return Err(InstallError::Compose(operation).into()),
-        None => return Err(InstallError::Timeout(operation).into()),
-    }
-    output.rewind().map_err(InstallError::from)?;
-    let mut bytes = Vec::new();
-    output
-        .take(DOCUMENT_LIMIT as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(InstallError::from)?;
-    if bytes.len() > DOCUMENT_LIMIT {
-        return Err(BaselineError::RuntimeMismatch);
-    }
-    let text = std::str::from_utf8(&bytes).map_err(|_| BaselineError::RuntimeMismatch)?;
-    Ok(text.trim_end_matches('\n').to_owned())
+    .map_err(|error| match error {
+        InstallError::UnsafeInput => BaselineError::RuntimeMismatch,
+        error => error.into(),
+    })
 }

@@ -11,11 +11,10 @@ use std::{
 use super::{
     BASELINE, BaselineError, INTENT, Identities, Inputs, Installed, Intent, LOCAL_HOST,
     OverrideApproval, Project, SNAPSHOT, daemon_id, decode, docker, encode, full_id,
-    inspect_fixture_image, local_docker, lock_operations, put_fixed, read_private,
-    run_command_with_io, valid_project,
+    inspect_fixture_image, local_docker, lock_operations, put_fixed, read_private, valid_project,
 };
 use crate::{
-    compose::{InstallError, update::persist_state},
+    compose::{InstallError, run_command_with_io, update::persist_state},
     config::{DeploymentConfig, Profile},
     release::{
         Channel, ComponentPlan, ComponentSelection, FixtureBaseline, ReleaseError, VerifiedManifest,

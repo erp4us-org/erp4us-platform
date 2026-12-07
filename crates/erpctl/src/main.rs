@@ -79,6 +79,12 @@ enum Command {
     Stop,
     /// Stop and start the existing development stack without deleting data.
     Restart,
+    /// Serve or reconcile the local Diagnostics manufacturing restart adapter.
+    #[cfg(target_os = "linux")]
+    RestartAgent {
+        #[command(subcommand)]
+        command: RestartAgentCommand,
+    },
     /// Print the erpctl version.
     Version,
     /// Prepare or verify the installed baseline of an isolated nightly fixture.
@@ -100,6 +106,21 @@ enum Command {
     Backup {
         #[command(subcommand)]
         command: BackupCommand,
+    },
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Subcommand)]
+enum RestartAgentCommand {
+    /// Listen on a new Unix socket in an operator-owned runtime directory.
+    Serve {
+        #[arg(long)]
+        socket: PathBuf,
+    },
+    /// Verify the original container is healthy and release the recovery block.
+    Recover {
+        #[arg(long)]
+        operation_id: uuid::Uuid,
     },
 }
 
@@ -512,6 +533,21 @@ fn main() -> ExitCode {
 
 fn run(command: Command, output: Output, root: &std::path::Path) -> Result<(), CliError> {
     match command {
+        #[cfg(target_os = "linux")]
+        Command::RestartAgent { command } => match command {
+            RestartAgentCommand::Serve { socket } => {
+                compose::restart_agent::serve(root, &socket)?;
+                Ok(())
+            }
+            RestartAgentCommand::Recover { operation_id } => {
+                compose::restart_agent::recover(root, operation_id)?;
+                write_result(
+                    output,
+                    &serde_json::json!({"state": "reconciled"}),
+                    format_args!("Manufacturing recovery reconciled"),
+                )
+            }
+        },
         Command::Alpha { command } => {
             let (action, input) = match command {
                 AlphaCommand::Prepare(input) => (alpha::Action::Prepare, input),

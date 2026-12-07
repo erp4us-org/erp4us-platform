@@ -1,0 +1,33 @@
+x-fixture: &fixture
+  image: docker.io/library/python:3.13-slim-bookworm@sha256:1284ed9f6807edb3fb05db99bce501971395b964ea445bc6d19d4eb5712ffeb6
+  network_mode: none
+  stop_grace_period: 1s
+
+services:
+  manufacturing:
+    <<: *fixture
+    volumes:
+      - manufacturing-data:/data
+    command:
+      - python
+      - -c
+      - |
+        from pathlib import Path
+        from time import sleep
+        boots = Path("/data/boots")
+        boots.write_text(str(int(boots.read_text()) + 1) if boots.exists() else "1")
+        Path("/tmp/ready").unlink(missing_ok=True)
+        if not Path("/data/fail-next-start").exists():
+            Path("/tmp/ready").touch()
+        sleep(3600)
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/ready"]
+      interval: 250ms
+      timeout: 1s
+      retries: 2
+  unrelated:
+    <<: *fixture
+    command: ["sleep", "3600"]
+
+volumes:
+  manufacturing-data:
