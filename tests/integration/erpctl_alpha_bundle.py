@@ -3,6 +3,7 @@
 import argparse
 from copy import deepcopy
 from datetime import datetime, timezone
+import fcntl
 import hashlib
 import json
 import os
@@ -136,6 +137,172 @@ def producer(role, metadata, source=None):
 
 def runtime_binding(binding):
     binding["schema_version"] = 2
+
+
+def component_plan_checks(work, cli):
+    refs = {role: f"ghcr.io/example/{role}@sha256:{char * 64}"
+            for role, char in (("api", "a"), ("store", "b"))}
+    next_ref = "ghcr.io/example/api@sha256:" + "d" * 64
+    next_digest = next_ref.split("@")[1]
+    root = work / "deployment"
+    subprocess.run((cli, "--root", root, "init", "--profile", "development"),
+                   check=True, capture_output=True, timeout=20)
+    base_dir, target_dir = work / "base", work / "candidate"
+    base_dir.mkdir()
+    target_dir.mkdir()
+    base = Fixture(base_dir, cli, refs, [producer(role, "c" * 64) for role in refs])
+    target = Fixture(target_dir, cli, refs, [])
+    target.key = base.key
+    for fixture in (base, target):
+        (fixture.bundle / "erpctl").write_bytes(b"synthetic bundle binary")
+        fixture.model["services"]["ui"] = fixture.model["services"].pop("api")
+        # Planning checks signed slot names without any operator secrets.
+        fixture.model["services"]["ui"]["environment"] = {"UI_CONFIG": {"secret": "UI_CONFIG"}}
+        fixture.document["images"][0]["service"] = "ui"
+    inventory = base.bundle / "inventory.json"
+    doc = json.loads(inventory.read_text())
+    doc["images"][0]["image_role"] = "ui"
+    inventory.write_text(json.dumps(doc))
+
+    def binding_for_ui(binding):
+        runtime_binding(binding)
+        binding["services"][1] = {"service": "ui", "image_role": "ui"}
+
+    base.sign(alter_binding=binding_for_ui)
+
+    def sign_candidate(ref, *, migration="none", declare=True, reviewed=True,
+                       store_revision="1" * 40, protocol_change=False):
+        installed_ref = refs["store"]
+        records = [producer("ui", "c" * 64), producer("store", "c" * 64)]
+        if reviewed:
+            for record, reference in zip(records, (ref, installed_ref), strict=True):
+                record.update(image=reference, evidence={
+                    "kind": "candidate", "provenance_sha256": "1" * 64, "sbom_sha256": "2" * 64,
+                    "scan_sha256": "3" * 64, "run_sha256": "4" * 64,
+                })
+        records[0]["source_revision"] = "2" * 40
+        records[1]["source_revision"] = store_revision
+        candidate_inventory = {"schema_version": 2 if reviewed else 1, "images": records}
+        if reviewed:
+            candidate_inventory["review_sha256"] = "5" * 64
+        (target.bundle / "inventory.json").write_text(json.dumps(candidate_inventory))
+        target.document["images"][0].update(digest=ref.split("@")[1], service_version="0.2.0")
+        target.document["protocol_versions"] = deepcopy(base.document["protocol_versions"])
+        if protocol_change:
+            target.document["protocol_versions"][0]["version"] = "9.0.0"
+        model = deepcopy(target.model)
+        model["services"]["ui"]["image"] = ref
+
+        def bind(binding):
+            binding_for_ui(binding)
+            if declare:
+                binding["development_override"] = {
+                    "base_manifest_sha256": digest(base.manifest),
+                    "image_role": "ui", "migration": migration,
+                }
+
+        target.sign(model, alter_binding=bind)
+
+    def plan(digest_value=next_digest, *, denied=None, baseline=None, extra=()):
+        args = (
+            cli, "--root", root, "update", "plan-component", "--output", "json",
+            "--base-manifest", base.manifest, "--base-signature", base.statement,
+            "--base-bundle", base.bundle, "--expected-base-sha256", baseline or digest(base.manifest),
+            "--manifest", target.manifest, "--signature", target.statement,
+            "--bundle", target.bundle, *base.trust, "--image-role", "ui", "--digest", digest_value,
+            *extra,
+        )
+        result = subprocess.run(args, capture_output=True, check=False, timeout=20)
+        if denied:
+            assert result.returncode != 0 and not result.stdout
+            assert json.loads(result.stderr)["code"] == denied, result.stderr.decode()
+            return None
+        assert result.returncode == 0, result.stderr.decode()
+        return json.loads(result.stdout)
+
+    sign_candidate(next_ref)
+    result = plan()
+    payload = result["plan"]
+    assert payload["kind"] == "development_override"
+    assert payload["base_release"]["manifest_sha256"] == digest(base.manifest)
+    assert payload["candidate_manifest_sha256"] == digest(target.manifest)
+    assert payload["images"]["store"] == {
+        "reference": refs["store"], "service_version": "0.1.0",
+        "source_repository": "github.com/example/platform", "source_revision": "1" * 40,
+    }
+    assert set(payload["overrides"]) == {"ui"}
+    assert payload["overrides"]["ui"]["source_revision"] == "2" * 40
+    assert payload["changed_images"] == payload["missing_images"] == [next_ref]
+    assert payload["recreate_services"] == payload["affected_services"] == ["ui"]
+    assert [file.name for file in root.iterdir()] == ["deployment.json"]
+    assert plan(extra=("--expected-plan-sha256", result["plan_sha256"])) == result
+    plan(denied="stale_component_plan", baseline="0" * 64)
+    plan(denied="incompatible_component", digest_value=refs["api"].split("@")[1])
+    snapshot = subprocess.run(
+        (cli, "release", "verify-bundle", "--manifest", target.manifest, "--signature",
+         target.statement, *base.trust, "--bundle", target.bundle, "--output", "json"),
+        capture_output=True, check=False, timeout=20,
+    )
+    assert snapshot.returncode != 0 and json.loads(snapshot.stderr)["code"] == "invalid_bundle"
+
+    lock = root / "operation.lock"
+    lock.touch(mode=0o600)
+    with lock.open("r+") as writer:
+        fcntl.flock(writer, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        plan(denied="operation_locked")
+    (root / "update.incomplete").touch(mode=0o600)
+    plan(denied="recovery_required")
+    (root / "update.incomplete").unlink()
+    assert plan() == result
+
+    for path, error in (
+        (target.statement, "signature_io"),
+        (target.manifest, "digest_mismatch"),
+        (base.bundle / "compose.json", "bundle_digest_mismatch"),
+        (target.bundle / "inventory.json", "bundle_digest_mismatch"),
+    ):
+        original = path.read_bytes()
+        if path == target.statement:
+            path.unlink()
+        else:
+            path.write_bytes(original + b"\n")
+        plan(denied=error)
+        path.write_bytes(original)
+
+    for kwargs, error in (
+        ({"declare": False}, "incompatible_component"),
+        ({"migration": "unknown"}, "invalid_manifest"),
+        ({"migration": "backup_required"}, "incompatible_component"),
+        ({"reviewed": False}, "incompatible_component"),
+        ({"protocol_change": True}, "incompatible_component"),
+        ({"store_revision": "3" * 40}, "incompatible_component"),
+    ):
+        sign_candidate(next_ref, **kwargs)
+        plan(denied=error)
+
+    sign_candidate(refs["api"])
+    no_op = plan(refs["api"].split("@")[1])["plan"]
+    for field in ("changed_images", "missing_images", "affected_services", "recreate_services", "overrides"):
+        assert not no_op[field]
+    assert no_op["images"]["ui"]["source_revision"] == "1" * 40
+    assert no_op["images"]["ui"]["service_version"] == "0.1.0"
+
+    target.model["services"]["reader"]["depends_on"] = {"ui": {"condition": "service_started"}}
+    sign_candidate(next_ref)
+    plan(denied="incompatible_component")
+    # Re-review the same graph with reader directly and seed transitively dependent on UI.
+    for fixture in (base, target):
+        fixture.model["services"]["ui"].pop("depends_on")
+        fixture.model["services"]["reader"]["depends_on"] = {"ui": {"condition": "service_started"}}
+        fixture.model["services"]["seed"]["depends_on"] = {"reader": {"condition": "service_started"}}
+    base.sign(alter_binding=binding_for_ui)
+    plan(denied="stale_component_plan")
+    sign_candidate(next_ref)
+    closure = plan()["plan"]
+    assert closure["recreate_services"] == ["ui"]
+    assert closure["affected_services"] == ["reader", "seed", "ui"]
+    plan(denied="stale_component_plan", extra=("--expected-plan-sha256", result["plan_sha256"]))
+    print("Component plan: UI-only, no-op, transitive dependents, trust, lock, stale and compatibility denials passed")
 
 
 def negative_checks(work, cli):
@@ -540,7 +707,7 @@ if __name__ == "__main__":
             live_rehearsal(Path(directory), args.erpctl.resolve())
         else:
             for name, check in (("legacy", negative_checks), ("runtime", runtime_profile_checks),
-                                ("candidate", candidate_checks)):
+                                ("candidate", candidate_checks), ("component", component_plan_checks)):
                 work = Path(directory) / name
                 work.mkdir()
                 check(work, args.erpctl.resolve())

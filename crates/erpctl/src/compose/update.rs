@@ -11,15 +11,15 @@ use tempfile::NamedTempFile;
 use thiserror::Error;
 
 use super::{
-    InstallError, InstallRecord, LOCAL_HOST, Project, check_bootstrap_files, ensure_no_restore,
-    ensure_operable, installed_record, local_docker, lock_operations, put_fixed, read_private,
-    ready, run_command, wait_ready,
+    InstallError, InstallRecord, LOCAL_HOST, OPERATION_LOCK, Project, check_bootstrap_files,
+    ensure_no_restore, ensure_operable, installed_record, local_docker, lock_operations, put_fixed,
+    read_private, ready, run_command, wait_ready,
 };
 use crate::{
     config::{DeploymentConfig, Profile},
     release::{
-        Architecture, InstallPlan, Migration, PlannedChange, ReleaseError, UpdatePlan,
-        VerifiedManifest,
+        Architecture, Channel, ComponentPlan, ComponentSelection, InstallPlan, Migration,
+        PlannedChange, ReleaseError, UpdatePlan, VerifiedManifest,
     },
 };
 
@@ -209,6 +209,61 @@ fn development_root(config: &DeploymentConfig, root: &Path) -> Result<PathBuf, I
         return Err(InstallError::UnsupportedProfile);
     }
     DeploymentConfig::normalize_root(root).map_err(|_| InstallError::UnsafeInput)
+}
+
+#[derive(Serialize)]
+pub struct ComponentPlanResult {
+    deployment_id: uuid::Uuid,
+    pub plan_sha256: String,
+    pub plan: ComponentPlan,
+}
+
+pub fn plan_component(
+    config: &DeploymentConfig,
+    root: &Path,
+    base: (&VerifiedManifest, &Path),
+    candidate: (&VerifiedManifest, &Path),
+    selection: &ComponentSelection<'_>,
+    client_version: &Version,
+) -> Result<ComponentPlanResult, DownloadError> {
+    let root = development_root(config, root)?;
+    if config.channel() != Channel::Nightly {
+        return Err(ReleaseError::ChannelMismatch.into());
+    }
+    let path = root.join(OPERATION_LOCK);
+    let lock = if read_private(&path)?.is_some() {
+        let lock = File::open(&path).map_err(InstallError::from)?;
+        match lock.try_lock_shared() {
+            Ok(()) => Some(lock),
+            Err(fs::TryLockError::WouldBlock) => return Err(InstallError::Locked.into()),
+            Err(fs::TryLockError::Error(error)) => return Err(InstallError::from(error).into()),
+        }
+    } else {
+        None
+    };
+    ensure_operable(&root)?;
+    if read_private(&root.join("installed.release"))?.is_some()
+        || read_private(&root.join("install.intent"))?.is_some()
+    {
+        return Err(ReleaseError::IncompatibleComponent(
+            "the existing provider has no alpha bundle install state",
+        )
+        .into());
+    }
+    let plan =
+        base.0
+            .plan_component(base.1, candidate.0, candidate.1, selection, client_version)?;
+    // A first local lifecycle writer creates the lock before changing state.
+    // Reject the snapshot if that happened during a plan with no lock to borrow.
+    if lock.is_none() && read_private(&path)?.is_some() {
+        return Err(ReleaseError::StaleComponentPlan.into());
+    }
+    let deployment_id = config.deployment_id();
+    Ok(ComponentPlanResult {
+        deployment_id,
+        plan_sha256: plan.sha256(deployment_id)?,
+        plan,
+    })
 }
 
 fn persist_state(root: &Path, name: &str, state: &impl Serialize) -> Result<(), InstallError> {

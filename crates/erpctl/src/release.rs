@@ -9,7 +9,7 @@ use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
 
 mod bundle;
 mod trust;
-pub use bundle::VerifiedAlphaBundle;
+pub use bundle::{ComponentPlan, ComponentSelection, VerifiedAlphaBundle};
 pub use trust::TrustPolicy;
 
 const MAX_BYTES: u64 = 1024 * 1024;
@@ -67,6 +67,10 @@ pub enum ReleaseError {
     BundleDigest(&'static str),
     #[error("invalid alpha bundle field or model: {0}")]
     InvalidBundle(&'static str),
+    #[error("development component plan is stale")]
+    StaleComponentPlan,
+    #[error("incompatible development component plan: {0}")]
+    IncompatibleComponent(&'static str),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, clap::ValueEnum)]
