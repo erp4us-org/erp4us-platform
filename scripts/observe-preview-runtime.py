@@ -133,6 +133,14 @@ def new_records(containers, since, until):
     return sorted(records, key=lambda record: (record["observed_at_unix_ms"], record["service"]))
 
 
+def snapshot(project):
+    """Return one allowlisted runtime/log observation for rehearsal evidence."""
+    now = time.time_ns() // 1_000_000
+    services, containers = inventory(project)
+    records = new_records(containers, max(0, now - DAY_MS), now)
+    return {"observed_at_unix_ms": now, "services": services, "records": records}
+
+
 def encode(value):
     return json.dumps(value, separators=(",", ":"), ensure_ascii=True).encode("ascii")
 
@@ -209,10 +217,18 @@ def observe(directory, project):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", required=True)
-    parser.add_argument("--directory", type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--directory", type=Path)
+    mode.add_argument("--snapshot", action="store_true", help="print one redacted observation")
     args = parser.parse_args()
     if not PROJECT.fullmatch(args.project) or args.project in {"erp4us", "erp4us-preview"}:
         parser.error("Select a named disposable Compose project")
+    if args.snapshot:
+        try:
+            print(encode(snapshot(args.project)).decode("ascii"))
+        except (ObservationFailed, OSError, ValueError):
+            parser.exit(1, "Observer cannot collect a bounded snapshot\n")
+        return
     directory = args.directory
     try:
         metadata = directory.lstat()

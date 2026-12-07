@@ -31,6 +31,7 @@ HERE = Path(__file__).resolve().parent
 OPERATOR_TESTS = (
     ("ssh-sales-and-sign-out", "production user saves and confirms a priced order"),
     ("ssh-auditor-and-sign-out", "other tenant cannot read NovaMotion manufacturing data"),
+    ("ssh-platform-monitor-and-sign-out", "platform monitor sees actual application health"),
 )
 
 
@@ -156,7 +157,7 @@ def verify_ssh_fixture(work, env, ssh_commands):
 def prepare_operator_tests(ui, backend):
     tests = ui / "tests"
     spec = (tests / "preview-signin.spec.ts").read_text()
-    # Keep the pinned sales and auditor assertions; adapt transport, private
+    # Keep the pinned role assertions; adapt transport, private
     # fixture path, and the additional operator-specific identity checks.
     replacements = (
         ("test.use({ ignoreHTTPSErrors: true }); // Only for the locally generated preview certificate.",
@@ -179,6 +180,17 @@ test.afterEach(async ({ page }, testInfo) => {
          "        headers: { Authorization: authorization },\n      })\n    ).status(),",
          "      await browserGet(page, '/v1/admin/application-health', {\n"
          "        headers: { Authorization: authorization },\n      })\n    ),"),
+        ("  await login(page, 'platform-monitor');",
+         """  const session = page.waitForRequest((request) => request.url().endsWith('/v1/session'));
+  await login(page, 'platform-monitor');
+  const authorization = (await (await session).allHeaders()).authorization;
+  expect(await browserGet(page, '/v1/manufacturing/products', {
+    headers: {
+      Authorization: authorization,
+      'X-Erp4us-Tenant': 'ddcae139-c1e8-47d2-8b48-349cb6f30ce5',
+      'X-Erp4us-Organization': '3e793fb5-75a7-45f6-8f66-45a58fcec674',
+    },
+  })).toBe(403);"""),
     )
     for anchor, replacement in replacements:
         require(spec.count(anchor) == 1, "The pinned browser fixture no longer matches the operator adapter")
@@ -219,15 +231,21 @@ def browser_through_ssh(work, backend, ui, env, docker_root, ssh_commands):
                browser="Keycloak login form and exact callback target via SSH SOCKS")
         for stage, test in OPERATOR_TESTS:
             with measure_phase(stage, work, docker_root):
-                # Never publish Playwright output: failures can contain browser
-                # URLs, form inputs or headers from the disposable fixture.
+                # Only report counts: failures can contain browser URLs,
+                # form inputs or headers from the disposable fixture.
                 result = subprocess.run(
-                    [str(ui / "node_modules/.bin/playwright"), "test",
+                    [str(ui / "node_modules/.bin/playwright"), "test", "--reporter=json",
                      "--config", "platform-operator-playwright.config.cjs", "--grep", test],
                     cwd=ui, env=browser_env, timeout=120,
-                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 )
                 require(result.returncode == 0, f"{stage} browser proof failed (exit {result.returncode})")
+                try:
+                    stats = json.loads(result.stdout)["stats"]
+                    counts = tuple(stats[key] for key in ("expected", "skipped", "unexpected", "flaky"))
+                except (ValueError, KeyError, TypeError):
+                    raise RuntimeError(f"{stage} did not return browser test counts") from None
+                require(counts == (1, 0, 0, 0), f"{stage} did not pass exactly one test")
             report(f"{stage}-passed")
 
 
@@ -257,7 +275,8 @@ def rehearse(work, ssh_directory, env):
             compose = ["docker", "compose", "-p", PROJECT, "--env-file", ".erp4us-preview/compose.env"]
             for path in FILES:
                 compose.extend(("-f", path))
-            quiet([*compose, "down"], backend, dict(env, ERP4US_IDENTITY_DIR="./.erp4us-preview"), 180)
+            quiet([*compose, "down", "--volumes"], backend,
+                  dict(env, ERP4US_IDENTITY_DIR="./.erp4us-preview"), 180)
 
 
 def smoke_ui(work, backend, ui, env, docker_root, inventory, ssh_commands):

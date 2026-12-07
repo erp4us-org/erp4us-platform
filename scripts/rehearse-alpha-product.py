@@ -25,6 +25,7 @@ from alpha_product import IDENTITY_SCRIPT, PRODUCT_ROLES, STATIC_INPUTS, STATIC_
 ISSUER = "https://127.0.0.1:9443/realms/erp4us-preview"
 UI_ORIGIN = "http://127.0.0.1:4200"
 DOCUMENT_LIMIT = 1024 * 1024
+OBSERVER = Path(__file__).with_name("observe-preview-runtime.py")
 
 
 class RehearsalError(Exception):
@@ -168,19 +169,22 @@ class Runtime:
     def check_services(self, model, stopped=False):
         ids = self.compose_run("cannot list service containers", "ps", "-aq").split()
         require(len(ids) == len(model["services"]), "unexpected service container count")
-        fmt = ("{{index .Config.Labels \"com.docker.compose.service\"}}\t{{.Config.Image}}\t"
+        fmt = ("{{index .Config.Labels \"com.docker.compose.project\"}}\t"
+               "{{index .Config.Labels \"com.docker.compose.service\"}}\t{{.Config.Image}}\t"
                "{{.Image}}\t{{.State.Status}}\t{{.State.ExitCode}}\t"
-               "{{if .State.Health}}{{.State.Health.Status}}{{end}}")
+               "{{if .State.Health}}{{.State.Health.Status}}{{end}}\t"
+               "{{json .NetworkSettings.Ports}}")
         rows = self.docker_run("cannot inspect service states", "container", "inspect",
                                "--format", fmt, *(item.decode() for item in ids))
         services = model["services"]
         jobs = {dependency for service in services.values()
                 for dependency, spec in service.get("depends_on", {}).items()
                 if spec["condition"] == "service_completed_successfully"}
-        observed = set()
+        observed = {}
         for row in rows.decode().splitlines():
-            name, ref, image_id, status, exit_code, health = row.split("\t")
-            require(name in services and name not in observed, "unexpected service identity")
+            project, name, ref, image_id, status, exit_code, health, ports = row.split("\t")
+            require(project == self.project and name in services and name not in observed,
+                    "unexpected service identity")
             service = services[name]
             require(ref == service["image"] and image_id == self.image_ids[ref],
                     f"service image mismatch: {name}")
@@ -191,8 +195,29 @@ class Runtime:
             else:
                 require(status == "running" and (not service.get("healthcheck") or health == "healthy"),
                         f"service did not reach readiness: {name}")
-            observed.add(name)
-        require(observed == services.keys(), "missing service observations")
+                expected = sorted(
+                    (f"{port['target']}/{port.get('protocol', 'tcp')}",
+                     port["host_ip"], str(port["published"])) for port in service.get("ports", [])
+                )
+                actual = sorted(
+                    (target, binding["HostIp"], binding["HostPort"])
+                    for target, bindings in (json.loads(ports) or {}).items()
+                    for binding in bindings or []
+                )
+                require(actual == expected, f"unexpected runtime port bindings: {name}")
+            observed[name] = {"image": ref, "config_digest": image_id, "state": status,
+                              "container_health": health or None, "exit_code": int(exit_code)}
+        require(observed.keys() == services.keys(), "missing service observations")
+        return {"observed_at_unix_ms": time.time_ns() // 1_000_000, "services": observed}
+
+    def observe_logs(self):
+        observation = json.loads(command("bounded host diagnostics observation failed", [
+            sys.executable, "-I", OBSERVER, "--project", self.project, "--snapshot",
+        ], env={**self.env, "DOCKER_HOST": self.docker[-1]}))
+        require(observation["services"] == dict.fromkeys(
+            ("master-data", "manufacturing", "article-relay"), "present_running"),
+            "host observer did not see the expected running services")
+        return observation
 
 
 def start_identity(runtime, work, helper):
@@ -251,7 +276,8 @@ def rehearse(args, evidence):
         started = time.monotonic()
         runtime.compose_run("product startup failed", "up", "-d", "--no-build", "--pull", "never",
                             "--wait", "--wait-timeout", "180", timeout=210)
-        runtime.check_services(model)
+        evidence["runtime_inventory"] = runtime.check_services(model)
+        evidence["host_diagnostics"] = runtime.observe_logs()
         opener = build_opener(ProxyHandler({}))
         with opener.open(f"{UI_ORIGIN}/demo-oidc.json", timeout=5) as response:
             require(json.loads(response.read(4096)) == {
