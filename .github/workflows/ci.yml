@@ -50,6 +50,11 @@ jobs:
         run: python3 -m unittest discover -s tests/integration -p test_reset_preflight.py
       - name: Validate operator preflight and loopback denials
         run: python3 -m unittest discover -s tests/integration -p test_operator_preflight.py
+      - name: Validate isolated alpha model fixture and profile
+        run: |
+          docker compose --env-file /dev/null -f tests/integration/compose.alpha-model.yaml config --quiet
+          bash -n tests/integration/alpha_model_fixture.sh
+          python3 -B -m unittest discover -s tests/integration -p test_alpha_model_profile.py
   quality-gate:
     needs: [erpctl, compose-syntax]
     if: ${{ always() }}

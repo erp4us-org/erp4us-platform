@@ -75,3 +75,7 @@ jobs:
       - run: cargo build --locked -p erpctl
       - name: Authenticate, selectively update and recover same-run OCI fixtures
         run: python3 tests/integration/erpctl_alpha_bundle.py --erpctl target/debug/erpctl --live
+      - name: Exercise public Registry with the isolated alpha model fixture
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: bash tests/integration/alpha_model_fixture.sh

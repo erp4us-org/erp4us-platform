@@ -54,6 +54,11 @@ Workspace publication inputs, per-package anonymous pull results, and
 fresh exact-image MongoDB and NATS scans. Use that partial handoff for
 follow-up qualification.
 
+The [#86 preflight](alpha-preflight-86.md) adds the anonymous Registry
+readback and Keycloak intake follow-up. The separate
+[optional model profile](alpha-model-profile.md) exercises the Registry pilot
+in isolation.
+
 For the first product set, the current coordinated review inputs are Backend
 `21b1b57d5a4d6fa2bff66930161309b688ffc884` ([run 47748891517, attempt 1][backend-attempt]),
 UI `46f9655255306191cf1989b3cedf2d636c6c326b` ([run 47755760779, attempt 1][ui-attempt])
