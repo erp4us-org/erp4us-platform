@@ -1,0 +1,6 @@
+1574845899f02f5778f8911cc46a5d20d47499d756ae4a17ed1974b0793230fd  /usr/bin/mongod
+fa5ff3d80e06436268cdb6014eb760c706f0749c0b5186ab5e5c9ec2e89fa1e3  /usr/bin/mongosh
+3e7692ddd7ff19dddafe328bc917b5b1c7ccc9229256af8c199bcf0f4e50038d  /usr/bin/mongodump
+198a48d6b3448924a4e2c2c7f0c12dc41fb33affbac18574c72b41a505261725  /usr/bin/mongorestore
+455645cc7631dcc5ec87d57e90b1c466f06a6bc5f2f2622aaa9f1b09385bad2d  /usr/share/doc/mongodb-database-tools/mongodb-database-tools-100.20.1-1.x86_64.rpm.cdx.json
+6ef9b9429779d2c666908bd4e01c8042d23fc18790b97231cb8fb889c10d291c  /usr/share/doc/mongodb-mongosh-shared-openssl3/.sbom.json

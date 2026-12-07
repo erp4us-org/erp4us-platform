@@ -1,0 +1,4 @@
+a882cb7737d332bb989eef020ef5de4a93577c94f75d0e95f4ed48bd801e1437  mongodb-org-server-8.0.38-1.el9.x86_64.rpm
+a7f1518d0405d74da07c24e742e1631aa192b3d5285c0efbfbf4692c2b6c8302  mongodb-database-tools-100.20.1-1.x86_64.rpm
+24434aeddc6e32d79577e90d92d3d1c1c16bb8704efd93b2de321196cefadef6  mongodb-mongosh-shared-openssl3-2.14.3.x86_64.rpm
+8c467ea138207ee8d0cbbce3e005c82c73c81b3263e7909bdc36b9a1feff14f6  server-8.0.asc

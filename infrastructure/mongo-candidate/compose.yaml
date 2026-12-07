@@ -1,0 +1,20 @@
+services:
+  source: &mongo
+    image: ${MONGO_CANDIDATE_IMAGE:?set the scanned local candidate image tag}
+    pull_policy: never
+    network_mode: none
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:uid=1000,gid=1000,mode=0700
+    volumes:
+      - source:/data/db
+  target:
+    <<: *mongo
+    volumes:
+      - target:/data/db
+volumes:
+  source:
+  target:
