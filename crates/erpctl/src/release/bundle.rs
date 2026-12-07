@@ -24,6 +24,25 @@ pub struct VerifiedAlphaBundle {
     pub minimum_free_bytes: u64,
 }
 
+pub(crate) struct FixtureBaseline {
+    pub snapshot: Vec<u8>,
+    pub images: BTreeMap<String, String>,
+    pub services: BTreeMap<String, FixtureService>,
+    pub volumes: BTreeSet<String>,
+}
+
+pub(crate) struct FixtureService {
+    pub role: String,
+    pub expected_state: FixtureState,
+    pub mounts: BTreeMap<String, (String, bool)>,
+}
+
+pub(crate) enum FixtureState {
+    Running,
+    Healthy,
+    Completed,
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Binding {
@@ -595,6 +614,80 @@ fn read_operator_config(path: &Path) -> Result<OperatorConfig, ReleaseError> {
 }
 
 impl VerifiedManifest {
+    pub(crate) fn fixture_baseline(
+        &self,
+        directory: &Path,
+        client_version: &Version,
+        operator_config: Option<&Path>,
+    ) -> Result<FixtureBaseline, ReleaseError> {
+        let binding = self
+            .manifest
+            .alpha_bundle
+            .as_ref()
+            .ok_or(ReleaseError::BundleRequired)?;
+        let (mut model, inventory) = self.read_alpha_model(directory, client_version)?;
+        if binding.development_override.is_some()
+            || binding.schema_version != 2
+            || !inventory
+                .images
+                .iter()
+                .all(|image| matches!(image.evidence, Evidence::Fixture { .. }))
+        {
+            return Err(ReleaseError::InvalidBundle(
+                "baseline requires a curated profile 2 fixture",
+            ));
+        }
+        model.configure(operator_config)?;
+        let jobs: BTreeSet<_> = model
+            .services
+            .values()
+            .flat_map(|service| {
+                service.depends_on.iter().filter_map(|(name, dependency)| {
+                    matches!(dependency.condition, Condition::CompletedSuccessfully).then_some(name)
+                })
+            })
+            .collect();
+        let mut images = BTreeMap::new();
+        let mut services = BTreeMap::new();
+        for role in &binding.services {
+            let service = model
+                .services
+                .get(&role.service)
+                .ok_or(ReleaseError::InvalidBundle("Compose service roles"))?;
+            images.insert(role.image_role.clone(), service.image.clone());
+            let expected_state = if jobs.contains(&role.service) {
+                FixtureState::Completed
+            } else if service.healthcheck.is_some() {
+                FixtureState::Healthy
+            } else {
+                FixtureState::Running
+            };
+            services.insert(
+                role.service.clone(),
+                FixtureService {
+                    role: role.image_role.clone(),
+                    expected_state,
+                    mounts: service
+                        .volumes
+                        .iter()
+                        .map(|mount| {
+                            (
+                                mount.target.clone(),
+                                (mount.source.clone(), !mount.read_only.unwrap_or(false)),
+                            )
+                        })
+                        .collect(),
+                },
+            );
+        }
+        Ok(FixtureBaseline {
+            snapshot: model.snapshot()?,
+            images,
+            services,
+            volumes: model.volumes.keys().cloned().collect(),
+        })
+    }
+
     /// Validate release-owned inputs and return the validated Compose snapshot.
     /// This operation never invokes Compose or executes any bundled file.
     pub fn verify_alpha_bundle(

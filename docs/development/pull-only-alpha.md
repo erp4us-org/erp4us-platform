@@ -105,6 +105,68 @@ reports loopback pull and startup separately. This fixture exercise does
 not establish a clean operator registry pull, real OIDC/UI/business
 behavior, or upgrade/recovery qualification.
 
+### Record the installed baseline of a disposable fixture
+
+[Platform #76](https://github.com/erp4us-org/erp4us-platform/issues/76) adds
+`erpctl alpha prepare` and `erpctl alpha attest` for signed, curated profile-2
+bundles whose inventory contains only fixture evidence. Run them on a
+disposable Linux amd64 daemon with a fresh project name and one operator. Keep
+other Docker clients from operating on the project throughout preparation,
+startup and attestation. The `erpctl` deployment lock serializes lifecycle
+commands in the same root; it does not lock manual Docker operations.
+
+```sh
+erpctl --root "$ROOT" init --profile development --channel nightly
+erpctl --root "$ROOT" alpha prepare --project "$COMPOSE_PROJECT_NAME" \
+  --manifest manifest.json --signature statement.json --bundle bundle \
+  --trust-policy policy.json --trust-sha256 "$TRUST_SHA256" --output json
+
+# After checking the bundle's free-space requirement on the Docker host:
+docker compose --env-file /dev/null --project-directory "$ROOT" \
+  -f "$ROOT/alpha.compose.json" -p "$COMPOSE_PROJECT_NAME" pull
+docker compose --env-file /dev/null --project-directory "$ROOT" \
+  -f "$ROOT/alpha.compose.json" -p "$COMPOSE_PROJECT_NAME" \
+  up -d --no-build --pull never
+
+erpctl --root "$ROOT" alpha attest --project "$COMPOSE_PROJECT_NAME" \
+  --manifest manifest.json --signature statement.json --bundle bundle \
+  --trust-policy policy.json --trust-sha256 "$TRUST_SHA256" --output json
+```
+
+Use an absolute private root and the same local daemon and Compose version
+throughout. For fixture secret slots, supply the same private
+`--operator-config` to both commands. Keep the rendered snapshot private.
+Prepare refuses existing project resources and records intent before
+publishing the snapshot. Attest independently reauthenticates the bundle
+and checks the exact snapshot, daemon and deployment identity, Compose
+configuration hashes and ownership, container IDs, role references and
+local image IDs, volume ownership and mount mode, and declared health/job
+completion. Services without a healthcheck must be running. Only a
+successful observation writes `alpha.installed.json` atomically. Its JSON
+records the base release, exact role references, and an empty override map.
+The installed record is historical; rerun `alpha attest` to verify it
+against the current project.
+
+If preparation was interrupted before the snapshot appeared, rerun it
+with the same inputs while the project remains empty. If a fixture service
+has not started or is unhealthy, the intent remains and no installed
+record is written. Verify the project and snapshot, correct the startup
+failure using those same signed inputs, and rerun attestation. A changed
+snapshot, daemon, release or previously recorded runtime identity is a
+conflict; keep the intent and record for diagnosis. Neither command
+deletes volumes, pulls images, or changes containers. The disposable test
+harness tears down its own project with `down --volumes`.
+
+The legacy provider and offline component planner do not operate on a
+root with alpha intent or installed state. The remaining update slice
+must consume the installed record, bind plan approval to its effective
+state under the exclusive lock, and support only an explicitly approved
+migration-free UI change. Exact cache inspection, selective pulls and
+recreation, post-update checks, update intent and prior-image rollback,
+and subsequent override policy still need implementation and live proof.
+The product profile additionally needs trusted configuration-volume
+staging and readiness/identity evidence from the real producer set.
+
 ## Clean-host rehearsal
 
 Qualify one coherent set on a disposable Linux amd64 VM with a local Docker Engine and Compose, an empty image cache, and no operator source checkout, compiler or npm. Prepare the deployment bundle and browser probes off-host. Supply reviewed, authenticated bundle inputs and generate synthetic secrets locally in a private directory. Use a unique Compose project and explicit, loopback-only browser and OIDC endpoints; keep database and broker ports internal and do not expose visitor access.

@@ -18,6 +18,7 @@ use crate::{
     release::{InstallPlan, pinned_reference},
 };
 
+pub mod alpha;
 pub mod backup;
 pub mod update;
 
@@ -74,6 +75,10 @@ pub enum InstallError {
     RestoreIncomplete,
     #[error("an update may have changed the running service; use update recover before continuing")]
     UpdateIncomplete,
+    #[error(
+        "this deployment has alpha baseline state; the legacy lifecycle provider cannot operate on it"
+    )]
+    AlphaState,
     #[error("cannot access the deployment layout ({0})")]
     Io(io::ErrorKind),
     #[error("Compose operation failed: {0}")]
@@ -134,6 +139,7 @@ pub struct InstallStatus {
 
 pub fn status(root: &Path) -> Result<InstallStatus, InstallError> {
     let root = DeploymentConfig::normalize_root(root).map_err(|_| InstallError::UnsafeInput)?;
+    alpha::ensure_absent(&root)?;
     let committed = read_record(&root.join("installed.release"))?;
     let intent = read_record(&root.join("install.intent"))?;
     match (intent, committed) {
@@ -298,6 +304,7 @@ pub fn control(
 }
 
 fn installed_record(root: &Path) -> Result<InstallRecord, InstallError> {
+    alpha::ensure_absent(root)?;
     let record = read_record(&root.join("installed.release"))?.ok_or(InstallError::NotInstalled)?;
     if !read_record(&root.join("install.intent"))?
         .is_some_and(|intent| matches_bootstrap(&intent, &record))
@@ -332,6 +339,7 @@ fn check_bootstrap_files(root: &Path) -> Result<(), InstallError> {
 }
 
 fn ensure_operable(root: &Path) -> Result<(), InstallError> {
+    alpha::ensure_absent(root)?;
     ensure_no_restore(root)?;
     if update::pending(root)? {
         return Err(InstallError::UpdateIncomplete);
