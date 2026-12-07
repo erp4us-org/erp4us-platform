@@ -1,0 +1,101 @@
+{
+  "profile": "restricted-ai-off",
+  "disposition": "partial-review-only",
+  "platform_base": "4c07e9d44a9a5426033329b92a3ba1653fa13172",
+  "backend": {
+    "revision": "ca5dd67427c47979666f21918966fcad0c78661d",
+    "sdk_revision": "c50adda337a677e90b5cada1507b8fad12b88895",
+    "lock_sha256": "a4584664dc2c6c56b110f3e5f487c0d551b4bfff94e1f184b9bbedcb2251ba6b",
+    "producer_run": 47836778240,
+    "promotion_run": 47866696370,
+    "promotion_attempt": 1,
+    "publication": {
+      "artifact": 16081301031,
+      "sha256": "3c7ee7f000c2161eb08c07a87a4cb1945e32bb017dd2c8671843753f0c9e8a2c"
+    },
+    "qualification": {
+      "artifact": 16081576890,
+      "sha256": "a5a95939100c53c76b63260a5ecaa3163d5dab333742e7e3d1fea8f2429c3812"
+    }
+  },
+  "static_inputs": {
+    "infrastructure/compose/article-nats.conf": "3623091a02d3523a1182d17d730a4f0c62c6be24cd763691aedc388471c12e7d",
+    "infrastructure/compose/init-inventory-db.sh": "0824f32572220467af22c26ec89dba6466d161f35f2c0073c7b0079d4aaa40f9",
+    "infrastructure/compose/init-manufacturing-db.sh": "d7563d796355020ac50db5f16ee7da44a828eee1fbaeb60ccfbc38709761faeb",
+    "infrastructure/compose/init-master-data.sh": "6584483d4a0ca4d42d05253d8cba25fa2fe9e7486521c98255a3001e84e27cc1",
+    "infrastructure/compose/init-procurement-db.sh": "a89738f15c3e165e97aff712aff56558fbde7c39cee07513e18be1a86a35a74d",
+    "infrastructure/compose/init-receipts-db.sh": "3eed2a5d237a1d19fabf80d497b6723605690dab8a8ca49cd6e6b51138e90e25",
+    "infrastructure/compose/init-replica-set.sh": "003d1307836550e7bd59c9dda2ec9cfdaa594616271e2bc5675edd38530f3f99",
+    "infrastructure/compose/init-sales-db.sh": "e5b9221315f72167306bf726b979ae9389037bb4c79c0b70fd3e6c364ac94401",
+    "infrastructure/compose/start-mongo.sh": "7cd03c5c246499f1ab5f89b93d62e0125801be7aaa8098fc1d3335f5a2898033",
+    "scripts/preview-identity.py": "93c367073118730dbd60428b0682c44d3bd11e22e70ca4eb0f17fdaf0a956e15"
+  },
+  "published": {
+    "article-delivery": {
+      "manifest": "sha256:7cdb74e0c2db2d9ea886862d93d49d55b12f8ee9c5ae5ce389e6f9b19377e8c2",
+      "config": "sha256:50e33f257657d3c45ef7a496e3619615599827cfe48da7e80d792f1fad4e5075"
+    },
+    "diagnostics": {
+      "manifest": "sha256:4f4b3f0e2a52b1893e653c2e3c0246fca89bd471d7fd5e9912762d5f48e923d7",
+      "config": "sha256:7673ec32ba1ef6a187f9e9bf21bb274dfe76932fa5e7c99be83f77da4e0a6afe"
+    },
+    "inventory": {
+      "manifest": "sha256:0741b0391466794268a6419834f50904e28e0b5b056fd1b01b106cdf5e2adc3f",
+      "config": "sha256:fa813bb714d58881dcec6b8457611134ac1d728d444229fbdaa7c6b4894eb350"
+    },
+    "manufacturing": {
+      "manifest": "sha256:8489b68a995b90b45726372bc696f37ea826f110276cd49e34d16bda6f75029b",
+      "config": "sha256:8b630aebac36dedc92ca9c1cdc675421d02caa8f40bbe4fc154430d78abc4f22"
+    },
+    "master-data": {
+      "manifest": "sha256:d533165c40f88f1f3e23825c2f2ee4a535c73e0457174105c83d5f0b8e489fb0",
+      "config": "sha256:ce8e89ca2d77d5e1efc7f58cdf3447f011271c04c35681f8a6520754726d23f0"
+    },
+    "procurement": {
+      "manifest": "sha256:3e6ad81c959731538f984b34dcf792676304a53c48a544702788bb1fb7bd023f",
+      "config": "sha256:5777204c380d26df2a083f1250c41c2ddf8cf5063c5be119ed2ad5225c8c61ef"
+    },
+    "sales": {
+      "manifest": "sha256:c5063a1ad6fff96992f863359d4ab215e05be3e4b00255039fac63cb75007207",
+      "config": "sha256:4417baf59a0e81890052f4da068bf4b5479bb89c19e1d43928785d8638d545fc"
+    },
+    "workspace-ui": {
+      "manifest": "sha256:61f63953cd9ef1d33004abd5a1412c6142b9128f15bf3473b2e65eed12404b33",
+      "config": "sha256:a183e89385885a953068f0d94ca2850490f60b910a6fa8546555001a177f6767"
+    },
+    "preview-identity": {
+      "manifest": "sha256:6516ee25d7eb95cc6eaf222eace815333314d8f52ddae74fcbcaf7d6d1cd9520",
+      "config": "sha256:aaeb343608dae2a4ebd3ea0b056bbde588c1bafc94c82405c52308c9c7dbe51e"
+    }
+  },
+  "identity": {
+    "revision": "014ce2eae7cfba52aae415027e45597f6591be14",
+    "publisher_run": 47141478750,
+    "backend_oidc_job": 146692301086,
+    "backend_pin_sha256": "43ea0df543343bdbc90d728540fd35363d9bd131dbedfea3d6bf02cf36cf9ada",
+    "historical_scan_sha256": "8fc243f4a983e9c4bb46825c579dad22538d9712b6b7158d9d0cae7486a58b90",
+    "historical_sbom_sha256": "a0b91021023a99d63edf72ee67f3c980b3f1a97f536623f36af3eba7ebf33736",
+    "historical_verified_provenance_sha256": "8a95519269fb7b4337ad607a65cd51ad5065d101b5e2d0f3d00465a3b0e5348e",
+    "scan_sha256": "0f7f3c0c35455ed9280e1bde3666dd6bc6daeb977cf528c6aee0c5b76df3921a",
+    "sbom_sha256": "eee9ed17d513df5bd0a8b203606fce9e543f21789443cff97b2b6cd677afed47",
+    "verified_provenance_sha256": "3befed5d57e6b01b23a37713fb21623fe05844426d48ff76360f41479a6e3d22"
+  },
+  "workspace": {
+    "revision": "06f97616fc6333ec05444855abc4345b6cb1e088",
+    "backend_revision": "ca5dd67427c47979666f21918966fcad0c78661d",
+    "compatibility_run": 47877205226,
+    "quality_run": 47877206456,
+    "dry_run": 47891234376,
+    "promotion_run": 47893645198,
+    "promotion_attempt": 1,
+    "promotion_revision": "fe152995b5d2da920223d944689ebfdfadd7fd85",
+    "publication": {
+      "artifact": 16094225425,
+      "sha256": "18b871b78410fe1e033f33643ae24aa55579c79b66cc23adec2de0dce860a4eb"
+    }
+  },
+  "blocked_roles": {
+    "mongo": "No qualifying official store digest; UBI alternative still needs image provenance, SBOM, bootstrap and recovery qualification.",
+    "nats": "No fixed compatible upstream 2.12 digest; existing Alpine and scratch failures recorded in #91."
+  }
+}

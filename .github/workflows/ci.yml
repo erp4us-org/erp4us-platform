@@ -59,6 +59,8 @@ jobs:
           docker compose --env-file /dev/null -f tests/integration/compose.alpha-model.yaml config --quiet
           bash -n tests/integration/alpha_model_fixture.sh
           python3 -B -m unittest discover -s tests/integration -p test_alpha_model_profile.py
+      - name: Validate partial product intake boundaries
+        run: python3 -B -m unittest discover -s tests/integration -p test_alpha_intake.py
   quality-gate:
     needs: [erpctl, compose-syntax]
     if: ${{ always() }}
