@@ -5,6 +5,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 import fcntl
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -476,9 +477,9 @@ def candidate_checks(work, cli):
         review.write_text(json.dumps(contents))
         output = work / name
         result = subprocess.run((
-            "python3", ROOT / "scripts/plan-alpha-candidate.py", "--review", review,
+            "python3", "-B", ROOT / "scripts/plan-alpha-candidate.py", "--review", review,
             "--review-sha256", pin or digest(review), "--evidence-dir", evidence,
-            "--erpctl", cli, "--minimum-free-bytes", "4096", "--output-dir", output,
+            "--erpctl", cli, "--verifier", cli, "--minimum-free-bytes", "4096", "--output-dir", output,
         ), capture_output=True, check=False, timeout=20)
         if denied:
             assert result.returncode and not output.exists()
@@ -545,6 +546,117 @@ def candidate_checks(work, cli):
     sign_statement(work, fixture.manifest, fixture.statement, fixture.key)
     fixture.verify("invalid_bundle", operator=config)
     print("Candidate: reviewed run/attempt matching, deterministic mixed set, full model config and denials passed")
+
+    (evidence / runs[0]["components"][0]["sbom_sha256"]).write_bytes(
+        f"synthetic sbom for {runs[0]['components'][0]['role']}".encode())
+    product_checks(work, cli, plan, document, artifact, config_digest, fixture)
+
+
+def load_product_runner():
+    sys.path.insert(0, str(ROOT / "scripts"))
+    spec = importlib.util.spec_from_file_location(
+        "product_runner", ROOT / "scripts/rehearse-alpha-product.py")
+    runner = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(runner)
+    return runner
+
+
+def product_checks(work, cli, plan, document, artifact, config_digest, fixture):
+    runner = load_product_runner()
+    from alpha_product import BACKEND_ROLES, STATIC_INPUTS
+
+    product = {"schema_version": 2, "runs": []}
+    components = [deepcopy(component) for run in document["runs"] for component in run["components"]]
+    for role_set, repo, revision in (
+        (BACKEND_ROLES, "erp4us-org/erp4us", "1" * 40),
+        ({"workspace-ui"}, "erp4us-org/erp4us-ui", "2" * 40),
+        ({"preview-identity"}, "erp4us-org/erp4us", "3" * 40),
+        ({"mongo", "nats"}, "example/verified-upstream", "4" * 40),
+    ):
+        index = 10 + len(product["runs"])
+        workflow = ".github/workflows/runtime.yml"
+        receipt = artifact(json.dumps({
+            "id": index, "run_attempt": 1, "path": workflow, "head_sha": revision,
+            "head_branch": "main", "status": "completed", "conclusion": "success",
+            "event": "workflow_dispatch", "repository": {"full_name": repo},
+            "head_repository": {"full_name": repo},
+        }).encode())
+        group = [component for component in components if component["role"] in role_set]
+        for component in group:
+            role = component["role"]
+            destination = (f"docker.io/library/{role}" if role in {"mongo", "nats"} else
+                           f"ghcr.io/erp4us-org/erp4us-runtime-{role}" if role in BACKEND_ROLES else
+                           "ghcr.io/erp4us-org/preview-keycloak" if role == "preview-identity" else
+                           f"ghcr.io/erp4us-org/{role}")
+            component.update(
+                image=f"{destination}@{component['image'].split('@')[1]}",
+                config_digest=f"sha256:{config_digest}",
+                publication_sha256=artifact(f"synthetic pull-back {role}".encode()),
+            )
+        product["runs"].append({
+            "source_repository": f"github.com/{repo}", "source_revision": revision,
+            "workflow": workflow, "source_branch": "main", "run_id": index, "run_attempt": 1,
+            "run_sha256": receipt, "components": group,
+        })
+    inputs = work / "inputs"
+    hashes = {}
+    for name in STATIC_INPUTS:
+        path = inputs / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"synthetic input {name}")
+        hashes[name] = artifact(path.read_bytes())
+    release_fields = {"platform_version", "git_commit", "created_at", "database_schemas",
+                      "protocol_versions", "demo_dataset_version", "min_erpctl_version", "release_notes"}
+    product["product"] = {
+        "profile": "restricted-ai-off",
+        "release": {field: fixture.document[field] for field in release_fields},
+        "compatibility": {
+            "backend_revision": "1" * 40, "ui_backend_revision": "1" * 40,
+            "ui_revision": "2" * 40, "sdk_revision": "5" * 40, "migration": "clean-install-only",
+            "migrations_sha256": artifact(b"synthetic clean-install migration evidence"),
+        },
+        "static_inputs": hashes,
+    }
+    product["product"]["release"]["demo_dataset_version"] = "0.1.0"
+    for section, key, value in (
+        ("compatibility", "ui_backend_revision", "9" * 40),
+        ("compatibility", "migration", "upgrade"),
+        ("static_inputs", next(iter(hashes)), "a" * 64),
+    ):
+        modified = deepcopy(product)
+        modified["product"][section][key] = value
+        plan("product-denied", modified, denied=True)
+    modified = deepcopy(product)
+    modified["runs"][0]["components"][0]["config_digest"] = "sha256:" + "4" * 64
+    plan("product-denied", modified, denied=True)
+    bundle = plan("product", product)
+    repeated = plan("product-repeat", product)
+    assert all(path.read_bytes() == (repeated / path.name).read_bytes() for path in bundle.iterdir())
+    shutil.copyfile(cli, bundle / "erpctl")
+    manifest = bundle / "manifest.json"
+    sign_statement(work, manifest, fixture.statement, fixture.key)
+    args = argparse.Namespace(
+        manifest=manifest, bundle=bundle, inputs=inputs, erpctl=cli, signature=fixture.statement,
+        trust_policy=fixture.trust[1], trust_sha256=fixture.trust[3], work=work / "operator-product",
+    )
+    args.work.mkdir()
+    _, snapshot, _, _ = runner.prepare_inputs(args)
+    subprocess.run(("docker", "compose", "--env-file", "/dev/null", "-f",
+                    snapshot, "config", "--quiet"), check=True, timeout=20)
+    for tampered in (inputs / sorted(hashes)[0], bundle / "review.json"):
+        original = tampered.read_bytes()
+        tampered.write_bytes(b"substituted")
+        args.work = args.work.with_name(f"{args.work.name}-denied")
+        args.work.mkdir()
+        try:
+            runner.prepare_inputs(args)
+        except runner.RehearsalError as error:
+            assert str(error) == "authenticated input hash mismatch"
+        else:
+            raise AssertionError("tampered product input was accepted")
+        finally:
+            tampered.write_bytes(original)
+    print("Synthetic product intake: signed model, compatibility, config identity and input denials passed")
 
 
 def run(argv, *, env, data=None, timeout=90, check=True):
@@ -1021,6 +1133,47 @@ def local_baseline(work, cli):
     baseline_rehearsal(work, fixture, docker, env, project, dict.fromkeys(refs, image))
 
 
+def local_product_runtime(work, cli):
+    """Exercise product Docker operations with the existing signed BusyBox fixture."""
+    project = os.environ["COMPOSE_PROJECT_NAME"]
+    runner = load_product_runner()
+    refs = dict.fromkeys(("api", "store", "reader"), BUSYBOX)
+    fixture = Fixture(work, cli, refs, [producer(role, "a" * 64) for role in refs])
+    configure_runtime_fixture(fixture, reader_directory="/data/www")
+    runtime = runner.Runtime(work, fixture.snapshot, project)
+    empty_config = work / "docker"
+    empty_config.mkdir()
+    runtime.env["DOCKER_CONFIG"] = str(empty_config)
+    assert not any(runtime.project_resources(kind) for kind in ("container", "network", "volume"))
+    runtime.compose_run("fixture config", "config", "--quiet")
+    runtime.compose_run("fixture pull", "pull", timeout=120)
+    image = runtime.docker_run("fixture image config", "image", "inspect", "--format", "{{.Id}}",
+                               BUSYBOX).decode().strip()
+    runtime.check_images({"fixture": {"image": BUSYBOX, "config_digest": image}})
+    model = json.loads(fixture.snapshot.read_bytes())
+    try:
+        runtime.compose_run("fixture create", "create", "--no-build", "--pull", "never")
+        marker = work / "alpha-marker"
+        marker.write_text("staged-fixture\n")
+        runtime.stage("fixture-data", BUSYBOX, [marker])
+        runtime.compose_run("fixture start", "up", "-d", "--no-build", "--pull", "never",
+                            "--wait", "--wait-timeout", "45", timeout=60)
+        runtime.check_services(model)
+        result = runtime.compose_run("fixture HTTP readback", "exec", "-T", "api",
+                                     "wget", "-qO-", "http://127.0.0.1:8080/")
+        assert result == b"alpha-fixture\n"
+        result = runtime.compose_run("fixture staging readback", "exec", "-T", "api",
+                                     "cat", "/data/alpha-marker")
+        assert result == b"staged-fixture\n"
+        runtime.compose_run("fixture stop", "stop")
+        runtime.check_services(model, stopped=True)
+        runtime.volume("fixture-data")
+    finally:
+        runtime.compose_run("fixture cleanup", "down", "--volumes")
+    assert not any(runtime.project_resources(kind) for kind in ("container", "network", "volume"))
+    print("Product Docker operations with signed BusyBox fixture: digest, staging, seed/health, stop and cleanup passed")
+
+
 def live_rehearsal(work, cli):
     project = os.environ["COMPOSE_PROJECT_NAME"]
     assert re.fullmatch(r"[a-z0-9][a-z0-9-]*", project)
@@ -1073,12 +1226,16 @@ if __name__ == "__main__":
     parser.add_argument("--erpctl", type=Path, required=True)
     parser.add_argument("--live", action="store_true", help="run OCI fixtures on a disposable hosted runner")
     parser.add_argument("--local-baseline", action="store_true", help="run a digest-pinned public fixture on the assigned daemon")
+    parser.add_argument("--local-product-runtime", action="store_true",
+                        help="exercise product Docker operations with a public fixture")
     args = parser.parse_args()
     with TemporaryDirectory(prefix="erpctl-alpha-") as directory:
         if args.live:
             live_rehearsal(Path(directory), args.erpctl.resolve())
         elif args.local_baseline:
             local_baseline(Path(directory), args.erpctl.resolve())
+        elif args.local_product_runtime:
+            local_product_runtime(Path(directory), args.erpctl.resolve())
         else:
             for name, check in (("legacy", negative_checks), ("runtime", runtime_profile_checks),
                                 ("candidate", candidate_checks), ("component", component_plan_checks)):

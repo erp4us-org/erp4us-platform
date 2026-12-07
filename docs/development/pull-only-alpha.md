@@ -3,15 +3,18 @@
 Status: platform intake and the restricted runtime model are available
 ([Platform #73](https://github.com/erp4us-org/erp4us-platform/pull/73)).
 The [first qualification review (#80)](https://github.com/erp4us-org/erp4us-platform/issues/80)
-found no complete, verified registry image set. No product manifest was
-signed and no product install was qualified. For today's operator-only
-workflow, use the [restricted source rehearsal](restricted-demonstrator.md).
+found no complete, verified registry image set. [Platform #81](https://github.com/erp4us-org/erp4us-platform/issues/81)
+adds the AI-off intake and clean-host rehearsal. Product signing and
+qualification remain open. For today's operator-only workflow, use the
+[restricted source rehearsal](restricted-demonstrator.md).
 
 ## Producer intake
 
 Start with the exact source combination in the [Platform scenario](../../scripts/rehearsal/scenario-v1.json): Backend `8a4e0c15dfb205e547fd6530769a40a1453aed0b`, UI `6cf37585e9379ed1472c4e923084235a9bc130ed` and Backend-locked SDK `4a70a6cd851de3d85a718b986c188ae4adea794f`. These pins establish source compatibility evidence. An owner may supply later reviewed revisions; qualify the resulting set together. The SDK is a build input, not a runtime image.
 
-| Runtime input | Available evidence | Required owner handoff |
+Historical #80 evidence and outstanding acceptance checks:
+
+| Runtime input | #80 evidence | Checks for product acceptance |
 |---|---|---|
 | Master Data, Article Delivery, Inventory, Procurement, Manufacturing, Sales and Diagnostics | [Backend main attempt `47722895378/1`](https://github.com/erp4us-org/erp4us/actions/runs/47722895378/attempts/1) at `c4885cc69580ee82af80343aeb8cb99f80ede924` passed the aggregate, OIDC and candidate jobs and uploaded [OCI bundle `16018529185`](https://github.com/erp4us-org/erp4us/actions/runs/47722895378/artifacts/16018529185). | [Backend #301](https://github.com/erp4us-org/erp4us/issues/301), under [#144](https://github.com/erp4us-org/erp4us/issues/144): seven approved GHCR references, successful promotion attempt and pull-back proving manifest/config equality, plus exact-image provenance, SBOM and passing scan. Seed, init, relay and worker containers must reuse their owner's image digest. |
 | Configured Preview Keycloak | [Publisher run](https://github.com/erp4us-org/erp4us/actions/runs/47141478750) produced amd64 `ghcr.io/erp4us-org/preview-keycloak@sha256:6516ee25d7eb95cc6eaf222eace815333314d8f52ddae74fcbcaf7d6d1cd9520` at `014ce2eae7cfba52aae415027e45597f6591be14`. The [identity pin](https://github.com/erp4us-org/erp4us/blob/8a4e0c15dfb205e547fd6530769a40a1453aed0b/infrastructure/preview-identity-image.json) matches both publishing input blobs at the scenario revision; the [OIDC consumer job](https://github.com/erp4us-org/erp4us/actions/runs/47679636289/job/146178317500) passed. The #80 anonymous digest pull returned `unauthorized`. | Backend and the package owner confirm approved operator read access on the clean host, provenance, SBOM and a fresh exact-digest scan. Platform provides the restricted realm and client configuration using disposable local credentials. The Java builder and the source-only identity recipe are excluded from the runtime set. |
@@ -25,9 +28,8 @@ records eight archive manifest/config pairs from the two attempts above.
 Its `preflight-only` disposition and `.invalid` destinations are review
 evidence; they cannot be used as registry input. The reviewed UI attempt
 tested against Backend `8a4e0c15dfb205e547fd6530769a40a1453aed0b`, while the
-archive set is from Backend `c4885cc69580ee82af80343aeb8cb99f80ede924`. The
-exact pair still needs integrated qualification. Coordinate final assembly
-and executable smoke with [Platform #81](https://github.com/erp4us-org/erp4us-platform/issues/81).
+archive set is from Backend `c4885cc69580ee82af80343aeb8cb99f80ede924`.
+Use the later matching revisions below for final assembly and smoke.
 Registry/intent is outside the checked-in restricted profile.
 
 The MongoDB index selected child
@@ -44,6 +46,41 @@ NATS advisories [#83](https://github.com/erp4us-org/erp4us/issues/83) and Keyclo
 readiness remain open in [#150](https://github.com/erp4us-org/erp4us/issues/150)
 and [#157](https://github.com/erp4us-org/erp4us/issues/157). No published
 product image is an input to Platform's #72 fixture tests.
+
+### Current product handoff
+
+For the first product set, the current coordinated review inputs are Backend
+`21b1b57d5a4d6fa2bff66930161309b688ffc884` ([run 47748891517, attempt 1][backend-attempt]),
+UI `46f9655255306191cf1989b3cedf2d636c6c326b` ([run 47755760779, attempt 1][ui-attempt])
+with that exact Backend compatibility pin, and Backend-locked SDK
+`4a70a6cd851de3d85a718b986c188ae4adea794f`.
+
+- **Workspace UI:** the merged [UI promotion PR #82][ui-promotion] produced
+  [canonical publication attempt 47762110229/1][ui-publication] and its
+  [registry-readback evidence ZIP][ui-receipt]. The ZIP SHA-256
+  `87f3d1bfdfa1a16e9d7439066d0a2f14e51a36df4c92783c5493e5751272cbed`
+  matches the owner handoff. Its `publication.json` binds the preflight
+  hash and gives the immutable reference
+  `ghcr.io/erp4us-org/workspace-ui@sha256:f5fe531f0f86d236ccc2ecda95638d108a77450878db9699ed939f887e477196`
+  and config `sha256:804433054f192e6f9b4f946faf0d890c81234c7d3d3e34e5e4d739aa8632cf7b`.
+  Platform matched both digests to the preflight, checked the bundled
+  evidence file hashes and provenance/SBOM manifest subjects, and matched
+  the exact source and Backend pin. Use the receipt bytes with the reviewed
+  producer evidence. Anonymous manifest lookup returned HTTP 401; the
+  owner's successful pull-back does not establish clean-host access.
+- **Backend:** [promotion PR #302][backend-promotion] merged. The matching
+  archive is pre-publication evidence; the canonical manual promotion and
+  immutable registry readback for the seven required roles are pending.
+- **Identity and stores:** Keycloak needs approved clean-host access and
+  fresh exact-image evidence. The MongoDB and NATS product gates still need
+  passing exact-amd64-image advisory evidence.
+
+[backend-attempt]: https://github.com/erp4us-org/erp4us/actions/runs/47748891517/attempts/1
+[ui-attempt]: https://github.com/erp4us-org/erp4us-ui/actions/runs/47755760779/attempts/1
+[backend-promotion]: https://github.com/erp4us-org/erp4us/pull/302
+[ui-promotion]: https://github.com/erp4us-org/erp4us-ui/pull/82
+[ui-publication]: https://github.com/erp4us-org/erp4us-ui/actions/runs/47762110229/attempts/1
+[ui-receipt]: https://github.com/erp4us-org/erp4us-ui/actions/runs/47762110229/artifacts/16035016719
 
 ### Prepare an unsigned candidate plan
 
@@ -64,7 +101,7 @@ SBOM and scan documents under their lowercase SHA-256 filenames (no `sha256:`
 prefix) in an evidence directory. Keep the reviewed producer outputs and
 the independent SHA-256 pin of the review JSON as evidence.
 
-The review JSON has `schema_version: 1` and a `runs` array. Each run has:
+The review JSON has a `runs` array. Each run has:
 
 | Field | Reviewed value |
 |---|---|
@@ -72,10 +109,32 @@ The review JSON has `schema_version: 1` and a `runs` array. Each run has:
 | `workflow`, `run_id`, `run_attempt`, `run_sha256` | Workflow path under `.github/workflows/`, positive GitHub IDs and SHA-256 of the exact attempt response |
 | `components` | List of `{role, service_version, image, platform, kind, provenance_sha256, sbom_sha256, scan_sha256}`. Set `kind` to `registry_manifest` and `platform` to `linux/amd64`; `image` must be a fully qualified `repository@sha256:…`. The role names are `image_role` in the checked-in profile. |
 
+For product intake use `schema_version: 2` and add a `product` object:
+
+| Field | Reviewed value |
+|---|---|
+| `profile` | `restricted-ai-off` |
+| `release` | `platform_version`, `git_commit` (Platform), `created_at`, `database_schemas`, `protocol_versions`, non-null `demo_dataset_version`, `min_erpctl_version`, and `release_notes` in the [release manifest format](../specifications/platform-release-manifest.md) |
+| `compatibility` | Exact `backend_revision`, `ui_revision`, `ui_backend_revision` (must equal `backend_revision`), `sdk_revision`; `migration: "clean-install-only"` and `migrations_sha256` for the reviewed document recording owner migration/bootstrap identifiers, seed contract and compatibility constraints |
+| `static_inputs` | Map of the exact paths in `scripts/alpha_product.py` to raw SHA-256 values, copied from the reviewed Backend revision. Put the files in the evidence directory by hash, and separately stage them by relative path for the operator. |
+
+Add `config_digest` (`sha256:…`) and `publication_sha256` (raw evidence hash)
+to each component. The publication evidence must show the exact repository's
+immutable registry readback and matching manifest/config, and link the
+publication attempt to its producer evidence. For an upstream store, review
+the upstream provenance and the trusted run that verified the exact official
+Docker Hub image; the latter can have a different source identity than the
+upstream image. Require a passing digest-specific scan in either case. The
+planner checks evidence bytes and identity against the pin. The independent
+reviewer checks provenance, scan results, registry readback and compatibility
+claims before issuing the pin. Keep the migration document and reviewed evidence
+off-host with the release record.
+
 ```sh
-python3 scripts/plan-alpha-candidate.py --review review.json \
+python3 -B scripts/plan-alpha-candidate.py --review review.json \
   --review-sha256 "$REVIEW_SHA256" --evidence-dir evidence \
-  --erpctl bundle/erpctl --minimum-free-bytes "$MINIMUM_BYTES" --output-dir unsigned
+  --erpctl bundle/erpctl --verifier /absolute/path/to/trusted/erpctl \
+  --minimum-free-bytes "$MINIMUM_BYTES" --output-dir unsigned
 ```
 
 The planner matches successful push/dispatch run receipts to the pinned
@@ -88,13 +147,14 @@ inputs. Multiple components can come from the same run; another component
 can retain an earlier run, source SHA and digest. Equal digests across roles
 are preserved. The same pinned inputs produce identical output bytes.
 
-Move `compose.json` and `inventory.json` from the completed plan alongside
-the exact `erpctl` in the bundle. Merge `images` and `alpha_bundle` from
-`release-inputs.json` into the schema-2 manifest with independently reviewed
-release metadata. Keep the output unsigned until the existing release trust
-process approves the exact manifest. The planner neither signs nor invokes
-Docker, and the partial files from an interrupted write are not a completed
-plan; rerun into a fresh output directory.
+The product planner produces a complete unsigned `manifest.json` and validates
+it with the trusted verifier. Move `compose.json`, `inventory.json` and the
+unchanged `review.json` alongside the exact `erpctl` in the bundle. The
+manifest binds the inventory, which binds the product review by its raw hash.
+Use that manifest with the existing release trust process. Schema-1 reviews
+still generate `release-inputs.json` for the prior generic candidate workflow.
+The planner does not sign, invoke Docker or qualify a candidate. If interrupted,
+rerun into a fresh output directory.
 
 ## Candidate contract
 
@@ -276,6 +336,80 @@ fixture and source-rehearsal results separate from product evidence.
 | Stop and cleanup | No running project containers and the same project volume set after `stop`. On the disposable project, run `docker compose down --volumes` with the same model and project, and verify project resources are gone. |
 
 ### Operator-side configuration for the restricted model
+
+Use the reviewed Platform copies of `scripts/rehearse-alpha-product.py` and
+`scripts/alpha_product.py` as standalone operator tools. Copy the signed
+bundle and static inputs prepared above; Python 3, OpenSSL, local Linux amd64
+Docker and Compose are needed on the disposable VM. Run on the Docker host with
+an empty image store, a fresh project name and one operator. Record the VM
+profile separately. The runner checks free space on the daemon data root;
+it requires local filesystem visibility of that root.
+
+```sh
+python3 -B rehearse-alpha-product.py --erpctl /absolute/path/to/trusted/erpctl \
+  --manifest manifest.json --signature statement.json \
+  --trust-policy policy.json --trust-sha256 "$TRUST_SHA256" \
+  --bundle bundle --inputs backend-inputs --work /absolute/new/private-work-dir \
+  --project "$COMPOSE_PROJECT_NAME"
+```
+
+The runner authenticates the signed bundle, verifies and stages the pinned
+inputs, pulls once and checks each platform manifest reference and image config
+ID. It creates consumers without starting them, uses the already-pulled MongoDB
+image's `tar` in a networkless helper to populate checked project-local volumes,
+and stages the locally generated realm, TLS and owner identity files in two
+phases. It starts with `--no-build --pull never`, checks container identities,
+health and successful jobs, then pauses for browser checks. It records
+sanitized results and timings in `evidence.json`, verifies stop and retained
+project volumes on the successful path, and runs `down --volumes` on exit
+after project creation. Treat an interrupted or failed run as unqualified,
+and retain only the sanitized evidence; the work directory contains disposable
+credentials and a private Compose snapshot.
+
+#### Browser checks from a separate probe workstation
+
+Reach only the two loopback endpoints (for example via loopback-bound SSH port
+forwards on `4200` and `9443` to the disposable VM). Prepare the pinned UI
+checkout and Playwright dependencies on the probe workstation, using its
+lockfile and pinned Node. Use a private parent directory; put the generated
+synthetic `credentials.json` under its `.erp4us-preview` directory for the
+upstream test. The browser test uses the local Preview certificate exception;
+the runner separately verifies TLS with the generated certificate and checks
+discovery and JWKS. Compare the certificate fingerprint on the two ends of
+the isolated tunnel before supplying the synthetic credentials. Use the
+pinned suite with all optional Preview feature flags unset:
+
+```sh
+# In the pinned probe-only UI checkout; the VM serves the static UI.
+test "$(git rev-parse HEAD)" = "$REVIEWED_UI_REVISION"
+export ERP4US_REAL_OIDC_E2E=1 ERP4US_E2E_STATIC_RUNTIME=1
+npm run test:e2e -- --workers=1 --retries=0 --trace=off --reporter=line \
+  tests/preview-signin.spec.ts > "$PRIVATE_PROBE_LOG" 2>&1
+```
+
+Require all five tests to pass, with no retries or skips. They check real
+Keycloak login, an authorized Article search via Master Data with zero
+workspace intent calls, wrong-scope denial, live Diagnostics, and a synthetic
+Sales order through Manufacturing, Inventory and a Procurement proposal with
+quantity and reference readback. The suite reloads the same order and proposal;
+the source fallback retains the separate broker replay/idempotence proof.
+Record only the pinned revision and per-check outcomes; keep raw probe output
+private. Enter the reviewed UI commit at the runner prompt only once those
+checks pass. The runner records that as operator-confirmed browser evidence.
+
+#### AI-off boundary
+
+The UI image's built-in same-origin ingress routes `/v1/admin`, `/v1/sales`,
+`/v1/inventory`, `/v1/manufacturing`, and `/v1`/`/v2` Procurement paths to
+their owner services, and other `/v1` paths to Master Data. No Registry owner
+is present and no Registry endpoint is advertised to the browser. The workspace
+intent path stays disabled. Optional qualification must demonstrate both
+literal loopback owner sockets inside the Registry namespace and exact-route
+ingress for `/v1/workspace/goals` ([UI #80](https://github.com/erp4us-org/erp4us-ui/pull/80)),
+including denied adjacent routes and verified authorization. The current schema
+does not authorize shared network namespaces or a Registry ingress overlay.
+
+#### Volume layout and manual diagnosis
 
 The [profile](../../infrastructure/alpha/restricted-compose.json) adapts the
 pinned default Backend launcher and UI runtime above. It uses the owner's

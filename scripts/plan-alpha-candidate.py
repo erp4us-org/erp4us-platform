@@ -6,7 +6,11 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import subprocess
 import sys
+import tempfile
+
+from alpha_product import BACKEND_ROLES, PRODUCT_ROLES, STATIC_INPUTS
 
 
 PROFILE = Path(__file__).resolve().parents[1] / "infrastructure/alpha/restricted-compose.json"
@@ -134,17 +138,71 @@ def check_platform_manifest(evidence_dir, digest):
     config = registry_document(evidence_dir, descriptor.get("digest"))
     require(config.get("os") == "linux" and config.get("architecture") == "amd64",
             "runtime config platform")
+    return descriptor["digest"]
+
+
+def product_contract(review, evidence_dir):
+    fields(review, "schema_version", "runs", "product")
+    product = review["product"]
+    fields(product, "profile", "release", "compatibility", "static_inputs")
+    require(product["profile"] == "restricted-ai-off", "product profile")
+    release = product["release"]
+    fields(release, "platform_version", "git_commit", "created_at", "database_schemas",
+           "protocol_versions", "demo_dataset_version", "min_erpctl_version", "release_notes")
+    require(valid_version(release["demo_dataset_version"]), "product dataset version")
+    compatibility = product["compatibility"]
+    revisions = ("backend_revision", "ui_revision", "ui_backend_revision", "sdk_revision")
+    fields(compatibility, *revisions, "migration", "migrations_sha256")
+    require(all(matches(r"[0-9a-f]{40}", compatibility[key]) for key in revisions)
+            and compatibility["backend_revision"] == compatibility["ui_backend_revision"]
+            and compatibility["migration"] == "clean-install-only", "product compatibility pins")
+    inputs = product["static_inputs"]
+    fields(inputs, *STATIC_INPUTS)
+    for digest in (compatibility["migrations_sha256"], *inputs.values()):
+        require(matches(HEX, digest) and digest_file(evidence_dir / digest) == digest,
+                "product migration or static input evidence")
+    return product
+
+
+def check_product_component(product, run, component, config_digest):
+    role = component["role"]
+    owner = run["source_repository"]
+    revision = run["source_revision"]
+    compatibility = product["compatibility"]
+    image = component["image"]
+    require(component["config_digest"] == config_digest, "product image config digest")
+    if role in BACKEND_ROLES:
+        require(owner == "github.com/erp4us-org/erp4us"
+                and revision == compatibility["backend_revision"]
+                and image.startswith(f"ghcr.io/erp4us-org/erp4us-runtime-{role}@"),
+                "Backend product owner or pin")
+    elif role == "workspace-ui":
+        require(owner == "github.com/erp4us-org/erp4us-ui"
+                and revision == compatibility["ui_revision"]
+                and image.startswith("ghcr.io/erp4us-org/workspace-ui@"), "UI product owner or pin")
+    elif role == "preview-identity":
+        require(owner == "github.com/erp4us-org/erp4us"
+                and image.startswith("ghcr.io/erp4us-org/preview-keycloak@"),
+                "Preview identity product owner")
+    else:
+        require(image.startswith(f"docker.io/library/{role}@"), "official store image")
 
 
 def read_review(document, pin, evidence_dir, required_roles):
     require(matches(HEX, pin) and hashlib.sha256(document).hexdigest() == pin, "review SHA-256")
     review = json.loads(document, object_pairs_hook=unique_object)
-    fields(review, "schema_version", "runs")
-    require(type(review["schema_version"]) is int and review["schema_version"] == 1, "review schema")
+    require(isinstance(review, dict) and type(review.get("schema_version")) is int
+            and review["schema_version"] in (1, 2), "review schema")
+    product = None
+    if review["schema_version"] == 2:
+        require(required_roles == PRODUCT_ROLES, "product image roles")
+        product = product_contract(review, evidence_dir)
+    else:
+        fields(review, "schema_version", "runs")
     require(isinstance(review["runs"], list) and review["runs"], "producer runs")
     seen_runs = set()
     checked_artifacts = set()
-    checked_manifests = set()
+    checked_manifests = {}
     components = {}
     for run in review["runs"]:
         fields(run, "source_repository", "source_revision", "workflow", "run_id",
@@ -163,7 +221,9 @@ def read_review(document, pin, evidence_dir, required_roles):
         check_run_receipt(run, evidence_dir)
         require(isinstance(run["components"], list) and run["components"], "run components")
         for component in run["components"]:
-            fields(component, "role", "service_version", "image", "platform", "kind", *EVIDENCE)
+            evidence_fields = EVIDENCE if product is None else (*EVIDENCE, "publication_sha256")
+            fields(component, "role", "service_version", "image", "platform", "kind", *evidence_fields,
+                   *(("config_digest",) if product is not None else ()))
             role = component["role"]
             require(isinstance(role, str) and role in required_roles and role not in components,
                     "unexpected or duplicate image role")
@@ -174,10 +234,11 @@ def read_review(document, pin, evidence_dir, required_roles):
             registry = reference[1].split("/", 1)[0]
             require(":" not in registry or 0 < int(registry.split(":")[1]) <= 65535, "registry port")
             if reference[2] not in checked_manifests:
-                check_platform_manifest(evidence_dir, reference[2])
-                checked_manifests.add(reference[2])
+                checked_manifests[reference[2]] = check_platform_manifest(evidence_dir, reference[2])
+            if product is not None:
+                check_product_component(product, run, component, checked_manifests[reference[2]])
             require(valid_version(component["service_version"]), "component version")
-            for kind in EVIDENCE:
+            for kind in evidence_fields:
                 digest = component[kind]
                 require(matches(HEX, digest), "evidence digest")
                 if digest not in checked_artifacts:
@@ -194,7 +255,7 @@ def read_review(document, pin, evidence_dir, required_roles):
             }
             components[role] = (image, producer)
     require(components.keys() == required_roles, "incomplete image roles")
-    return components
+    return components, product
 
 
 def plan(review, pin, evidence_dir, erpctl, minimum_free_bytes):
@@ -204,7 +265,7 @@ def plan(review, pin, evidence_dir, erpctl, minimum_free_bytes):
         for name, service in sorted(compose["services"].items())
     ]
     roles = {service["image_role"] for service in services}
-    components = read_review(review, pin, evidence_dir, roles)
+    components, product = read_review(review, pin, evidence_dir, roles)
     for binding in services:
         _, producer = components[binding["image_role"]]
         compose["services"][binding["service"]]["image"] = producer["image"]
@@ -222,7 +283,13 @@ def plan(review, pin, evidence_dir, erpctl, minimum_free_bytes):
             "inventory_sha256": hashlib.sha256(bundle_files["inventory.json"]).hexdigest(),
         },
     }
-    return {**bundle_files, "release-inputs.json": json_bytes(manifest_inputs)}
+    if product is None:
+        return {**bundle_files, "release-inputs.json": json_bytes(manifest_inputs)}
+    manifest = {
+        **product["release"], **manifest_inputs, "schema_version": 2, "channel": "nightly",
+        "compatible_architectures": ["amd64"], "upgrade_paths": [],
+    }
+    return {**bundle_files, "manifest.json": json_bytes(manifest), "review.json": review}
 
 
 def main():
@@ -231,20 +298,33 @@ def main():
     parser.add_argument("--review-sha256", required=True, help="independently obtained review pin")
     parser.add_argument("--evidence-dir", type=Path, required=True)
     parser.add_argument("--erpctl", type=Path, required=True)
+    parser.add_argument("--verifier", type=Path, help="independently trusted erpctl for product manifest validation")
     parser.add_argument("--minimum-free-bytes", type=int, required=True)
     parser.add_argument("--output-dir", type=Path, required=True, help="new directory for unsigned inputs")
     args = parser.parse_args()
     try:
         require(positive_int(args.minimum_free_bytes, 64), "minimum free bytes")
         documents = plan(read_document(args.review), args.review_sha256, args.evidence_dir,
-                         args.erpctl, args.minimum_free_bytes)
+                          args.erpctl, args.minimum_free_bytes)
+        if "manifest.json" in documents:
+            require(args.verifier is not None and args.verifier.is_absolute(),
+                    "product intake requires an absolute --verifier path")
+            # Validate the completed manifest before publishing a completed plan.
+            with tempfile.NamedTemporaryFile() as candidate:
+                candidate.write(documents["manifest.json"])
+                candidate.flush()
+                verified = subprocess.run(
+                    [args.verifier, "release", "validate", candidate.name, "--channel", "nightly"],
+                    capture_output=True, timeout=30,
+                )
+                require(verified.returncode == 0, "invalid completed product manifest")
         args.output_dir.mkdir(mode=0o700)
         for name, data in documents.items():
             with (args.output_dir / name).open("xb") as stream:
                 stream.write(data)
     except InvalidIntake as error:
         sys.exit(f"Invalid candidate intake: {error}")
-    except (OSError, ValueError, RecursionError):
+    except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
         sys.exit("Cannot read or write candidate intake documents")
 
 
