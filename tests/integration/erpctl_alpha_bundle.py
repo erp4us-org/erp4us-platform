@@ -1158,7 +1158,19 @@ def local_product_runtime(work, cli):
         runtime.stage("fixture-data", BUSYBOX, [marker])
         runtime.compose_run("fixture start", "up", "-d", "--no-build", "--pull", "never",
                             "--wait", "--wait-timeout", "45", timeout=60)
-        runtime.check_services(model)
+        inventory = runtime.check_services(model)
+        assert inventory["services"]["api"]["state"] == "running"
+        assert inventory["services"]["api"]["container_health"] == "healthy"
+        assert inventory["services"]["api"]["config_digest"] == image
+        assert inventory["services"]["seed"]["exit_code"] == 0
+        wrong_ports = deepcopy(model)
+        wrong_ports["services"]["api"]["ports"] = []
+        try:
+            runtime.check_services(wrong_ports)
+        except runner.RehearsalError as error:
+            assert str(error) == "unexpected runtime port bindings: api"
+        else:
+            raise AssertionError("Unexpected publication was accepted")
         result = runtime.compose_run("fixture HTTP readback", "exec", "-T", "api",
                                      "wget", "-qO-", "http://127.0.0.1:8080/")
         assert result == b"alpha-fixture\n"

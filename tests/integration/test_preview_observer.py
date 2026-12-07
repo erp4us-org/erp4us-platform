@@ -74,6 +74,23 @@ class ObservationTests(unittest.TestCase):
         self.assertEqual(window.first, 3)
         self.assertEqual(json.loads(window.encode())["records"], [])
 
+    def test_snapshot_uses_project_inventory_and_emits_only_known_log_records(self):
+        project = "erp4us-diagnostics-test"
+        row = f"{'a' * 64}\t{project}\tmanufacturing\tFalse\trunning\n".encode()
+        logs = (b"2026-03-01T12:30:45.123Z erp4us-diagnostic-v1 manufacturing_listening\n"
+                b"2026-03-01T12:30:45.123Z synthetic-fixture-credential-122\n")
+        observed_at = 1_772_368_245_124
+        with patch.object(observer, "docker", side_effect=[row, logs]), patch.object(
+            observer.time, "time_ns", return_value=observed_at * 1_000_000,
+        ):
+            result = observer.snapshot(project)
+        self.assertEqual(result["observed_at_unix_ms"], observed_at)
+        self.assertEqual(result["services"]["manufacturing"], "present_running")
+        self.assertEqual(result["records"], [{
+            "observed_at_unix_ms": observed_at - 1, "service": "manufacturing",
+            "severity": "info", "code": "manufacturing_listening",
+        }])
+
 
 if __name__ == "__main__":
     unittest.main()

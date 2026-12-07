@@ -291,10 +291,14 @@ to avoid conflicts with the services and are checked with the original HTTP
 origin and TLS issuer. Chromium uses a SOCKS forward in the same SSH session
 so both browser URLs remain literal `127.0.0.1`. The entry smoke still checks
 the real Keycloak login form and exact callback target. The journey then
-reuses the pinned UI's Sales and auditor tests in separate disposable browser
-contexts. It checks the actual callback navigation, both sign-outs, the
-confirmed Sales order and reopened five-line shortage proposal, and the
-auditor's `403` from the Manufacturing owner through the same browser proxy.
+reuses the pinned UI's Sales, auditor and platform monitor tests in separate
+disposable browser contexts. It checks the actual callback navigation and
+sign-outs, the confirmed Sales order and reopened five-line shortage proposal,
+and the auditor's `403` from the Manufacturing owner through the same browser proxy.
+The read-only platform monitor sees actual application health and receives
+`403` on a NovaMotion Manufacturing read. The auditor also receives `403`
+from application health. The monitor has no company grant or lifecycle
+permission.
 The forwarded public browser metadata must match the default realm and
 client with no optional feature switches. Purchase issuance and receiving
 are outside this journey.
@@ -311,10 +315,10 @@ Use the job log and step summary for these separate observations:
 
 | Phase | Recorded evidence |
 | --- | --- |
-| Source and preflight | Exact Platform PR head and tested checkout (GitHub's PR merge commit), Backend, UI and SDK revisions, lock hashes, OS/architecture, tools and available memory, disk and CPUs. |
+| Source and preflight | Exact Platform PR head checked out by `operator-entry`, Backend, UI and SDK revisions, lock hashes, OS/architecture, tools and available memory, disk and CPUs. |
 | Cold launcher and UI preparation | Source fetch time, launcher build-and-seed time, locked `npm ci` time and separate UI startup/readiness time. Build/seed and npm phases record before/after and two-second sampled minimum available host memory and free disk, plus interval-average host CPU busy percentage. |
 | Ready, idle stack | One CPU/memory sample per running container, Angular process-group RSS (shared pages may be counted more than once), and host headroom before browser traffic. |
-| SSH browser journey | `ssh-entry` records the fixed forwards and login-form check. `ssh-sales-and-sign-out` and `ssh-auditor-and-sign-out` record elapsed time, interval-average host CPU busy and before/after and two-second sampled minimum headroom. The corresponding `-passed` markers indicate completed assertions. Playwright output and captures are disabled to keep credentials and callback query strings out of evidence. |
+| SSH browser journey | `ssh-entry` records the fixed forwards and login-form check. `ssh-sales-and-sign-out`, `ssh-auditor-and-sign-out` and `ssh-platform-monitor-and-sign-out` record elapsed time, interval-average host CPU busy and before/after and two-second sampled minimum headroom. The corresponding `-passed` markers require exactly one passing test in each lane. Playwright captures are disabled and its private result is reduced to test counts before reporting. |
 
 Workspace and Docker data-root free bytes may refer to the same filesystem;
 do not sum them. Host memory/disk samples include other runner activity and

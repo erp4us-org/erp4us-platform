@@ -7,6 +7,8 @@ found no complete, verified registry image set. [Platform #81](https://github.co
 adds the AI-off intake and clean-host rehearsal. Product signing and
 qualification remain open. For today's operator-only workflow, use the
 [restricted source rehearsal](restricted-demonstrator.md).
+See [#88's demonstrator qualification record](demonstrator-qualification-88.md)
+for the current producer, store and operator-boundary gaps.
 
 ## Producer intake
 
@@ -347,8 +349,9 @@ fixture and source-rehearsal results separate from product evidence.
 
 ### Operator-side configuration for the restricted model
 
-Use the reviewed Platform copies of `scripts/rehearse-alpha-product.py` and
-`scripts/alpha_product.py` as standalone operator tools. Copy the signed
+Use the reviewed Platform copies of `scripts/rehearse-alpha-product.py`,
+`scripts/alpha_product.py` and `scripts/observe-preview-runtime.py` in one
+directory as standalone operator tools. Copy the signed
 bundle and static inputs prepared above; Python 3, OpenSSL, local Linux amd64
 Docker and Compose are needed on the disposable VM. Run on the Docker host with
 an empty image store, a fresh project name and one operator. Record the VM
@@ -369,7 +372,10 @@ ID. It creates consumers without starting them, uses the already-pulled MongoDB
 image's `tar` in a networkless helper to populate checked project-local volumes,
 and stages the locally generated realm, TLS and owner identity files in two
 phases. It starts with `--no-build --pull never`, checks container identities,
-health and successful jobs, then pauses for browser checks. It records
+health, actual port bindings and successful jobs, then pauses for browser
+checks. The host observer separately samples the three allowlisted services
+and retains only bounded, recognized diagnostic event codes. An empty log
+sample does not establish log availability in the workspace. The runner records
 sanitized results and timings in `evidence.json`, verifies stop and retained
 project volumes on the successful path, and runs `down --volumes` on exit
 after project creation. Treat an interrupted or failed run as unqualified,
