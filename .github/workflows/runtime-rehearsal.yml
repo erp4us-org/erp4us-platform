@@ -65,7 +65,7 @@ jobs:
         run: python3 scripts/rehearsal/operator_smoke_ci.py
   alpha-bundle:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 40
     env:
       COMPOSE_PROJECT_NAME: alpha-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
@@ -82,3 +82,7 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
         run: bash tests/integration/alpha_model_fixture.sh
+      - name: Rehearse trusted HTTPS with Registry built from pinned owner source
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: bash tests/integration/alpha_model_fixture.sh --source

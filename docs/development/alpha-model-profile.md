@@ -70,9 +70,39 @@ before enabling an incompatible profile. The check compares operator-supplied
 metadata; it neither inspects an index nor registers a route, reads a vector,
 or sends an embedding request.
 
-### Existing operator-managed LiteLLM
+### Synthetic trusted HTTPS (Backend #315)
 
-The reviewed Registry adapter uses exactly one operator-selected IPv4
+For the source fixture, set `mode` to `trusted-https`, keep both `embedding`
+and `index` null, and replace `generation.endpoint` with:
+
+```json
+{
+  "origin": "https://fixture-model.invalid:18092",
+  "connect_ip": "127.0.0.1",
+  "ca_file": "/fixture/model-ca.der"
+}
+```
+
+In this mode `generation.secret_file` is required. The fixture generates a
+local CA and DNS-name leaf certificate and stages the DER trust anchor,
+configuration and synthetic bearer in Registry's read-only volume. The leaf
+key lives in the driver volume; neither the CA private key nor user identity
+keys are mounted in Registry. The renderer accepts only reserved `.invalid`
+DNS origins and literal IPv4 loopback connect addresses for this rehearsal.
+Registry sends a single TLS-verified `POST /v1/chat/completions`, with the
+origin name for SNI and Host. The fast text alias alone can classify an
+authorized read. Assistant, reasoning and embedding routes are metadata;
+embedding health remains `disabled`. Removing the `model` object restores
+deterministic reads; the classic AI-off installation model remains separate.
+
+The [owner's exact HTTPS contract][https-pilot] covers explicit TLS trust,
+usage and egress limits. Product activation requires a compatible, published
+Registry digest and reviewed ingress, namespace and admission wiring. See
+the [owner and store reconciliation](demonstrator-qualification-90.md).
+
+### Loopback-only published fixture
+
+The previously published Registry adapter uses exactly one operator-selected IPv4
 loopback socket and `POST /v1/chat/completions`. Only a LiteLLM listener in the
 **same Registry namespace** with upstream forwarding prohibited fits this
 contract. For that setup the operator supplies the socket and the LiteLLM
@@ -82,9 +112,9 @@ and the 128-token completion ceiling. Configure the listener to disable prompt
 logging, persistence, forwarding and provider fallbacks, and enforce no
 upstream egress at the network boundary. A DNS name, bridge hostname, HTTPS
 URL or loopback relay to a remote LiteLLM instance is outside this contract.
-Remote use of the existing service needs a reviewed owner transport with TLS,
-destination and data policy, and a new exact-image qualification. The rehearsal
-never accesses that service.
+Using a remote service would require a reviewed deployment egress and data
+policy and a separately qualified image. Both rehearsals use synthetic local
+model endpoints.
 
 Registry admits at most one model call at a time and 1–60 calls per minute
 per instance, charging the worst-case 2048 input and 128 output tokens per
@@ -108,10 +138,11 @@ project:
 
 ```sh
 bash tests/integration/alpha_model_fixture.sh
+bash tests/integration/alpha_model_fixture.sh --source
 ```
 
 Use the assigned `COMPOSE_PROJECT_NAME` and `TMPDIR`. The harness verifies the
-pinned owner fixture digests, pulls the images with an empty Docker client
+pinned owner fixture hashes, pulls images with an empty Docker client
 config, seeds disposable volumes, and shares the networkless fixture
 namespace with Registry. It publishes no ports and tears down the project
 with `docker compose down --volumes`. It tests routes absent, deterministic
@@ -122,8 +153,17 @@ identity, owners and OpenAI-compatible endpoint are synthetic. This provides
 no live store, Keycloak login, browser ingress, business durability, document
 extraction or semantic index evidence.
 
+`--source` instead builds Registry from the exact Backend #315 merge with
+the owner's Dockerfile. It checks AI-off before and after the opt-in,
+DNS-name rejection before model HTTP, authorized TLS classification,
+redirect and missing-usage denial, request opt-out, scope and grant denial,
+and redacted health and logs. Builds and pulls acquire public inputs before
+runtime; the shared fixture namespace has only loopback, with no public
+ports, external DNS or model egress. This lane is source-build evidence.
+
 See the [#86 exact-image preflight](alpha-preflight-86.md) for Registry
 intake evidence and the remaining product blockers.
 
 [pilot]: https://github.com/erp4us-org/erp4us/blob/21b1b57d5a4d6fa2bff66930161309b688ffc884/docs/development/workspace-intent-pilot.md
+[https-pilot]: https://github.com/erp4us-org/erp4us/blob/9f5b2d998fab0195d781b595b658fe0c8d885f8e/docs/development/workspace-intent-pilot.md#trusted-https-opt-in-314
 [runtime]: https://github.com/erp4us-org/erp4us/blob/21b1b57d5a4d6fa2bff66930161309b688ffc884/docs/development/registry-runtime-candidate.md

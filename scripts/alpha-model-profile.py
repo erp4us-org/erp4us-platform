@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render the published Registry's loopback workspace pilot configuration."""
+"""Render Registry workspace pilot configuration for disposable rehearsals."""
 
 import argparse
 import ipaddress
@@ -45,6 +45,28 @@ def integer(value, maximum, field):
     require(type(value) is int and 1 <= value <= maximum, field)
 
 
+def mount_path(value, field):
+    require(isinstance(value, str) and re.fullmatch(r"/[A-Za-z0-9_./-]+", value)
+            and all(part not in ("", ".", "..") for part in value[1:].split("/")), field)
+
+
+def fixture_https(value, owners):
+    field = "model.generation.endpoint"
+    endpoint = fields(value, "origin connect_ip ca_file", field)
+    origin = endpoint["origin"]
+    label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+    match = re.fullmatch(rf"https://((?:{label}\.)+invalid)(?::([1-9][0-9]{{0,4}}))?",
+                         origin) if isinstance(origin, str) else None
+    require(match is not None and len(match[1]) <= 253, f"{field}.origin")
+    port = int(match[2] or 443)
+    ip = endpoint["connect_ip"]
+    require(isinstance(ip, str), f"{field}.connect_ip")
+    socket = loopback(f"{ip}:{port}", f"{field}.connect_ip or port")
+    require(socket not in owners, f"{field} overlaps owner")
+    mount_path(endpoint["ca_file"], f"{field}.ca_file")
+    return endpoint
+
+
 def embedding_identity(value, field):
     fields(value, "model_id dimensions index_version", field)
     identifier(value["model_id"], f"{field}.model_id")
@@ -59,7 +81,8 @@ def render(profile):
     if profile["mode"] == "off":
         require(all(profile[key] is None for key in ("model", "embedding", "index")), "off profile")
         return config
-    require(profile["mode"] == "on", "mode")
+    require(profile["mode"] in ("on", "trusted-https"), "mode")
+    https = profile["mode"] == "trusted-https"
     model = fields(profile["model"], "scope calls_per_minute generation", "model fields")
     scope = fields(model["scope"], "tenant organization", "model.scope")
     for key, value in scope.items():
@@ -73,15 +96,20 @@ def render(profile):
     integer(model["calls_per_minute"], 60, "model.calls_per_minute")
     generation = fields(model["generation"], "endpoint model_id max_input_tokens secret_file",
                         "model.generation")
-    endpoint = loopback(generation["endpoint"], "model.generation.endpoint")
-    require(endpoint not in config.values(), "model.generation.endpoint overlaps owner")
+    if https:
+        endpoint = fixture_https(generation["endpoint"], config.values())
+        require(profile["embedding"] is None and profile["index"] is None,
+                "trusted-https fixture does not admit an embedding/index configuration")
+    else:
+        endpoint = loopback(generation["endpoint"], "model.generation.endpoint")
+        require(endpoint not in config.values(), "model.generation.endpoint overlaps owner")
     identifier(generation["model_id"], "model.generation.model_id")
     integer(generation["max_input_tokens"], 2048, "model.generation.max_input_tokens")
     secret_file = generation["secret_file"]
-    if secret_file is not None:
-        require(isinstance(secret_file, str) and re.fullmatch(r"/[A-Za-z0-9_./-]+", secret_file)
-                and all(part not in ("", ".", "..") for part in secret_file[1:].split("/")),
-                "model.generation.secret_file")
+    if https or secret_file is not None:
+        mount_path(secret_file, "model.generation.secret_file")
+    if https:
+        require(secret_file != endpoint["ca_file"], "model.generation.secret_file overlaps CA")
 
     # Only the text route exists in the published image. Keep the embedding
     # contract out of Registry until there is an owner adapter and index.
@@ -93,12 +121,19 @@ def render(profile):
               "max_input_tokens": generation["max_input_tokens"]}
     if secret_file is not None:
         openai["secret_file"] = secret_file
-    config["model"] = {
-        "scope": scope, "egress": "loopback_no_upstream",
+    model_config = {
+        "scope": scope, "egress": "trusted_https" if https else "loopback_no_upstream",
         "calls_per_minute": model["calls_per_minute"],
         "routes": {"fast": "generation"},
         "profiles": {"generation": {"capability": "text", "openai": openai}},
     }
+    if https:
+        model_config["routes"].update(assistant="assistant", reasoning="reasoning", embedding="embedding")
+        model_config["profiles"].update(
+            assistant={"capability": "text"}, reasoning={"capability": "text"},
+            embedding={"capability": "embedding"},
+        )
+    config["model"] = model_config
     return config
 
 

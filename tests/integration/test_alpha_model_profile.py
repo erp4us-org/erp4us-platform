@@ -23,6 +23,18 @@ PROFILE = {
     "embedding": EMBEDDING.copy(),
     "index": EMBEDDING.copy(),
 }
+HTTPS_ENDPOINT = {
+    "origin": "https://model.invalid:18888",
+    "connect_ip": "127.0.0.1",
+    "ca_file": "/run/model/ca.der",
+}
+
+
+def https_profile():
+    profile = copy.deepcopy(PROFILE)
+    profile.update(mode="trusted-https", embedding=None, index=None)
+    profile["model"]["generation"]["endpoint"] = HTTPS_ENDPOINT.copy()
+    return profile
 
 
 class AlphaModelProfileTests(unittest.TestCase):
@@ -69,6 +81,50 @@ class AlphaModelProfileTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(output), {key: off[key] for key in ("master_data", "inventory")})
         self.assert_rejected(dict(off, model=PROFILE["model"]), "off profile")
+
+    def test_https_matches_owner_contract_with_inactive_capabilities(self):
+        result, output = self.run_renderer(https_profile())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        model = json.loads(output)["model"]
+        self.assertEqual(model["egress"], "trusted_https")
+        self.assertEqual(model["routes"], {"fast": "generation", "assistant": "assistant",
+                                          "reasoning": "reasoning", "embedding": "embedding"})
+        self.assertEqual(model["profiles"], {
+            "generation": {"capability": "text", "openai": {
+                "endpoint": HTTPS_ENDPOINT, "model": "test-text",
+                "max_input_tokens": 1024, "secret_file": "/run/secrets/not-present",
+            }},
+            "assistant": {"capability": "text"},
+            "reasoning": {"capability": "text"},
+            "embedding": {"capability": "embedding"},
+        })
+
+    def test_https_denies_non_fixture_and_ambiguous_destinations(self):
+        for origin in ("https://models.example.com", "https://127.0.0.1:18888",
+                       "http://model.invalid", "https://user@model.invalid",
+                       "https://model.invalid/", "https://model.invalid?",
+                       "https://model.invalid:0", "https://model.invalid#"):
+            with self.subTest(origin=origin):
+                profile = https_profile()
+                profile["model"]["generation"]["endpoint"]["origin"] = origin
+                self.assert_rejected(profile, "model.generation.endpoint.origin")
+        for field, value, reason in (
+            ("connect_ip", "192.0.2.1", "connect_ip or port"),
+            ("origin", "https://model.invalid:65536", "connect_ip or port"),
+            ("ca_file", "ca.der", "ca_file"),
+        ):
+            with self.subTest(field=field):
+                profile = https_profile()
+                profile["model"]["generation"]["endpoint"][field] = value
+                self.assert_rejected(profile, f"model.generation.endpoint.{reason}")
+        profile = https_profile()
+        profile["model"]["generation"]["endpoint"]["origin"] = "https://model.invalid:8080"
+        self.assert_rejected(profile, "model.generation.endpoint overlaps owner")
+        profile = https_profile()
+        profile["model"]["generation"]["secret_file"] = None
+        self.assert_rejected(profile, "model.generation.secret_file")
+        self.assert_rejected(dict(https_profile(), index=EMBEDDING),
+                             "trusted-https fixture does not admit an embedding/index configuration")
 
     def test_changed_embedding_identity_requires_reindex(self):
         for field, value in (("model_id", "another-model"), ("dimensions", 4), ("index_version", "v2")):
