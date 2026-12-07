@@ -7,14 +7,30 @@ umask 077
 mkdir -p -- "${1:?pass a directory for the raw evidence}"
 out=$(cd -- "$1" && pwd)
 src=$(cd -- "$(dirname -- "$0")" && pwd)
-work=$(mktemp -d "$TMPDIR/mongo-candidate.XXXXXX")
+work=$(mktemp -d "$TMPDIR/$COMPOSE_PROJECT_NAME-mongo.XXXXXX")
+builder=${work##*/}
+builder=${builder,,}
+builder_created=false
+cleanup() {
+    local result=$?
+    if [[ $builder_created == true ]]; then
+        docker buildx rm "$builder" || result=1
+    fi
+    rm -rf -- "$work"
+    exit "$result"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 mkdir "$work/inputs" "$work/context" "$work/docker"
 export DOCKER_CONFIG="$work/docker"
 image="$COMPOSE_PROJECT_NAME-mongo:fixture"
 
+# Use the archive exporter without loading or unpacking into the daemon.
+mkdir "$out/oci"
+buildkit=docker.io/moby/buildkit@sha256:3eea2ed5d1766c44eb4740853abf56ba85ad40b2c8d4a22e047cbacf15f463c8
 docker version > "$out/docker.txt"
 docker buildx version > "$out/buildx.txt"
-docker buildx inspect > "$out/builder.txt"
 git -C "$src" rev-parse HEAD > "$out/revision.txt"
 
 cp "$src"/{Dockerfile,publisher.sha256,payload.sha256,start.sh,fixture.js} "$work/context/"
@@ -30,17 +46,13 @@ done < "$src/publisher.sha256"
 ( cd "$work/inputs"; sha256sum --strict -c "$src/publisher.sha256" )
 mv "$work/inputs" "$work/context/"
 
-docker buildx build --platform linux/amd64 --network=none --progress plain --provenance=false \
-    --build-arg SOURCE_DATE_EPOCH=1796660000 --output type=docker,rewrite-timestamp=true \
+docker buildx create --name "$builder" --driver docker-container --driver-opt "image=$buildkit"
+builder_created=true
+docker buildx inspect --bootstrap "$builder" > "$out/builder.txt"
+docker buildx build --builder "$builder" --platform linux/amd64 --network=none --progress plain --provenance=false \
+    --build-arg SOURCE_DATE_EPOCH=1796660000 --output "type=oci,tar=false,rewrite-timestamp=true,dest=$out/oci" \
     --metadata-file "$out/build.json" --tag "$image" "$work/context" 2>&1 | tee "$out/build.log"
-docker image inspect "$image" > "$out/image.json"
-(
-    container=$(docker create --network none "$image")
-    trap 'docker rm "$container" >/dev/null' EXIT
-    mkdir -p "$out/inventory"
-    docker cp "$container:/usr/share/mongo-candidate/." "$out/inventory"
-)
-docker image save "$image" -o "$work/image.tar"
+python3 "$src/verify-oci.py" "$out"
 
 version=0.76.2
 archive=trivy_${version}_Linux-64bit.tar.gz
@@ -52,16 +64,18 @@ curl --fail --silent --show-error --location --retry 2 \
     tar -xzf "$archive" trivy
 )
 trivy=("$work/trivy" --cache-dir "$work/cache" --timeout 15m)
-"${trivy[@]}" image --input "$work/image.tar" --platform linux/amd64 --scanners vuln --severity HIGH,CRITICAL \
+digest=$(jq -er '."containerimage.digest"' "$out/build.json")
+id=$(jq -er '."containerimage.config.digest"' "$out/build.json")
+subject="$out/oci@$digest"
+"${trivy[@]}" image --input "$subject" --platform linux/amd64 --scanners vuln --severity HIGH,CRITICAL \
     --format json --output "$out/advisories.json"
-"${trivy[@]}" image --input "$work/image.tar" --platform linux/amd64 --format spdx-json --output "$out/image.spdx.json"
+"${trivy[@]}" image --input "$subject" --platform linux/amd64 --format spdx-json --output "$out/image.spdx.json"
 "${trivy[@]}" --version > "$out/trivy.txt"
 
-id=$(jq -er '.[0].Id' "$out/image.json")
 jq -e --arg id "$id" '.Metadata.ImageID == $id and any(.Results[]?; .Class == "os-pkgs")' \
     "$out/advisories.json" > /dev/null
 jq '[.Results[].Vulnerabilities[]? | select((.FixedVersion // "") != "") |
     {VulnerabilityID, PkgName, InstalledVersion, FixedVersion, Severity}]' \
     "$out/advisories.json" > "$out/fixable.json"
-printf 'Evidence for %s: %s fixable HIGH/CRITICAL findings. Full qualification requires inventory review.\n' \
-    "$id" "$(jq length "$out/fixable.json")"
+printf 'Evidence for %s (config %s): %s fixable HIGH/CRITICAL findings. Full qualification requires inventory review.\n' \
+    "$digest" "$id" "$(jq length "$out/fixable.json")"

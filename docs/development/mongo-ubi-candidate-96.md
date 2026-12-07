@@ -54,10 +54,11 @@ installation manifest.
 ## Assemble and inspect the exact candidate
 
 Run from the Platform root with the assigned, empty `COMPOSE_PROJECT_NAME` on a
-disposable daemon. The helper uses an empty Docker client configuration for
-anonymous pulls, keeping the provided daemon routing. It uses `$TMPDIR` for
-downloads, build context and scanner caches. The hosted PR evidence job runs
-the same helper on the exact head when candidate inputs change.
+disposable daemon. Use a fresh evidence directory for each run. The helper uses
+an empty Docker client configuration for anonymous pulls, keeping the provided
+daemon routing. It uses `$TMPDIR` for downloads, build context and scanner caches.
+The hosted PR evidence job runs the same helper on the exact head when
+candidate inputs change.
 
 ```bash
 evidence=.sortie/issue-96-evidence
@@ -65,13 +66,23 @@ bash infrastructure/mongo-candidate/inspect-candidate.sh "$evidence"
 jq -e 'length == 0' "$evidence/fixable.json"
 ```
 
-The helper records producer tools, build metadata, local config ID, raw
-advisories and SPDX. It uses checksummed Trivy `0.76.2` from the
-[publisher release][trivy]. The separate `jq` check applies the
-[existing advisory predicate][gate]. A successful evidence job means the
+The helper uses a disposable, digest-pinned BuildKit `0.34.0` builder and
+exports a single-platform OCI layout to `oci/`, with `SOURCE_DATE_EPOCH`
+and layer timestamp rewriting. The separate exporter avoids the Docker
+image store's incompatible `unpack` option. Before scanning, it verifies the
+manifest and config digests against BuildKit metadata and verifies the size and
+SHA-256 of every referenced blob. The reports include the original index,
+manifest and config, and the inventory read from the verified layers. No
+candidate image is imported or started during evidence collection.
+
+Checksummed Trivy `0.76.2` from the [publisher release][trivy] reads the exact
+manifest from that layout for both advisories and SPDX; the advisory report
+must identify the verified config and include OS coverage. CI retains the
+reports and inventory, excluding OCI blobs. The separate `jq` check applies
+the [existing advisory predicate][gate]. A successful evidence job means the
 reports were collected; see `fixable.json` for the actual gate result.
-Reconcile SPDX with `/usr/share/mongo-candidate/` and the signed inventory
-files inside the exact image; report missing coverage separately.
+Reconcile SPDX with the extracted inventory and publisher SBOMs; report
+missing coverage separately.
 
 ### Native evidence
 
@@ -104,11 +115,14 @@ No live database, transaction, dump, restore or rollback ran in this probe.
 ## Recovery after qualification
 
 Once provenance, inventory and advisory review pass for the exact subject,
-run:
+import that same verified local layout (for example with Skopeo) before running:
 
 ```bash
 export MONGO_CANDIDATE_IMAGE="$COMPOSE_PROJECT_NAME-mongo:fixture"
-bash infrastructure/mongo-candidate/rehearse.sh "$evidence/advisories.json"
+skopeo copy "oci:$evidence/oci" "docker-daemon:$MONGO_CANDIDATE_IMAGE"
+test "$(docker image inspect --format '{{.Id}}' "$MONGO_CANDIDATE_IMAGE")" = \
+    "$(jq -er '.config.digest' "$evidence/manifest.json")" &&
+    bash infrastructure/mongo-candidate/rehearse.sh "$evidence/advisories.json"
 ```
 
 The runner checks the raw report against the local config ID and refuses a
