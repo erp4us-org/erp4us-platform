@@ -47,7 +47,12 @@ readiness remain open in [#150](https://github.com/erp4us-org/erp4us/issues/150)
 and [#157](https://github.com/erp4us-org/erp4us/issues/157). No published
 product image is an input to Platform's #72 fixture tests.
 
-### Current product handoff
+### Product handoff
+
+The [#84 preflight](alpha-preflight-84.md) adds the verified Backend and
+Workspace publication inputs, per-package anonymous pull results, and
+fresh exact-image MongoDB and NATS scans. Use that partial handoff for
+follow-up qualification.
 
 For the first product set, the current coordinated review inputs are Backend
 `21b1b57d5a4d6fa2bff66930161309b688ffc884` ([run 47748891517, attempt 1][backend-attempt]),
@@ -68,12 +73,12 @@ with that exact Backend compatibility pin, and Backend-locked SDK
   the exact source and Backend pin. Use the receipt bytes with the reviewed
   producer evidence. Anonymous manifest lookup returned HTTP 401; the
   owner's successful pull-back does not establish clean-host access.
-- **Backend:** [promotion PR #302][backend-promotion] merged. The matching
-  archive is pre-publication evidence; the canonical manual promotion and
-  immutable registry readback for the seven required roles are pending.
-- **Identity and stores:** Keycloak needs approved clean-host access and
-  fresh exact-image evidence. The MongoDB and NATS product gates still need
-  passing exact-amd64-image advisory evidence.
+- **Backend:** [promotion PR #302][backend-promotion] merged. The
+  canonical promotion published eight roles with immutable producer readback.
+  The restricted profile takes seven; Registry stays outside the profile.
+- **Identity and stores:** Keycloak has authenticated owner OIDC and scan
+  proof; anonymous access and raw intake evidence are missing. Neither
+  current upstream store digest passes the unchanged advisory gate.
 
 [backend-attempt]: https://github.com/erp4us-org/erp4us/actions/runs/47748891517/attempts/1
 [ui-attempt]: https://github.com/erp4us-org/erp4us-ui/actions/runs/47755760779/attempts/1
