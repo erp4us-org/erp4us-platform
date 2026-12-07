@@ -69,6 +69,7 @@ jobs:
           bash -n infrastructure/mongo-candidate/start.sh
           bash -n infrastructure/mongo-candidate/rehearse.sh
           bash -n infrastructure/mongo-candidate/inspect-candidate.sh
+          bash -n infrastructure/mongo-candidate/check-keyfile.sh
           node --check infrastructure/mongo-candidate/fixture.js
   mongo-candidate-evidence:
     if: github.event_name == 'pull_request'
@@ -89,6 +90,9 @@ jobs:
           if test -s "$RUNNER_TEMP/candidate-changes"; then
             echo 'candidate=true' >> "$GITHUB_OUTPUT"
           fi
+      - if: steps.changed.outputs.candidate == 'true'
+        name: Smoke-test keyfile bootstrap without starting MongoDB
+        run: bash infrastructure/mongo-candidate/check-keyfile.sh
       - if: steps.changed.outputs.candidate == 'true'
         name: Assemble candidate and collect advisory evidence
         env:

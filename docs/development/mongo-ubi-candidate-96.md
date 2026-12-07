@@ -94,8 +94,9 @@ in the assigned checkout under `.sortie/issue-96-evidence/`. Obtain
 publisher-signed fixed tools and complete the exact-image and build-bound
 inventory review before running MongoDB.
 
-The keyfile wrapper ran in network-disabled UBI with UID/GID `1000:1000`
-and a `mongod` stub that checked the launch arguments. Creation and restart
+`bash infrastructure/mongo-candidate/check-keyfile.sh` ran the wrapper in
+network-disabled UBI with UID/GID `1000:1000` and a `mongod` stub that checked
+the launch arguments. Creation and restart
 both exited `0` with unchanged key content and mode `0400`. A mode `0600`
 key and missing key after initialization were each denied with exit `1`.
 No live database, transaction, dump, restore or rollback ran in this probe.
