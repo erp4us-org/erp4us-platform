@@ -1,5 +1,8 @@
 # Restricted demonstrator qualification — Platform #88
 
+For the merged #311/#315 source pins and newer store candidates, see the
+[Platform #90 reconciliation](demonstrator-qualification-90.md).
+
 The [pull-only AI-off profile](pull-only-alpha.md#clean-host-rehearsal) has
 no qualified product bundle as of 2026-12-07. The same candidate must pass
 producer intake, the store gate and the disposable clean-host rehearsal.
