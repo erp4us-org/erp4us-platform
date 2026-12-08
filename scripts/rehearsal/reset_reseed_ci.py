@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 import time
 
 from material_allocation import checkout
-from qualified_identity import write_qualified_identity_override
+from qualified_identity import pull_qualified_identity
 from reset_preflight import (
     BACKEND, DOCKER, LABEL, PROJECT, Inventory, Refused, clean_environment,
     compose_model, preflight,
@@ -145,17 +145,14 @@ def start_preview(backend, env, inventory, *, cold, launcher=None):
         run_launcher(backend, env, "start", timeout=remaining, launcher=launcher)
 
 
-def prepare_qualified_launcher(backend, env):
-    # Keep the original Compose files byte-identical for reset preflight and
-    # change only the identity startup in this disposable copy of the launcher.
+def prepare_qualified_launcher(backend):
+    # Preflight requires the exact pinned file list in every container's Compose labels.
     source = (backend / "scripts/demo-start.sh").read_text(encoding="utf-8")
     command = "\ncompose up --build -d preview-identity\n"
     require(source.count(command) == 1, "Pinned launcher identity startup has changed")
-    override = ".platform-ci-qualified-identity.yaml"
-    write_qualified_identity_override(backend, env, backend / override)
     launcher = "scripts/demo-start-qualified-ci.sh"
     (backend / launcher).write_text(source.replace(
-        command, f"\ncompose -f {override} up --no-build -d preview-identity\n",
+        command, "\ncompose up --no-build --pull never -d preview-identity\n",
     ), encoding="utf-8")
     return launcher
 
@@ -163,11 +160,20 @@ def prepare_qualified_launcher(backend, env):
 def rehearse(backend, env):
     inventory = Inventory(backend, env)
     require_empty(inventory)
-    mongo_image = compose_model(backend, env)["services"]["mongo"]["image"]
-    launcher = prepare_qualified_launcher(backend, env)
+    services = compose_model(backend, env)["services"]
+    mongo_image = services["mongo"]["image"]
+    launcher = prepare_qualified_launcher(backend)
+    image = pull_qualified_identity(backend, env)
+    identity_id = inventory.docker("image", "inspect", "--format", "{{.Id}}", image).strip()
+    # This tag is local to the dedicated hosted runner. Keep the pinned Compose model
+    # and check the actual container image ID after each startup.
+    inventory.docker("image", "tag", identity_id, services["preview-identity"]["image"])
     for cycle in (1, 2):
         start = time.monotonic()
         start_preview(backend, env, inventory, cold=cycle == 1, launcher=launcher)
+        actual_id = inventory.docker("container", "inspect", "--format", "{{.Image}}",
+                                     f"{PROJECT}-preview-identity-1").strip()
+        require(actual_id == identity_id, "Preview identity container did not use the qualified image")
         smoke(backend, env)
         preflight(backend, PROJECT, "default")
         require_denied(backend, PROJECT + "-wrong", "select project")

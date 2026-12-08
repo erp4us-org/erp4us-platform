@@ -4,7 +4,7 @@ import subprocess
 from time import monotonic
 
 
-def write_qualified_identity_override(backend, env, override):
+def pull_qualified_identity(backend, env):
     output = subprocess.check_output(
         ["python3", "scripts/quality/identity-image-pin.py"], cwd=backend, env=env,
         text=True, timeout=30,
@@ -22,10 +22,15 @@ def write_qualified_identity_override(backend, env, override):
     ).strip()
     if platform != "linux/amd64":
         raise RuntimeError(f"Unexpected Preview identity platform: {platform}")
+    print(f"Qualified Preview identity from {pin['source']}: {image}; "
+          f"pull and check: {monotonic() - started:.1f}s", flush=True)
+    return image
+
+
+def write_qualified_identity_override(backend, env, override):
+    image = pull_qualified_identity(backend, env)
     override.write_text(
         f"services:\n  preview-identity:\n    image: {image}\n"
         "    pull_policy: never\n    build: !reset null\n",
         encoding="utf-8",
     )
-    print(f"Qualified Preview identity from {pin['source']}: {image}; "
-          f"pull and check: {monotonic() - started:.1f}s", flush=True)

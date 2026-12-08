@@ -117,12 +117,15 @@ lane does not qualify published artifacts, production trust or OIDC sign-in.
 development recipe from the publisher inputs. Hosted `material-allocation`
 and `reset-reseed` verify the publisher input blobs using the exact Backend
 checkout's `identity-image-pin.py`, then anonymously pull its qualified
-Linux amd64 digest from [the Backend publisher][keycloak-publisher]. The
-Compose override removes only the identity build and runs the digest with
-`pull_policy: never`. An input mismatch, failed pull or wrong platform fails
-the job. Reset/reseed applies the override through a temporary copy of
-`demo-start.sh`: both seed cycles, the byte-pinned Compose ownership preflight
-and the upstream reset command still run.
+Linux amd64 digest from [the Backend publisher][keycloak-publisher]. Material
+allocation uses a Compose override to remove the identity build and run the
+digest with `pull_policy: never`. Reset/reseed gives the pulled image the
+pinned Compose service's local tag on its dedicated runner. A temporary copy
+of `demo-start.sh` starts identity without building or pulling, preserving the
+exact Compose file list in the container's ownership labels. Both cycles
+check the running identity image ID against the pulled digest's local image
+ID and run the byte-pinned ownership preflight and upstream reset command.
+An input mismatch, failed pull or wrong platform fails the job.
 
 `operator-entry` keeps the ordinary cold source launcher because it measures
 that operator journey, including build and seed. Local material allocation
