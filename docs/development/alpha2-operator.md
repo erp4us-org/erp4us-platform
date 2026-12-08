@@ -26,10 +26,9 @@ decision in the [Alpha stage policy](https://github.com/erp4us-org/erp4us/blob/e
 
 ## Assemble and stage
 
-Use the reviewed Platform checkout containing [#109’s public ingress](https://github.com/erp4us-org/erp4us-platform/pull/109).
-That change owns the renderer and operator acceptance procedure; review
-and merge it before using the integrated checkout. Render locally without
-starting anything, then record the checkout SHA and file hashes:
+Use the reviewed Platform checkout containing [#109’s merged public ingress](https://github.com/erp4us-org/erp4us-platform/pull/109).
+That change supplies the renderer and operator acceptance procedure. Render
+locally without starting anything, then record the checkout SHA and file hashes:
 
 ```bash
 WORK=$(mktemp -d "$TMPDIR/alpha2.XXXXXXXX")
@@ -87,8 +86,8 @@ growth: verify the hard byte/inode limits for the actual volume and log
 backing, and keep administrator and bootstrap secrets separate from demo
 accounts.
 
-Still required: integration of #109, passing required CI for the selected
-revisions, reviewed public scope and current exact-image risk decision,
+Still required: passing required CI for the integrated revision, reviewed
+public scope and a current exact-image risk decision,
 and an operator rehearsal of TLS/Host, no direct owner/store/admin access,
 quotas and limits, real OIDC login/logout, synthetic Article registration
 and readback, Manufacturing read, and owner role/tenant/organization
