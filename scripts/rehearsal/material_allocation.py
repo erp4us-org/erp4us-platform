@@ -43,7 +43,7 @@ def checkout(work, repo, revision):
     return dest
 
 
-def prepare_spec(ui):
+def prepare_spec(ui, backend, supplier_quote):
     tests = ui / "tests"
     # Keep upstream login, order, netting, approval and issuance assertions.
     # Insert the Platform checks only into a generated copy of the spec.
@@ -56,6 +56,10 @@ def prepare_spec(ui):
         ("    | 'sales-dispatcher',\n) {", "    | 'sales-dispatcher',\n  allocationProof = false,\n) {"),
         ("route.fulfill({ json: config })",
          "route.fulfill({ json: { ...config, currentLeafAllocation: allocationProof, purchaseSupplyEvidence: false } })"),
+        ("  } catch (error) {\n    // Keep diagnostics",
+         "  } catch {\n    // Keep diagnostics"),
+        ("    throw error;\n  } finally {",
+         "    throw new Error(`Keycloak login failed for ${user}`);\n  } finally {"),
         ("  const ref = await proposalRef.innerText();",
          "  const ref = await proposalRef.innerText();\n"
          "  let buyerDate: Awaited<ReturnType<typeof saveRequestedDate>> | undefined;"),
@@ -92,6 +96,33 @@ def prepare_spec(ui):
          "    await verifyMaterialAllocation(browser, login, origin, id, line.id);\n"
          "    if (receiptProbe) {"),
     ]
+    if supplier_quote:
+        fixture_path = "supplier-quote-draft-v1.json"
+        owner_fixture = backend / "contracts/examples/procurement" / fixture_path
+        ui_fixture = tests / "fixtures" / fixture_path
+        if json.loads(owner_fixture.read_text()) != json.loads(ui_fixture.read_text()):
+            raise RuntimeError("The pinned UI and Backend supplier quote fixtures disagree")
+        spec = "import { verifySupplierQuote } from './platform-supplier-quote';\n" + spec
+        insertions += [
+            ("    | 'platform-monitor'\n", "    | 'platform-monitor'\n    | 'catalog-steward'\n"),
+            ("  const identity = execution\n",
+             "  const identity = execution || process.env.ERP4US_PREVIEW_SUPPLIER_QUOTE_PROOF === '1'\n"),
+        ]
+        spec += """
+test('real OIDC: buyer reviews, saves and reads a supplier quote', async ({ browser, page }) => {
+  if (process.env.ERP4US_PREVIEW_SUPPLIER_QUOTE_PROOF !== '1' || execution) {
+    throw new Error('Supplier quote proof requires the isolated Preview profile');
+  }
+  test.setTimeout(120000);
+  const steward = await browser.newContext({ baseURL: origin, ignoreHTTPSErrors: true });
+  try {
+    await verifySupplierQuote(page, await steward.newPage(), login);
+  } finally {
+    await steward.close();
+  }
+});
+"""
+        shutil.copyfile(HERE / "supplier-quote.ts", tests / "platform-supplier-quote.ts")
     for anchor, replacement in insertions:
         if spec.count(anchor) != 1:
             raise RuntimeError("The pinned browser fixture no longer has the expected insertion point")
@@ -183,6 +214,23 @@ def preview_environment(backend, execution, env):
     return preview
 
 
+def rehearse_supplier_quote(backend, ui, execution, compose, preview):
+    execution.run([*compose, "up", "--no-build", "-d", "preview-identity"], preview, timeout=180)
+    execution.run(["python3", "scripts/preview-identity.py", "configure"], preview, timeout=120)
+    config = json.loads((backend / "ui/public/demo-oidc.json").read_text())
+    config["supplierQuoteDrafts"] = True
+    (ui / "public/demo-oidc.json").write_text(json.dumps(config), encoding="utf-8")
+    # Switch only the two HTTP owners to the Preview issuer; keep the images,
+    # initialized stores and supplier seed from the completed execution phase.
+    execution.run([*compose, "up", "--no-build", "--no-deps", "--force-recreate",
+                   "-d", "master-data", "procurement"], preview, timeout=180)
+    subprocess.run(
+        ["npm", "run", "test:e2e", "--", "--workers=1", "--trace=off", "--grep",
+         "buyer reviews, saves and reads a supplier quote", "tests/platform-material-allocation.spec.ts"],
+        cwd=ui, env=preview, check=True, timeout=300,
+    )
+
+
 def rehearse(work, backend, ui, check_config, use_qualified_identity, supplier_quote):
     sys.path.insert(0, str(backend / "tests/integration"))
     import execution_browser as execution
@@ -211,15 +259,23 @@ def rehearse(work, backend, ui, check_config, use_qualified_identity, supplier_q
         for path in execution.FILES:
             if path != EXECUTION_OVERLAY:
                 quote_compose += ["-f", path]
-        execution.run([*quote_compose, "config", "--quiet"], preview, timeout=30)
-    if check_config:
-        return
-
+    override = work / "identity-image.yaml"
     if use_qualified_identity:
-        override = work / "qualified-identity.yaml"
         write_qualified_identity_override(backend, env, override)
         compose += ["-f", str(override)]
         execution.run([*compose, "config", "--quiet"], env, timeout=30)
+    elif supplier_quote:
+        override.write_text(
+            "services:\n  preview-identity:\n"
+            "    image: ${COMPOSE_PROJECT_NAME}-identity\n"
+            "    build: !reset null\n",
+            encoding="utf-8",
+        )
+    if supplier_quote:
+        quote_compose += ["-f", str(override)]
+        execution.run([*quote_compose, "config", "--quiet"], preview, timeout=30)
+    if check_config:
+        return
 
     def npm(*args, timeout):
         subprocess.run(["npm", *args], cwd=ui, env=env, check=True, timeout=timeout)
@@ -250,8 +306,10 @@ def rehearse(work, backend, ui, check_config, use_qualified_identity, supplier_q
                       env, timeout=30)
         execution.run([*compose, "up", "--no-build", "-d", *workers], env, timeout=180)
         npm("run", "test:e2e", "--", "--workers=1", "--trace=off", "--grep",
-            "production user saves and confirms a priced order",
-            "tests/platform-material-allocation.spec.ts", timeout=540)
+             "production user saves and confirms a priced order",
+             "tests/platform-material-allocation.spec.ts", timeout=540)
+        if supplier_quote:
+            rehearse_supplier_quote(backend, ui, execution, quote_compose, preview)
     finally:
         try:
             execution.run([*compose, "down", "--volumes", "--remove-orphans"], env, timeout=180)
@@ -270,14 +328,14 @@ def main():
     mode.add_argument("--check-config", action="store_true", help="render the pinned Compose model only")
     mode.add_argument("--qualified-identity", action="store_true", help="use the qualified identity digest")
     parser.add_argument("--supplier-quote", action="store_true",
-                        help="select the WP1 owner revisions and prepare the synthetic quote profile")
+                        help="also prove the synthetic WP1 quote flow at its exact owner revisions")
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     with TemporaryDirectory(prefix="erp4us-allocation-") as directory:
         work = Path(directory)
         backend = checkout(work, "erp4us", QUOTE_BACKEND if args.supplier_quote else BACKEND)
         ui = checkout(work, "erp4us-ui", QUOTE_UI if args.supplier_quote else UI)
-        prepare_spec(ui)
+        prepare_spec(ui, backend, args.supplier_quote)
         rehearse(work, backend, ui, args.check_config, args.qualified_identity, args.supplier_quote)
 
 

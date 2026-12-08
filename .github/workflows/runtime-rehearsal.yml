@@ -83,8 +83,8 @@ jobs:
         with:
           node-version: '24.22.3'
           package-manager-cache: false
-      - name: Rehearse current allocation with the pinned Inventory owner
-        run: python3 scripts/rehearsal/material_allocation.py --qualified-identity
+      - name: Rehearse allocation and the Workspace supplier quote with real OIDC
+        run: python3 scripts/rehearsal/material_allocation.py --qualified-identity --supplier-quote
   reset-reseed:
     runs-on: ubuntu-24.04
     timeout-minutes: 65

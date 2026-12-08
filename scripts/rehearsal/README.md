@@ -208,23 +208,40 @@ To roll back, revert the #112 commits together to restore the three identity
 source builds and independent CLI builds. The source and release pins remain
 unchanged.
 
-### WP1 supplier quote follow-up
+### WP1 supplier quote with real OIDC
 
-The joined [WP1][work-packages] proof for [step 01][step-01] waits for the exact merged
-Backend [#365][quote-backend] and UI [#128][quote-ui] revisions. Use the
-[material-allocation source rehearsal](#current-material-allocation-source-rehearsal)
-(`material_allocation.py` in the existing `material-allocation` job) for the
-later joined flow: it already starts real Preview OIDC, the pinned UI and the
-owner services. The manual purchase checks in `runtime.sh` above are a
-reference for preview without writes and explicit save/readback.
+The [material-allocation source rehearsal](#current-material-allocation-source-rehearsal)
+has a synthetic `--supplier-quote` profile for [WP1][work-packages]
+([step 01][step-01]). It selects Backend [#366][quote-backend]
+(`bf745346b0f934144d8b7a3a5d35c067872cc558`) and UI [#130][quote-ui]
+(`58c68fb691af193d8ad5e8328af1d1c16285e090`) for this lane only.
+The existing CI job runs `python3 scripts/rehearsal/material_allocation.py
+--qualified-identity --supplier-quote`. Append `--supplier-quote` to the
+local live or model-only command below to opt in; the additional loopback
+ports are `4200` (Workspace) and `9443` (Keycloak).
 
-On the accepted pins, use the merged owner contracts and synthetic grants to
-show that a scoped buyer previews without writing, explicitly saves and reads
-back the non-binding quote draft, and a scoped steward revises the pack rule.
-Use real OIDC access tokens to assert wrong-role and foreign tenant or
-organization denials at the owners. The current rehearsal does not prove this
-flow; the inventory retains its current pins until both owner revisions are
-merged and ready for joined proof.
+After allocation, the same project, image builds and seeded stores serve the
+quote. Keycloak switches from the execution realm to the supported Preview
+origin/realm, and the Master Data and Procurement HTTP owners restart with
+its issuer and keys. Only the disposable UI checkout receives
+`supplierQuoteDrafts: true`. The Backend's existing synthetic Preview grants
+provide the buyer and catalog steward. Compose removes the project and volumes
+on exit. Release, scenario inventory and other rehearsal pins are unchanged.
+
+The buyer opens the Workspace quote action, previews with real scope and no
+draft POST, explicitly saves a non-binding draft, and reads back its original
+evidence after the steward changes the pack rule from 12 to 10 EA per CASE.
+Real tokens verify read and write denials for the steward as a quote caller, a
+foreign tenant, and a foreign organization. PR #366 covers the wider owner
+authorization and replay cases; UI PR #130 covers the lost acknowledgement UI
+path. This source rehearsal joins browser and real identity and does not
+repeat those suites.
+
+The test takes the expected rounding policy, revision and amounts from the
+pinned owner/UI fixture: v1 half-even is historical evidence (EUR 0.108 exact
+and EUR 0.11 rounded). Select explicitly reviewed fixtures when qualifying
+a new policy; preserve the v1 proof. Model-assisted quote dispatch is outside
+this rehearsal.
 
 ### WP5 reference flow
 
@@ -245,8 +262,8 @@ do not establish WP5 acceptance ([erp4us#345][work-packages]).
 [reuse-pr]: https://github.com/erp4us-org/erp4us-platform/pull/113
 [complete-candidate]: https://github.com/erp4us-org/erp4us-platform/actions/runs/48106978794
 [step-01]: https://github.com/erp4us-org/erp4us/issues/322
-[quote-backend]: https://github.com/erp4us-org/erp4us/issues/365
-[quote-ui]: https://github.com/erp4us-org/erp4us-ui/issues/128
+[quote-backend]: https://github.com/erp4us-org/erp4us/pull/366
+[quote-ui]: https://github.com/erp4us-org/erp4us-ui/pull/130
 [work-packages]: https://github.com/erp4us-org/erp4us/issues/345
 
 ## Current material allocation source rehearsal
@@ -259,8 +276,9 @@ python3 scripts/rehearsal/material_allocation.py
 ```
 
 The `material-allocation` job in the existing **Pinned runtime rehearsal**
-workflow runs this on a separate GitHub-hosted runner. It shares the Backend
-and UI pins with the `rehearsal`, `reset-reseed`, and `operator-entry` jobs.
+workflow runs the opt-in WP1 profile on a separate GitHub-hosted runner.
+Without that flag the script shares the Backend and UI pins with the
+`rehearsal`, `reset-reseed`, and `operator-entry` jobs.
 For the model-only check, run `python3 scripts/rehearsal/material_allocation.py --check-config`;
 standalone Compose v2 or later works without a daemon for this check.
 
