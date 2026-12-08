@@ -196,7 +196,9 @@ def rehearse(work, backend, ui, check_config, use_qualified_identity):
 
     npm("ci", timeout=300)
     npm("run", "typecheck:tests", timeout=90)
-    npm("exec", "--", "playwright", "install", "--with-deps", "chromium", timeout=300)
+    # Give slow APT mirrors a separate budget from the pinned browser download.
+    npm("exec", "--", "playwright", "install-deps", "chromium", timeout=600)
+    npm("exec", "--", "playwright", "install", "chromium", timeout=300)
     try:
         build = "--no-build" if use_qualified_identity else "--build"
         execution.run([*compose, "up", build, "-d", "preview-identity"], env, timeout=900)
