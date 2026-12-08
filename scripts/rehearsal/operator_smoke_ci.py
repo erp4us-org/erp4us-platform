@@ -283,7 +283,10 @@ def smoke_ui(work, backend, ui, env, docker_root, inventory, ssh_commands):
     with measure_phase("ui-npm-ci", work, docker_root):
         quiet(["npm", "ci"], ui, env, 300)
     shutil.copyfile(backend / "ui/public/demo-oidc.json", ui / "public/demo-oidc.json")
-    quiet([str(ui / "node_modules/.bin/playwright"), "install", "--with-deps", "chromium"], ui, env, 300)
+    playwright = str(ui / "node_modules/.bin/playwright")
+    # Give APT its own budget so it cannot consume the browser download timeout.
+    quiet([playwright, "install-deps", "chromium"], ui, env, 600)
+    quiet([playwright, "install", "chromium"], ui, env, 300)
     started = time.monotonic()
     with process(["npm", "start", "--", "--host", "127.0.0.1", "--live-reload=false", "--hmr=false"],
                  ui, env) as angular:
