@@ -14,8 +14,9 @@ import tarfile
 import tomllib
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
+from zipfile import ZipFile
 
-from alpha_product import PRODUCT_ROLES, STORE_ROLES
+from alpha_product import PRODUCT_ROLES, STORE_ROLES, alpha2_intake
 
 ROOT = Path(__file__).resolve().parents[1]
 PLAN = runpy.run_path(str(ROOT / "scripts/plan-alpha-candidate.py"))
@@ -53,6 +54,24 @@ def checked(data, expected):
     if hashlib.sha256(data).hexdigest() != expected.removeprefix("sha256:"):
         raise ValueError("public input digest mismatch")
     return data
+
+
+def stage_workspace_receipt(receipt, out, intake):
+    with receipt.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != intake["publication"]["zip_sha256"]:
+            raise ValueError("Alpha.2 Workspace receipt ZIP digest mismatch")
+        stream.seek(0)
+        with ZipFile(stream) as archive:
+            for name, field in (
+                ("runtime/provenance.intoto.json", "provenance_sha256"),
+                ("runtime/sbom.spdx.intoto.json", "sbom_sha256"),
+                ("scan/trivy.json", "scan_sha256"),
+            ):
+                digest = intake["workspace"][field]
+                member = archive.getinfo(name)
+                if member.file_size > PLAN["ARTIFACT_LIMIT"]:
+                    raise ValueError("oversized Workspace evidence")
+                (out / digest).write_bytes(checked(archive.read(member), digest))
 
 
 def registry_pair(out, image, config):
@@ -160,16 +179,24 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--platform-sha", required=True)
     parser.add_argument("--candidate", type=int, required=True)
+    parser.add_argument("--alpha2-receipt", type=Path, help="verified Alpha.2 Workspace publication ZIP")
     args = parser.parse_args()
     if (args.candidate < 1 or not re.fullmatch(r"[a-f0-9]{40}", args.platform_sha)
             or subprocess.check_output(["git", "-C", ROOT, "rev-parse", "HEAD"], text=True).strip()
             != args.platform_sha):
         parser.error("exact checked-out Platform SHA and positive candidate number required")
+    if args.alpha2_receipt and args.candidate != 2:
+        parser.error("--alpha2-receipt requires --candidate 2")
     args.out.mkdir(mode=0o700)
     published = json.loads(PUBLICATIONS.read_bytes())
     risk_data = RISK.read_bytes()
     risk = json.loads(risk_data)
     checked(PUBLICATIONS.read_bytes(), risk["publications_sha256"])
+    if args.alpha2_receipt:
+        intake, published, risk = alpha2_intake()
+        stage_workspace_receipt(args.alpha2_receipt, args.out, intake)
+        published["workspace"] = intake["workspace"]
+        published["published"]["workspace-ui"] = intake["workspace"]
     subjects = {}
     for role, pins in published["published"].items():
         package = {"workspace-ui": "workspace-ui", "preview-identity": "preview-keycloak"}.get(

@@ -1,4 +1,4 @@
-// Standalone probe, run as the unprivileged user in the disconnected probe namespace.
+// Run as an unprivileged tester through the approved private or isolated path.
 const { readFileSync, writeFileSync } = require('node:fs');
 const { randomUUID } = require('node:crypto');
 const { isIPv4 } = require('node:net');
@@ -138,12 +138,10 @@ async function probe() {
     const article = detail.replace('/products/', '/v1/articles/');
     expect(await readStatus(article, production, nova)).toBe(200);
     expect(await readStatus('/v1/manufacturing/products', production, nova)).toBe(200);
-    if (publicFixtureAddress) {
-      expect(await readStatus(article, 'Bearer invalid-fixture-token', nova)).toBe(401);
-      expect(await readStatus(article, production, {
-        ...nova, 'x-erp4us-organization': foreign['x-erp4us-organization'],
-      })).toBe(403);
-    }
+    expect(await readStatus(article, 'Bearer invalid-fixture-token', nova)).toBe(401);
+    expect(await readStatus(article, production, {
+      ...nova, 'x-erp4us-organization': foreign['x-erp4us-organization'],
+    })).toBe(403);
     await page.goto(`${workspace}${detail}`);
     await expect(page.getByRole('definition').filter({ hasText: sku })).toBeVisible();
     if (mode === 'write') {
@@ -157,29 +155,30 @@ async function probe() {
       expect(found.status()).toBe(200);
       await expect(page.getByRole('link', { name: `${sku} — Domain rehearsal Article` }))
         .toHaveAttribute('href', detail);
-      step = 'Keycloak logout and auditor role/tenant denials';
-      await page.getByRole('banner').getByRole('link', { name: 'Local demo access' }).click();
-      const logoutRequest = page.waitForRequest((request) =>
-        request.url().startsWith(`${issuer}/protocol/openid-connect/logout?`));
-      const returned = response(workspace, '/local-access');
-      await page.getByRole('button', { name: 'Sign out', exact: true }).click();
-      const logout = new URL((await logoutRequest).url());
-      expect(logout.searchParams.get('post_logout_redirect_uri')).toBe(`${workspace}/local-access`);
-      const confirm = page.locator('#kc-logout');
-      await Promise.race([returned, confirm.waitFor()]);
-      if (await confirm.isVisible()) await confirm.click();
-      expect((await returned).status()).toBe(200);
-      await page.waitForURL(`${workspace}/local-access`);
-      const auditor = await signIn('auditor');
-      expect(await readStatus(article, auditor, foreign)).toBe(404);
-      expect(await readStatus(article, auditor, nova)).toBe(403);
-      expect(await readStatus('/v1/admin/application-health', auditor, {}))
-        .toBe(publicFixtureAddress ? 404 : 403);
-      expect(await readStatus('/v1/admin/restart', auditor, {})).toBe(404);
-      expect(unexpected).toBe(0);
+    }
+    step = 'Keycloak logout and auditor role/tenant denials';
+    await page.getByRole('banner').getByRole('link', { name: 'Local demo access' }).click();
+    const logoutRequest = page.waitForRequest((request) =>
+      request.url().startsWith(`${issuer}/protocol/openid-connect/logout?`));
+    const returned = response(workspace, '/local-access');
+    await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+    const logout = new URL((await logoutRequest).url());
+    expect(logout.searchParams.get('post_logout_redirect_uri')).toBe(`${workspace}/local-access`);
+    const confirm = page.locator('#kc-logout');
+    await Promise.race([returned, confirm.waitFor()]);
+    if (await confirm.isVisible()) await confirm.click();
+    expect((await returned).status()).toBe(200);
+    await page.waitForURL(`${workspace}/local-access`);
+    const auditor = await signIn('auditor');
+    expect(await readStatus(article, auditor, foreign)).toBe(404);
+    expect(await readStatus(article, auditor, nova)).toBe(403);
+    expect(await readStatus('/v1/admin/application-health', auditor, {}))
+      .toBe(publicFixtureAddress ? 404 : 403);
+    expect(await readStatus('/v1/admin/restart', auditor, {})).toBe(404);
+    expect(unexpected).toBe(0);
+    if (mode === 'write') {
       writeFileSync(record, JSON.stringify({ sku, detail }), { flag: 'wx', mode: 0o600 });
     }
-    expect(unexpected).toBe(0);
   } finally {
     await browser.close();
   }
