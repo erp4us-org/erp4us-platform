@@ -1,0 +1,24 @@
+{
+  "profile": "restricted-development-alpha",
+  "reviewed_at": "2026-12-07T21:26:00Z",
+  "compose_sha256": "beb9e47331d90ba8a1025ce31c43df82535c57a507be52a5699a7ec310cfaec8",
+  "publications_sha256": "8bdd5c68fb67b7ab2ad22670a6585467f92a6ace32502f28861657f0183d1062",
+  "stores": {
+    "mongo": {
+      "image": "docker.io/library/mongo@sha256:872223afd9b2ea8688ed47dad8abbc1eef89d8f2ef4c4a1bebfb448f09420ae2",
+      "config_digest": "sha256:b6c6b05351cfdcd7c22c3d7003e3b6a696565a9a8298decedef7ba17ff86b386",
+      "service_version": "8.0.38",
+      "scan_sha256": "c1b0be1391ac0b453294dbac067cebb1b04ac39e253bc1bdc063887c4b94d5a9",
+      "expires_at": "2026-12-14T00:00:00Z",
+      "remediation": "https://github.com/erp4us-org/erp4us-platform/issues/98"
+    },
+    "nats": {
+      "image": "docker.io/library/nats@sha256:e01e9f09c03f60a8ded4785444ec4c5b2fd18a773b8b874daeefeff559119316",
+      "config_digest": "sha256:138f6ccc9fd034c76ac3cee7faed6c5fdb874fd333f477b91f52b4052f6669ce",
+      "service_version": "2.12.15",
+      "scan_sha256": "703f3ec84137608aef2a6af198066b4a74d0bd542ed7711f42f1e5f1f70ff3f7",
+      "expires_at": "2026-12-14T00:00:00Z",
+      "remediation": "https://github.com/erp4us-org/erp4us-sdk/issues/80"
+    }
+  }
+}

@@ -317,6 +317,9 @@ enum ReleaseCommand {
     VerifyBundle {
         #[command(flatten)]
         release: ReleaseInput,
+        /// Select the isolated, synthetic restricted development-alpha inventory.
+        #[arg(long)]
+        restricted_development_alpha: bool,
         #[arg(long)]
         bundle: PathBuf,
         /// Write the validated snapshot to a new file in an operator-controlled directory.
@@ -927,6 +930,9 @@ fn run(command: Command, output: Output, root: &std::path::Path) -> Result<(), C
             command: ReleaseCommand::Verify { release, channel },
         } => {
             let manifest = release.verify(channel)?;
+            if manifest.is_restricted_development_alpha() {
+                return Err(ReleaseError::InvalidBundle("restricted-development-alpha").into());
+            }
             let summary = manifest.summary();
             write_result(
                 output,
@@ -949,14 +955,20 @@ fn run(command: Command, output: Output, root: &std::path::Path) -> Result<(), C
                     bundle,
                     compose_output,
                     operator_config,
+                    restricted_development_alpha,
                 },
         } => {
             let manifest = release.verify(Channel::Nightly)?;
-            let verified = manifest.configure_alpha_bundle(
-                &bundle,
-                &client_version()?,
-                operator_config.as_deref(),
-            )?;
+            let version = client_version()?;
+            let verified = if restricted_development_alpha {
+                manifest.configure_restricted_development_alpha(
+                    &bundle,
+                    &version,
+                    operator_config.as_deref(),
+                )?
+            } else {
+                manifest.configure_alpha_bundle(&bundle, &version, operator_config.as_deref())?
+            };
             if let Some(path) = compose_output {
                 write_compose_snapshot(&path, &verified.compose)?;
             }

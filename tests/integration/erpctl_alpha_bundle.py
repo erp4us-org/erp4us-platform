@@ -2,7 +2,7 @@
 
 import argparse
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import fcntl
 import hashlib
 import importlib.util
@@ -140,6 +140,79 @@ def producer(role, metadata, source=None, revision="1" * 40):
 
 def runtime_binding(binding):
     binding["schema_version"] = 2
+
+
+def restricted_development_checks(work, cli):
+    refs = {role: f"{repo}@sha256:{char * 64}" for role, repo, char in (
+        ("mongo", "docker.io/library/mongo", "a"),
+        ("nats", "docker.io/library/nats", "b"),
+        ("workspace-ui", "ghcr.io/example/workspace", "c"),
+        ("preview-identity", "ghcr.io/example/identity", "d"),
+    )}
+    for role in ("article-delivery", "diagnostics", "inventory", "manufacturing", "master-data",
+                 "procurement", "sales"):
+        refs[role] = f"ghcr.io/example/{role}@sha256:" + "e" * 64
+    fixture = Fixture(work, cli, {**refs, "store": refs["mongo"], "api": refs["workspace-ui"]}, [])
+    fixture.document["images"] = [image for image in fixture.document["images"]
+                                  if image["service"] in refs]
+    model = {"services": {role: {"image": ref, "platform": "linux/amd64"}
+                          for role, ref in refs.items()}}
+    for role, target, published in (("workspace-ui", 8080, "4200"),
+                                    ("preview-identity", 8443, "9443")):
+        model["services"][role]["ports"] = [{"host_ip": "127.0.0.1", "target": target,
+                                             "published": published}]
+    review = {
+        "profile": "restricted-development-alpha", "rehearsal_sha256": "e" * 64,
+        "reviewed_at": (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat(),
+        "compose_sha256": hashlib.sha256(json.dumps(model).encode()).hexdigest(),
+        "stores": {role: {
+            "image": refs[role], "scan_sha256": "f" * 64,
+            "expires_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
+            "remediation": "https://github.com/erp4us-org/erp4us-platform/issues/98",
+        } for role in ("mongo", "nats")},
+    }
+
+    def binding(document):
+        runtime_binding(document)
+        document["profile"] = "restricted-development-alpha"
+        document["services"] = [{"service": role, "image_role": role} for role in refs]
+
+    def verify(inventory, compose, *, denied=False):
+        (fixture.bundle / "inventory.json").write_text(json.dumps(inventory))
+        fixture.sign(compose, alter_binding=binding)
+        fixture.verify("invalid_bundle")
+        production = subprocess.run((
+            cli, "release", "verify", "--channel", "nightly", "--output", "json",
+            "--manifest", fixture.manifest, "--signature", fixture.statement, *fixture.trust,
+        ), capture_output=True, check=False, timeout=20)
+        assert production.returncode != 0
+        assert json.loads(production.stderr)["code"] == "invalid_bundle"
+        result = subprocess.run((*fixture.verify_args, "--restricted-development-alpha"),
+                                capture_output=True, check=False, timeout=20)
+        if denied:
+            assert result.returncode != 0
+            assert json.loads(result.stderr)["code"] == "invalid_bundle"
+            assert not fixture.snapshot.exists()
+        else:
+            assert result.returncode == 0, result.stderr.decode()
+            assert json.loads(fixture.snapshot.read_bytes()) == compose
+            fixture.snapshot.unlink()
+
+    verify(review, model)
+    for key, value in (("expires_at", "2020-01-01T00:00:00Z"),
+                       ("expires_at", (datetime.now(timezone.utc) + timedelta(days=8)).isoformat()),
+                       ("remediation", "https://example.org"),
+                       ("image", refs["nats"]), ("scan_sha256", "")):
+        invalid = deepcopy(review)
+        invalid["stores"]["mongo"][key] = value
+        verify(invalid, model, denied=True)
+    exposed = deepcopy(model)
+    exposed["services"]["mongo"]["ports"] = [{"host_ip": "127.0.0.1", "target": 27017,
+                                               "published": "27017"}]
+    verify(review, exposed, denied=True)
+    exposed_review = {**review, "compose_sha256": hashlib.sha256(json.dumps(exposed).encode()).hexdigest()}
+    verify(exposed_review, exposed, denied=True)
+    print("Signed restricted development alpha: opt-in, expiry, digest and store-port checks passed")
 
 
 def component_plan_checks(work, cli):
@@ -638,9 +711,11 @@ def product_checks(work, cli, plan, document, artifact, config_digest, fixture):
     args = argparse.Namespace(
         manifest=manifest, bundle=bundle, inputs=inputs, erpctl=cli, signature=fixture.statement,
         trust_policy=fixture.trust[1], trust_sha256=fixture.trust[3], work=work / "operator-product",
+        restricted_development_alpha=False,
     )
     args.work.mkdir()
-    _, snapshot, _, _ = runner.prepare_inputs(args)
+    _, snapshot, _, profile, ui_revision = runner.prepare_inputs(args)
+    assert profile == "restricted-ai-off" and ui_revision == "2" * 40
     subprocess.run(("docker", "compose", "--env-file", "/dev/null", "-f",
                     snapshot, "config", "--quiet"), check=True, timeout=20)
     for tampered in (inputs / sorted(hashes)[0], bundle / "review.json"):
@@ -1366,7 +1441,8 @@ if __name__ == "__main__":
             local_product_runtime(Path(directory), args.erpctl.resolve())
         else:
             for name, check in (("legacy", negative_checks), ("runtime", runtime_profile_checks),
-                                ("candidate", candidate_checks), ("component", component_plan_checks)):
+                                ("candidate", candidate_checks), ("component", component_plan_checks),
+                                ("restricted-development", restricted_development_checks)):
                 work = Path(directory) / name
                 work.mkdir()
                 check(work, args.erpctl.resolve())

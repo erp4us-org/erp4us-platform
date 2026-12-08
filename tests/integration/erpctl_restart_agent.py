@@ -124,7 +124,8 @@ def rehearse(erpctl, directory, project, docker_socket):
     with agent():
         try:
             assert ask(snapshot) is None
-        except ConnectionResetError:
+        except (BrokenPipeError, ConnectionResetError):
+            # The wrong peer can be disconnected before its request is written.
             pass
 
     configure()
