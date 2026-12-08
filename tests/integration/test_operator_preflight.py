@@ -6,13 +6,13 @@ import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts/rehearsal"))
 
 import operator_preflight as operator
 import operator_resources as resources
-from reset_reseed_ci import LauncherExit, launcher_diagnostic, run_launcher
+from reset_reseed_ci import LauncherExit, launcher_diagnostic, run_launcher, start_preview
 
 
 class OperatorLauncherTest(unittest.TestCase):
@@ -21,8 +21,10 @@ class OperatorLauncherTest(unittest.TestCase):
         with TemporaryDirectory() as directory:
             backend = Path(directory)
             (backend / "fixture.sh").write_text(
-                "printf '%s\\n' 'curl: (22) The requested URL returned error: 429' >&2\n"
-                "printf '%s\\n' 'target preview-identity: failed to solve: synthetic-private-marker'\n"
+                "printf '%s\\n' '#7 [source-toolchain 2/4] RUN curl https://repo.maven.apache.org/example'\n"
+                "printf '%s\\n' '#8 [assemble 1/3] RUN dnf install -y example'\n"
+                "printf '%s\\n' '#7 1.0 curl: (22) The requested URL returned error: 429' >&2\n"
+                "printf '%s\\n' '#7 ERROR: synthetic-private-marker' 'failed to solve: synthetic-private-marker'\n"
                 "exit 1\n",
                 encoding="utf-8",
             )
@@ -30,7 +32,8 @@ class OperatorLauncherTest(unittest.TestCase):
                 with self.assertRaises(LauncherExit) as failure:
                     run_launcher(backend, {}, "start", timeout=5, launcher="fixture.sh", diagnose=True)
             message = (
-                "Pinned fixture.sh failed (exit 1); Preview identity image build failed; "
+                "Pinned fixture.sh failed (exit 1); Preview identity source build failed "
+                "(Maven distribution download (with Apache archive fallback)); "
                 "HTTP 429 observed in launcher output; no containers"
             )
             self.assertEqual(str(failure.exception), message)
@@ -39,7 +42,27 @@ class OperatorLauncherTest(unittest.TestCase):
     def test_diagnostic_ignores_earlier_output_and_does_not_echo_unknown_errors(self):
         output = io.BytesIO(b"target preview-identity: failed to solve: " + b"x" * (32 * 1024)
                             + b"\nunknown error: synthetic-private-marker")
-        self.assertEqual(launcher_diagnostic(output), "no recognized terminal diagnostic")
+        self.assertEqual(launcher_diagnostic(output, before_oidc=True), "no recognized terminal diagnostic")
+
+    @patch("reset_reseed_ci.launcher_checkpoint", return_value="no containers")
+    def test_operator_reports_early_429_without_retrying(self, _checkpoint):
+        with TemporaryDirectory() as directory:
+            backend = Path(directory)
+            inventory = Mock()
+            (backend / "fixture.sh").write_text(
+                "[ ! -e started ] || exit 0\n"
+                "touch started\n"
+                "echo 'failed to solve: registry request failed'\n"
+                "echo 'unexpected HTTP status code: 429 Too Many Requests' >&2\n"
+                "exit 1\n",
+                encoding="utf-8",
+            )
+            with patch.object(sys, "stdout", new_callable=io.StringIO), self.assertRaisesRegex(
+                LauncherExit, "Preview identity source build failed; HTTP 429 observed",
+            ):
+                start_preview(backend, {}, inventory, cold=False, launcher="fixture.sh", diagnose=True)
+            self.assertTrue((backend / "started").exists())
+            inventory.docker.assert_not_called()
 
 
 class OperatorPreflightTest(unittest.TestCase):

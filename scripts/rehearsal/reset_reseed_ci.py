@@ -69,21 +69,42 @@ def launcher_checkpoint(backend, env):
     return f"public OIDC metadata={oidc}; {summary}"
 
 
-def launcher_diagnostic(output):
+def launcher_diagnostic(output, *, before_oidc):
     # Inspect only the terminal output, and emit fixed labels rather than
     # copying any substrings (including URLs and command arguments) to CI.
     end = output.seek(0, os.SEEK_END)
     output.seek(max(0, end - 32 * 1024))
     tail = output.read(32 * 1024).lower()
-    if b"target preview-identity: failed to solve" in tail:
-        stage = "Preview identity image build failed"
-    elif b"failed to solve:" in tail:
+    identity_build_failed = b"target preview-identity: failed to solve" in tail
+    build_failed = identity_build_failed or b"failed to solve:" in tail
+    if build_failed and (identity_build_failed or before_oidc):
+        # With the pinned start script, configure publishes metadata after
+        # the identity build and before any of the owner builds.
+        stage = "Preview identity source build failed"
+        failed = re.findall(rb"(?m)^(#\d+) error:", tail)
+        if failed:
+            vertex = failed[-1]
+            command = next((line for line in tail.splitlines() if line.startswith(vertex + b" [")), b"")
+            for marker, label in (
+                (b"load metadata for registry.access.redhat.com/ubi9/", "Red Hat UBI base image metadata"),
+                (b"temurin21-binaries", "GitHub Temurin download"),
+                (b"repo.maven.apache.org", "Maven distribution download (with Apache archive fallback)"),
+                (b"github.com/keycloak/keycloak.git", "GitHub Keycloak source fetch"),
+                (b"/bin/mvn ", "Keycloak Maven build"),
+                (b"dnf install ", "Red Hat UBI package install"),
+                (b"ubi-null.sh ", "Keycloak runtime assembly"),
+            ):
+                if marker in command:
+                    stage += f" ({label})"
+                    break
+    elif build_failed:
         stage = "Compose image build failed (target unavailable)"
     elif b"local preview identity provider did not become ready" in tail:
         stage = "Preview identity readiness failed"
     else:
         stage = "no recognized terminal diagnostic"
-    if re.search(rb"(?:returned error:|status code:?) 429\b", tail):
+    rate_limited = re.search(rb"(?:returned error:|status code:?) 429\b", tail) is not None
+    if rate_limited:
         stage += "; HTTP 429 observed in launcher output"
     return stage
 
@@ -112,7 +133,10 @@ def run_launcher(backend, env, action, *args, timeout, launcher=None, diagnose=F
             if result.returncode > 0:
                 error = LauncherExit
         if diagnose:
-            diagnostic = f"; {launcher_diagnostic(output)}"
+            stage = launcher_diagnostic(
+                output, before_oidc=not (backend / "ui/public/demo-oidc.json").is_file(),
+            )
+            diagnostic = f"; {stage}"
     message = f"Pinned {Path(launcher).name} failed ({outcome}){diagnostic}; {launcher_checkpoint(backend, env)}"
     print(message, flush=True)
     raise error(message)
@@ -154,11 +178,11 @@ def require_empty(inventory):
             "The Preview project already has a network")
 
 
-def start_preview(backend, env, inventory, *, cold, launcher=None):
+def start_preview(backend, env, inventory, *, cold, launcher=None, diagnose=False):
     started = time.monotonic()
     try:
-        run_launcher(backend, env, "start", timeout=START_TIMEOUT, launcher=launcher)
-    except LauncherExit:
+        run_launcher(backend, env, "start", timeout=START_TIMEOUT, launcher=launcher, diagnose=diagnose)
+    except LauncherExit as failure:
         if (not cold or time.monotonic() - started > EARLY_START_WINDOW
                 or (backend / "ui/public/demo-oidc.json").exists()):
             raise
@@ -168,7 +192,7 @@ def start_preview(backend, env, inventory, *, cold, launcher=None):
         require_empty(inventory)
         print("Retrying cold Preview start once on the verified empty fixture", flush=True)
         remaining = int(START_TIMEOUT - (time.monotonic() - started))
-        run_launcher(backend, env, "start", timeout=remaining, launcher=launcher)
+        run_launcher(backend, env, "start", timeout=remaining, launcher=launcher, diagnose=diagnose)
 
 
 def prepare_qualified_launcher(backend):
