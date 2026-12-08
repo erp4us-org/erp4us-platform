@@ -77,10 +77,12 @@ pub(super) struct Binding {
     development_override: Option<component::Compatibility>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 enum BundleProfile {
     RestrictedDevelopmentAlpha,
+    DomainAlphaRehearsal,
+    DomainAlphaPrivate,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -646,7 +648,7 @@ fn read_operator_config(path: &Path) -> Result<OperatorConfig, ReleaseError> {
 }
 
 impl VerifiedManifest {
-    pub fn is_restricted_development_alpha(&self) -> bool {
+    pub fn has_scoped_alpha_profile(&self) -> bool {
         self.manifest
             .alpha_bundle
             .as_ref()
@@ -774,8 +776,10 @@ impl VerifiedManifest {
         directory: &Path,
         client_version: &Version,
     ) -> Result<(Compose, Inventory), ReleaseError> {
-        if self.is_restricted_development_alpha() {
-            return Err(ReleaseError::InvalidBundle("restricted-development-alpha"));
+        if self.has_scoped_alpha_profile() {
+            return Err(ReleaseError::InvalidBundle(
+                "explicit alpha profile required",
+            ));
         }
         let binding = self
             .manifest

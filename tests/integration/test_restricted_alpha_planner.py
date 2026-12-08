@@ -3,10 +3,12 @@
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import hashlib
+import io
 import json
 from pathlib import Path
 import runpy
 import sys
+import tarfile
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -15,6 +17,8 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 PLAN = runpy.run_path(str(ROOT / "scripts/plan-alpha-candidate.py"))
+RUNNER = runpy.run_path(str(ROOT / "scripts/rehearse-alpha-product.py"))
+from alpha_domain import DOMAIN_ALPHA, configure_identity, origins
 
 
 def sha(data):
@@ -132,3 +136,99 @@ class RestrictedAlphaPlanner(unittest.TestCase):
             path.write_text(json.dumps({**original, key: value}))
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, error):
                 self.plan()
+
+    def test_domain_review_reuses_ten_refs_and_binds_the_replacement_and_origins(self):
+        publication = json.loads(PLAN["restricted_plan"].__globals__["PUBLICATIONS"].read_bytes())
+        old = json.loads(self.plan()["rehearsal.json"])["components"]
+        revision = "f" * 40
+        config = self.blob({"os": "linux", "architecture": "amd64",
+                            "config": {"Labels": {"org.opencontainers.image.revision": revision}}})
+        manifest = self.blob({"schemaVersion": 2, "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                              "config": {"digest": config}, "layers": []})
+        receipt = self.blob({"fixture": "reviewed evidence"})[7:]
+        workspace = {"manifest": manifest, "config": config, "revision": revision,
+                     "backend_revision": publication["backend"]["revision"], "service_version": "0.1.1",
+                     **dict.fromkeys(PLAN["EVIDENCE"], receipt)}
+        self.release.update(platform_version="0.1.0-alpha.2")
+        previous_compose = None
+        for pair in (
+            {"workspace": "https://workspace.example.test", "identity": "https://auth.example.test"},
+            {"workspace": "https://erp.second.test", "identity": "https://sso.second.test"},
+        ):
+            review = {**self.policy, "profile": DOMAIN_ALPHA, "origins": pair,
+                      "workspace": workspace, "edge_sha256": ""}
+
+            def plan(value, draft=False):
+                raw = PLAN["json_bytes"](value)
+                return PLAN["restricted_plan"](raw, sha(raw), self.work, self.erpctl, 4096,
+                                               deepcopy(self.release), DOMAIN_ALPHA, propose_review=draft)
+
+            with self.assertRaisesRegex(ValueError, "edge review hash"):
+                plan(review)
+            draft = plan(review, draft=True)
+            self.assertNotIn("manifest.json", draft)
+            approved = json.loads(draft["review.json"])
+            bundle = plan(approved)
+            self.assertNotEqual(bundle["compose.json"], previous_compose)
+            previous_compose = bundle["compose.json"]
+            ref = f"ghcr.io/erp4us-org/workspace-ui@{manifest}"
+            components = json.loads(bundle["rehearsal.json"])["components"]
+            self.assertEqual(components, {**old, "workspace-ui": {"image": ref, "config_digest": config}})
+            services = json.loads(bundle["compose.json"])["services"]
+            self.assertEqual([name for name, spec in services.items() if "ports" in spec], ["domain-edge"])
+            self.assertEqual(services["domain-edge"]["image"], ref)
+            self.assertIn(f"--hostname={pair['identity']}", services["preview-identity"]["command"])
+
+            for change in (
+                {**approved, "edge_sha256": "0" * 64},
+                {**approved, "compose_sha256": self.policy["compose_sha256"]},
+                {**approved, "workspace": {**workspace, **publication["published"]["workspace-ui"]}},
+                {**approved, "workspace": {**workspace, "backend_revision": "0" * 40}},
+                self.policy,
+            ):
+                with self.assertRaises(ValueError):
+                    plan(change)
+
+    def test_exact_https_origins_and_oidc_bindings(self):
+        identity = "https://auth.example.test"
+        for bad in ("http://erp.example.test", "https://127.0.0.1", "https://erp.example.test:443",
+                    "https://erp.example.test/", "https://a@erp.example.test", "https://a.test?q",
+                    "https://*.test", "https://a.test\n", "https://a.test#frag", identity):
+            with self.subTest(origin=bad), self.assertRaises(ValueError):
+                origins({"workspace": bad, "identity": identity})
+        audience = "erp4us-master-data"
+        client = {"clientId": "erp4us-workspace", "publicClient": True,
+                  "directAccessGrantsEnabled": False,
+                  "attributes": {"pkce.code.challenge.method": "S256"},
+                  "protocolMappers": [{"config": {"included.custom.audience": audience}}]}
+        realm = {"realm": "erp4us-preview", "clients": [client]}
+        policy = {"issuer": "https://127.0.0.1:9443/realms/erp4us-preview", "audience": audience,
+                  "principals": {"fixture": {"grants": []}}}
+        workspace = "https://workspace.example.test"
+        issuer, config = configure_identity(realm, policy, {"workspace": workspace, "identity": identity})
+        self.assertEqual((issuer, config["issuer"], policy["issuer"]), (identity + "/realms/erp4us-preview",) * 3)
+        self.assertEqual(policy["audience"], audience)
+        self.assertEqual(policy["principals"], {"fixture": {"grants": []}})
+        self.assertEqual(client["redirectUris"], [workspace + "/auth/callback"])
+        self.assertEqual(client["webOrigins"], [workspace])
+        self.assertEqual(client["attributes"]["post.logout.redirect.uris"], workspace + "/local-access")
+
+    def test_containerd_store_requires_the_exact_local_config_blob(self):
+        config = PLAN["json_bytes"]({"os": "linux", "architecture": "amd64"})
+        config_id = "sha256:" + sha(config)
+        manifest = PLAN["json_bytes"]({"schemaVersion": 2, "config": {"digest": config_id}, "layers": []})
+        manifest_id = "sha256:" + sha(manifest)
+
+        def image_export(config_bytes):
+            stream = io.BytesIO()
+            with tarfile.open(fileobj=stream, mode="w") as archive:
+                for pin, data in ((manifest_id, manifest), (config_id, config_bytes)):
+                    info = tarfile.TarInfo(f"blobs/{pin.replace(':', '/')}")
+                    info.size = len(data)
+                    archive.addfile(info, io.BytesIO(data))
+            stream.seek(0)
+            return stream
+
+        RUNNER["check_exported_config"](image_export(config), manifest_id, config_id)
+        with self.assertRaisesRegex(RUNNER["RehearsalError"], "metadata hash mismatch"):
+            RUNNER["check_exported_config"](image_export(b"wrong config"), manifest_id, config_id)

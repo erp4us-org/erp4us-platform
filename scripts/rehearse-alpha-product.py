@@ -16,10 +16,14 @@ import ssl
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 from urllib.error import URLError
 from urllib.request import HTTPSHandler, ProxyHandler, build_opener
 
+from alpha_domain import (
+    CLIENT, DOMAIN_ALPHA, DOMAIN_PRIVATE, DOMAIN_PROFILES, OIDC, configure_identity, edge_config, origins,
+)
 from alpha_product import (IDENTITY_SCRIPT, PRODUCT_ROLES, RESTRICTED_BROWSER_PROBE,
                            RESTRICTED_DEVELOPMENT_ALPHA, STATIC_INPUTS, STATIC_VOLUMES)
 
@@ -57,6 +61,25 @@ def verified_bytes(path, expected=None):
     return data
 
 
+def check_exported_config(archive, manifest_digest, config_digest):
+    """Verify local OCI bytes without unpacking any layers onto the host."""
+    with tarfile.open(fileobj=archive, mode="r:") as image:
+        pins = {}
+        for digest in (manifest_digest, config_digest):
+            algorithm, value = digest.split(":")
+            require(algorithm == "sha256" and re.fullmatch(r"[a-f0-9]{64}", value),
+                    "invalid OCI digest")
+            member = image.getmember(f"blobs/sha256/{value}")
+            require(member.isfile() and member.size <= DOCUMENT_LIMIT, "invalid OCI metadata blob")
+            with image.extractfile(member) as stream:
+                data = stream.read(DOCUMENT_LIMIT + 1)
+            require(hashlib.sha256(data).hexdigest() == value, "local OCI metadata hash mismatch")
+            pins[digest] = json.loads(data)
+    require(pins[manifest_digest]["config"]["digest"] == config_digest, "local OCI config binding mismatch")
+    config = pins[config_digest]
+    require((config["os"], config["architecture"]) == ("linux", "amd64"), "local OCI config platform")
+
+
 def prepare_inputs(args):
     model = json.loads(verified_bytes(args.bundle / "compose.json"))
     slots = {value["secret"] for service in model["services"].values()
@@ -70,19 +93,26 @@ def prepare_inputs(args):
         "--trust-sha256", args.trust_sha256, "--bundle", args.bundle,
         "--operator-config", config, "--compose-output", snapshot, "--output", "json",
     ]
-    if args.restricted_development_alpha:
-        verification.append("--restricted-development-alpha")
+    if args.profile:
+        verification.append(f"--{args.profile}")
     verified = json.loads(command("erpctl bundle verification failed", verification))
     manifest = json.loads(verified_bytes(args.manifest, verified["manifest_sha256"]))
     inventory = json.loads(verified_bytes(
         args.bundle / "inventory.json", manifest["alpha_bundle"]["inventory_sha256"]))
-    if args.restricted_development_alpha:
-        require(inventory["profile"] == RESTRICTED_DEVELOPMENT_ALPHA, "restricted development inventory")
+    if args.profile:
+        require(inventory["profile"] == args.profile, "rehearsal inventory profile")
         verified["risk_expires_at"] = min(datetime.fromisoformat(store["expires_at"])
                                           for store in inventory["stores"].values())
         product = json.loads(verified_bytes(
             args.bundle / "rehearsal.json", inventory["rehearsal_sha256"]))
-        require(product["profile"] == RESTRICTED_DEVELOPMENT_ALPHA, "restricted development profile")
+        require(product["profile"] == args.profile, "signed rehearsal profile")
+        if args.profile in DOMAIN_PROFILES:
+            _, identity = origins(product["origins"])
+            edge = verified_bytes(args.bundle / "edge.conf", product["edge_sha256"])
+            require(edge == edge_config(product["origins"])
+                    and f"--hostname={identity}" in model["services"]["preview-identity"]["command"],
+                    "domain edge or issuer differs from the signed topology")
+            (args.work / "nginx.conf").write_bytes(edge)
         components = product["components"]
         ui_revision = product["ui_revision"]
     else:
@@ -105,7 +135,7 @@ def prepare_inputs(args):
         target = args.work / name
         target.parent.mkdir(exist_ok=True, parents=True)
         target.write_bytes(verified_bytes(args.inputs / name, product["static_inputs"][name]))
-    return verified, snapshot, components, product["profile"], ui_revision
+    return verified, snapshot, components, product, ui_revision
 
 
 class Runtime:
@@ -119,6 +149,7 @@ class Runtime:
                         work, "-f", snapshot, "-p", project]
         self.project = project
         self.image_ids = {}
+        self.config_digests = {}
 
     def docker_run(self, stage, *args, **kwargs):
         return command(stage, [*self.docker, *args], env=self.env, **kwargs)
@@ -130,13 +161,13 @@ class Runtime:
         return self.docker_run(f"cannot list project {kind}", kind, "ls", "-q",
                                "--filter", f"label=com.docker.compose.project={self.project}")
 
-    def preflight(self, minimum_free_bytes):
+    def preflight(self, minimum_free_bytes, *, cold=True):
         require(platform.system() == "Linux" and platform.machine() == "x86_64", "Linux amd64 host required")
         identity = self.docker_run("cannot query Docker host", "info", "--format",
                                    "{{json .OSType}}\n{{json .Architecture}}\n{{json .DockerRootDir}}")
         os_type, arch, root = map(json.loads, identity.splitlines())
         require(os_type == "linux" and arch in ("amd64", "x86_64"), "Docker host platform")
-        require(not self.docker_run("cannot list daemon images", "image", "ls", "-aq"),
+        require(not cold or not self.docker_run("cannot list daemon images", "image", "ls", "-aq"),
                 "cold rehearsal requires an empty image cache")
         require(Path(root).is_dir() and shutil.disk_usage(root).free >= minimum_free_bytes,
                 "local Docker data root unavailable or insufficient free space")
@@ -177,10 +208,27 @@ class Runtime:
             image_platform, image_id, digests = out.decode().splitlines()
             normalized = {digest.removeprefix("docker.io/").removeprefix("library/")
                           for digest in json.loads(digests)}
-            require(image_platform == "linux/amd64" and image_id == component["config_digest"]
+            manifest_digest = ref.split("@")[1]
+            config_digest = component["config_digest"]
+            require(image_platform == "linux/amd64"
                     and ref.removeprefix("docker.io/").removeprefix("library/") in normalized,
-                    f"platform, digest or config identity mismatch for {role}")
+                    f"platform or repository digest mismatch for {role}")
+            if image_id != config_digest:
+                require(image_id == manifest_digest, f"unrecognized local image ID for {role}")
+                # The containerd-backed store reports the platform manifest as Id.
+                # Verify the original manifest and config from the daemon export.
+                try:
+                    with tempfile.TemporaryFile() as archive:
+                        subprocess.run([*self.docker, "image", "save", "--platform", "linux/amd64", ref],
+                                       stdout=archive, stderr=subprocess.PIPE, check=True,
+                                       timeout=300, env=self.env)
+                        archive.seek(0)
+                        check_exported_config(archive, manifest_digest, config_digest)
+                except (OSError, KeyError, TypeError, ValueError, tarfile.TarError,
+                        subprocess.SubprocessError):
+                    raise RehearsalError(f"cannot verify local OCI config for {role}") from None
             self.image_ids[ref] = image_id
+            self.config_digests[ref] = config_digest
 
     def check_services(self, model, stopped=False):
         ids = self.compose_run("cannot list service containers", "ps", "-aq").split()
@@ -221,7 +269,8 @@ class Runtime:
                     for binding in bindings or []
                 )
                 require(actual == expected, f"unexpected runtime port bindings: {name}")
-            observed[name] = {"image": ref, "config_digest": image_id, "state": status,
+            observed[name] = {"image": ref, "local_image_id": image_id,
+                              "config_digest": self.config_digests[ref], "state": status,
                               "container_health": health or None, "exit_code": int(exit_code)}
         require(observed.keys() == services.keys(), "missing service observations")
         return {"observed_at_unix_ms": time.time_ns() // 1_000_000, "services": observed}
@@ -236,32 +285,84 @@ class Runtime:
         return observation
 
 
-def start_identity(runtime, work, helper):
+def domain_https(work, origin, path):
+    host = origin.removeprefix("https://")
+    return command("TLS-verified domain request failed", [
+        "curl", "-fsS", "--noproxy", "*", "--proto", "=https", "--max-time", "5",
+        "--max-filesize", str(DOCUMENT_LIMIT), "--resolve", f"{host}:443:127.0.0.1",
+        "--cacert", work / ".erp4us-preview/provider/issuer-ca.crt", origin + path,
+    ])
+
+
+def verify_discovery(discovery, issuer):
+    require(discovery["issuer"] == issuer
+            and all(discovery[key] == f"{issuer}/protocol/openid-connect/{endpoint}"
+                    for key, endpoint in (("authorization_endpoint", "auth"),
+                                          ("token_endpoint", "token"), ("jwks_uri", "certs"),
+                                          ("end_session_endpoint", "logout"))),
+            "unexpected OIDC discovery endpoints")
+
+
+def start_identity(runtime, work, helper, product, tls_paths=None):
     clean_env = {"PATH": os.environ["PATH"], "HOME": str(work)}
     script = work / IDENTITY_SCRIPT
     command("synthetic identity preparation failed", [sys.executable, "-I", script, "prepare"],
             env=clean_env)
     identity = work / ".erp4us-preview"
     cert = identity / "provider/localhost.crt"
+    realm_path = identity / "realm/erp4us-preview-realm.json"
+    policy_path = identity / "identity-policy.json"
+    domain = product.get("origins") if product["profile"] in DOMAIN_PROFILES else None
+    if domain:
+        workspace, identity_origin = origins(domain)
+        realm, policy = (json.loads(verified_bytes(path)) for path in (realm_path, policy_path))
+        issuer, ui_config = configure_identity(realm, policy, domain)
+        realm_path.write_text(json.dumps(realm))
+        policy_path.write_text(json.dumps(policy))
+        ca = cert.with_name("issuer-ca.crt")
+        key = cert.with_suffix(".key")
+        if tls_paths:
+            for source, target in zip(tls_paths, (cert, key, ca), strict=True):
+                target.write_bytes(verified_bytes(source))
+        else:
+            sans = ",".join("DNS:" + origin.removeprefix("https://")
+                            for origin in (workspace, identity_origin))
+            command("synthetic HTTPS certificate generation failed", [
+                "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                "-subj", "/CN=ERP4US isolated domain rehearsal", "-addext", f"subjectAltName={sans}",
+                "-out", cert, "-keyout", key,
+            ])
+            ca.write_bytes(verified_bytes(cert))
+        runtime.stage("domain-edge", helper, [cert, key, ca, work / "nginx.conf"])
     runtime.stage("identity-tls", helper, [cert, cert.with_suffix(".key")])
-    runtime.stage("identity-realm", helper, [identity / "realm/erp4us-preview-realm.json"])
+    runtime.stage("identity-realm", helper, [realm_path])
     runtime.compose_run("Keycloak startup failed", "up", "-d", "--no-deps", "--no-build",
-                        "--pull", "never", "preview-identity")
+                        "--pull", "never", "preview-identity", *(["domain-edge"] if domain else []))
     public = work / "ui/public"
     public.mkdir(parents=True)
-    command("TLS-verified issuer JWKS collection failed", [sys.executable, "-I", script, "configure"],
-            env=clean_env, timeout=100)
-    context = ssl.create_default_context(cafile=cert)
-    opener = build_opener(ProxyHandler({}), HTTPSHandler(context=context))
-    with opener.open(f"{ISSUER}/.well-known/openid-configuration", timeout=5) as response:
-        discovery = json.loads(response.read(DOCUMENT_LIMIT))
-    require(discovery["issuer"] == ISSUER
-            and all(discovery[key] == f"{ISSUER}/protocol/openid-connect/{endpoint}"
-                    for key, endpoint in (("authorization_endpoint", "auth"),
-                                          ("token_endpoint", "token"), ("jwks_uri", "certs"))),
-            "unexpected OIDC discovery endpoints")
-    runtime.stage("owner-identity", helper, [identity / "identity-policy.json",
-                                             identity / "issuer-jwks.json"])
+    if domain:
+        deadline = time.monotonic() + 90
+        while True:
+            try:
+                discovery = domain_https(work, identity_origin, "/realms/erp4us-preview/.well-known/openid-configuration")
+                break
+            except RehearsalError:
+                require(time.monotonic() < deadline, "domain Keycloak discovery did not become ready")
+                time.sleep(1)
+        verify_discovery(json.loads(discovery), issuer)
+        jwks = json.loads(domain_https(work, identity_origin, f"{OIDC}/certs"))
+        require(any(key.get("use") == "sig" and key.get("alg") == "RS256" for key in jwks["keys"]),
+                "unexpected domain issuer signing keys")
+        (identity / "issuer-jwks.json").write_text(json.dumps(jwks))
+        (public / "demo-oidc.json").write_text(json.dumps(ui_config))
+    else:
+        command("TLS-verified issuer JWKS collection failed", [sys.executable, "-I", script, "configure"],
+                env=clean_env, timeout=100)
+        context = ssl.create_default_context(cafile=cert)
+        opener = build_opener(ProxyHandler({}), HTTPSHandler(context=context))
+        with opener.open(f"{ISSUER}/.well-known/openid-configuration", timeout=5) as response:
+            verify_discovery(json.loads(response.read(DOCUMENT_LIMIT)), ISSUER)
+    runtime.stage("owner-identity", helper, [policy_path, identity / "issuer-jwks.json"])
     runtime.stage("ui-public", helper, [public / "demo-oidc.json"])
 
 
@@ -286,50 +387,78 @@ def check_isolated_daemon(runtime):
                 "external route exists in runtime namespace")
 
 
+def start_stack(args, evidence, runtime, components, model, product):
+    started = time.monotonic()
+    runtime.compose_run("product container creation failed", "create", "--no-build", "--pull", "never",
+                        timeout=120)
+    helper = components["mongo"]["image"]
+    for volume, files in STATIC_VOLUMES.items():
+        runtime.stage(volume, helper, [args.work / "infrastructure/compose" / name for name in files])
+    start_identity(runtime, args.work, helper, product, args.tls)
+    if args.profile in DOMAIN_PROFILES:
+        workspace, identity = origins(product["origins"])
+        expected = {"issuer": f"{identity}/realms/erp4us-preview", "clientId": CLIENT}
+    else:
+        expected = {"issuer": ISSUER, "clientId": CLIENT}
+    evidence["config_and_identity_seconds"] = round(time.monotonic() - started, 2)
+    started = time.monotonic()
+    runtime.compose_run("product startup failed", "up", "-d", "--no-build", "--pull", "never",
+                        "--wait", "--wait-timeout", "180", timeout=210)
+    evidence["runtime_inventory"] = runtime.check_services(model)
+    if args.profile in DOMAIN_PROFILES:
+        ui_config = json.loads(domain_https(args.work, workspace, "/demo-oidc.json"))
+    else:
+        opener = build_opener(ProxyHandler({}))
+        with opener.open(f"{UI_ORIGIN}/demo-oidc.json", timeout=5) as response:
+            ui_config = json.loads(response.read(4096))
+    require(ui_config == expected, "UI served unexpected OIDC configuration")
+    evidence["stack_start_seconds"] = round(time.monotonic() - started, 2)
+    evidence["seed_jobs_and_container_readiness"] = "passed"
+
+
 def rehearse(args, evidence):
-    verified, snapshot, components, profile, ui_revision = prepare_inputs(args)
+    verified, snapshot, components, product, ui_revision = prepare_inputs(args)
     model = json.loads(verified_bytes(snapshot))
     runtime = Runtime(args.work, snapshot, args.project)
     evidence.update(manifest_sha256=verified["manifest_sha256"],
                     images={role: component["image"] for role, component in components.items()},
-                    profile=profile,
+                    profile=product["profile"],
                     engine=runtime.docker_run("Docker version", "version", "--format",
                                               "{{.Server.Version}}").decode().strip(),
                     compose=runtime.compose_run("Compose version", "version", "--short").decode().strip())
-    runtime.preflight(verified["minimum_free_bytes"])
+    private_install = args.profile == DOMAIN_PRIVATE
+    runtime.preflight(verified["minimum_free_bytes"], cold=not private_install)
     started = time.monotonic()
     runtime.compose_run("cold product pull failed", "pull", timeout=900)
-    evidence["cold_pull_seconds"] = round(time.monotonic() - started, 2)
+    evidence["pull_seconds" if private_install else "cold_pull_seconds"] = round(time.monotonic() - started, 2)
     runtime.check_images(components)
-    if args.restricted_development_alpha:
+    if args.host_driver:
         command("isolated daemon handoff failed", [args.host_driver, "isolate"], timeout=90)
         check_isolated_daemon(runtime)
         runtime.check_images(components)
+        evidence["runtime_and_probe_namespace_checks"] = "passed"
+    if args.profile:
         require(datetime.now(timezone.utc) < verified["risk_expires_at"],
                 "store risk review expired before container creation")
-        evidence["runtime_and_probe_namespace_checks"] = "passed"
+    if private_install:
+        try:
+            start_stack(args, evidence, runtime, components, model, product)
+            require(datetime.now(timezone.utc) < verified["risk_expires_at"],
+                    "store risk review expired during installation")
+        except (RehearsalError, OSError, KeyError, TypeError, ValueError, KeyboardInterrupt):
+            runtime.compose_run("private install failed and could not stop the project", "stop", timeout=120)
+            evidence["partial_install_stopped"] = True
+            raise
+        return
     try:
-        started = time.monotonic()
-        runtime.compose_run("product container creation failed", "create", "--no-build", "--pull", "never",
-                            timeout=120)
-        helper = components["mongo"]["image"]
-        for volume, files in STATIC_VOLUMES.items():
-            runtime.stage(volume, helper, [args.work / "infrastructure/compose" / name for name in files])
-        start_identity(runtime, args.work, helper)
-        evidence["config_and_identity_seconds"] = round(time.monotonic() - started, 2)
-        started = time.monotonic()
-        runtime.compose_run("product startup failed", "up", "-d", "--no-build", "--pull", "never",
-                            "--wait", "--wait-timeout", "180", timeout=210)
-        evidence["runtime_inventory"] = runtime.check_services(model)
+        start_stack(args, evidence, runtime, components, model, product)
         evidence["host_diagnostics"] = runtime.observe_logs()
-        opener = build_opener(ProxyHandler({}))
-        with opener.open(f"{UI_ORIGIN}/demo-oidc.json", timeout=5) as response:
-            require(json.loads(response.read(4096)) == {
-                "issuer": ISSUER, "clientId": "erp4us-workspace",
-            }, "UI served unexpected OIDC configuration")
-        evidence["stack_start_seconds"] = round(time.monotonic() - started, 2)
-        evidence["seed_jobs_and_container_readiness"] = "passed"
-        if args.restricted_development_alpha:
+        if args.profile == DOMAIN_ALPHA:
+            workspace, identity = origins(product["origins"])
+            probe = [args.host_driver, "domain-probe", args.work, ui_revision, workspace, identity]
+            command("isolated domain browser smoke failed", [*probe, "write"], timeout=180)
+            evidence["domain_browser_probe"] = "passed"
+        elif args.profile == RESTRICTED_DEVELOPMENT_ALPHA:
             command("isolated pinned product browser suite failed",
                     [args.host_driver, "product-probe", args.work, ui_revision], timeout=420)
             evidence["product_probe"] = {"revision": ui_revision, "outcome": "five-passed"}
@@ -350,6 +479,18 @@ def rehearse(args, evidence):
         runtime.check_services(model, stopped=True)
         require(volumes == {name: runtime.volume(name) for name in volumes}, "stop changed project volumes")
         evidence["stop_and_volume_retention"] = "passed"
+        if args.profile == DOMAIN_ALPHA:
+            inventory = evidence["runtime_inventory"]["services"]
+            services = [name for name, state in inventory.items() if state["state"] == "running"]
+            require(datetime.now(timezone.utc) < verified["risk_expires_at"],
+                    "store risk review expired before retained-stack start")
+            runtime.compose_run("retained stack start failed", "start", "--wait", "--wait-timeout",
+                                "180", *services, timeout=210)
+            runtime.check_services(model)
+            command("domain browser retained-record readback failed", [*probe, "read"], timeout=180)
+            require(volumes == {name: runtime.volume(name) for name in volumes},
+                    "restart changed project volumes")
+            evidence["restart_and_record_readback"] = "passed"
     finally:
         try:
             runtime.compose_run("Compose cleanup failed", "down", "--volumes", timeout=120)
@@ -366,17 +507,29 @@ def main():
     for name in ("erpctl", "manifest", "signature", "trust-policy", "bundle", "inputs", "work"):
         parser.add_argument(f"--{name}", type=Path, required=True)
     parser.add_argument("--trust-sha256", required=True)
-    parser.add_argument("--restricted-development-alpha", action="store_true",
-                        help="select the signed synthetic rehearsal profile; requires both browser probes")
+    profiles = parser.add_mutually_exclusive_group()
+    profiles.add_argument("--restricted-development-alpha", dest="profile", action="store_const",
+                          const=RESTRICTED_DEVELOPMENT_ALPHA)
+    profiles.add_argument("--domain-alpha-rehearsal", dest="profile", action="store_const",
+                          const=DOMAIN_ALPHA)
+    profiles.add_argument("--domain-alpha-private", dest="profile", action="store_const",
+                          const=DOMAIN_PRIVATE)
     parser.add_argument("--host-driver", type=Path,
                         help="absolute reviewed standalone isolation and probe driver")
+    parser.add_argument("--prepare-only", action="store_true",
+                        help="authenticate and render a new private work directory without Docker")
+    parser.add_argument("--tls", nargs=3, type=Path, metavar=("CERT_CHAIN", "KEY", "CA_BUNDLE"),
+                        help="operator-owned PEM inputs for an approved private installation")
     parser.add_argument("--project", default=os.environ.get("COMPOSE_PROJECT_NAME"))
     args = parser.parse_args()
     if (not args.erpctl.is_absolute() or not args.work.is_absolute()
             or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,62}", args.project or "")):
         parser.error("absolute --erpctl, absolute new --work and a valid project name are required")
-    if args.restricted_development_alpha != bool(args.host_driver and args.host_driver.is_absolute()):
-        parser.error("restricted development alpha requires an absolute --host-driver")
+    needs_driver = bool(args.profile and args.profile != DOMAIN_PRIVATE and not args.prepare_only)
+    if needs_driver != bool(args.host_driver and args.host_driver.is_absolute()):
+        parser.error("an isolated rehearsal profile requires an absolute --host-driver")
+    if bool(args.tls) != (args.profile == DOMAIN_PRIVATE and not args.prepare_only):
+        parser.error("an approved private installation requires --tls CERT_CHAIN KEY CA_BUNDLE")
     os.umask(0o077)
     evidence = {"outcome": "failed"}
     try:
@@ -384,9 +537,17 @@ def main():
     except OSError:
         sys.exit("Cannot create new private work directory")
     try:
-        rehearse(args, evidence)
-        evidence["outcome"] = ("completed-with-isolated-browser-probes" if args.restricted_development_alpha
-                               else "completed-with-operator-confirmed-browser-probe")
+        if args.prepare_only:
+            verified, _, _, product, _ = prepare_inputs(args)
+            evidence.update(outcome="prepared", profile=product["profile"],
+                            manifest_sha256=verified["manifest_sha256"])
+        else:
+            rehearse(args, evidence)
+            if args.profile == DOMAIN_PRIVATE:
+                evidence["outcome"] = "installed"
+            else:
+                evidence["outcome"] = ("completed-with-isolated-browser-probes" if args.profile
+                                       else "completed-with-operator-confirmed-browser-probe")
     except RehearsalError as error:
         evidence["failure"] = str(error)
     except (OSError, KeyError, TypeError, AttributeError, ValueError, EOFError, URLError, KeyboardInterrupt):

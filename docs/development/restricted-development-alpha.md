@@ -141,10 +141,11 @@ sudo env -i "PATH=$PATH" "TMPDIR=$ROOT_TMPDIR" "COMPOSE_PROJECT_NAME=$COMPOSE_PR
 The [first dedicated VM run][vm-run] found three host prerequisites. The guest
 `sudo --preserve-env` dropped `TMPDIR` and its tmpfs `/tmp` did not meet the
 space gate. The private Docker daemons need a classic image store: Docker 29's
-default containerd store on that VM returned the manifest digest as `.Id`,
-where the driver requires the reviewed config digest. Select an engine that
-defaults to the classic store for the private daemons; do not substitute the
-manifest digest or skip the config check. The runtime mount namespace also
+default containerd store on that VM returned the manifest digest as `.Id`.
+When that identity is observed, the updated driver requires both original OCI
+metadata blobs from the local Docker export and verifies the config hash
+against the reviewed manifest. If the driver cannot verify the export,
+use the classic store, which reports the direct config digest. The runtime mount namespace also
 needs a visible cgroup v2 mount; the guest's `ip netns exec` hid it.
 Confirm these prerequisites on the disposable VM before pulling. If the
 isolated daemon cannot start with its cgroup mount or fails its namespace,

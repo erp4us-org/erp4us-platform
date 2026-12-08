@@ -320,6 +320,12 @@ enum ReleaseCommand {
         /// Select the isolated, synthetic restricted development-alpha inventory.
         #[arg(long)]
         restricted_development_alpha: bool,
+        /// Select the separately reviewed isolated HTTPS domain rehearsal inventory.
+        #[arg(long, conflicts_with = "restricted_development_alpha")]
+        domain_alpha_rehearsal: bool,
+        /// Select the separately reviewed access-controlled domain installation inventory.
+        #[arg(long, conflicts_with_all = ["restricted_development_alpha", "domain_alpha_rehearsal"])]
+        domain_alpha_private: bool,
         #[arg(long)]
         bundle: PathBuf,
         /// Write the validated snapshot to a new file in an operator-controlled directory.
@@ -930,8 +936,8 @@ fn run(command: Command, output: Output, root: &std::path::Path) -> Result<(), C
             command: ReleaseCommand::Verify { release, channel },
         } => {
             let manifest = release.verify(channel)?;
-            if manifest.is_restricted_development_alpha() {
-                return Err(ReleaseError::InvalidBundle("restricted-development-alpha").into());
+            if manifest.has_scoped_alpha_profile() {
+                return Err(ReleaseError::InvalidBundle("explicit alpha profile required").into());
             }
             let summary = manifest.summary();
             write_result(
@@ -956,6 +962,8 @@ fn run(command: Command, output: Output, root: &std::path::Path) -> Result<(), C
                     compose_output,
                     operator_config,
                     restricted_development_alpha,
+                    domain_alpha_rehearsal,
+                    domain_alpha_private,
                 },
         } => {
             let manifest = release.verify(Channel::Nightly)?;
@@ -965,6 +973,13 @@ fn run(command: Command, output: Output, root: &std::path::Path) -> Result<(), C
                     &bundle,
                     &version,
                     operator_config.as_deref(),
+                )?
+            } else if domain_alpha_rehearsal || domain_alpha_private {
+                manifest.configure_domain_alpha(
+                    &bundle,
+                    &version,
+                    operator_config.as_deref(),
+                    domain_alpha_private,
                 )?
             } else {
                 manifest.configure_alpha_bundle(&bundle, &version, operator_config.as_deref())?

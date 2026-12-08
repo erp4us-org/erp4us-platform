@@ -64,6 +64,7 @@ jobs:
           python3 -B -m unittest discover -s tests/integration -p test_alpha_intake.py
           python3 -B -m unittest discover -s tests/integration -p test_restricted_alpha_planner.py
           bash -n scripts/restricted-alpha-host.sh
+          node --check scripts/domain-alpha-browser.cjs
       - name: Validate isolated MongoDB candidate fixture syntax
         env:
           MONGO_CANDIDATE_IMAGE: mongo-candidate:syntax
