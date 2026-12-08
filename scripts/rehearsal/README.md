@@ -257,6 +257,33 @@ and EUR 0.11 rounded). Select explicitly reviewed fixtures when qualifying
 a new policy; preserve the v1 proof. Model-assisted quote dispatch is outside
 this rehearsal.
 
+#### Reviewed half-up draft (Platform #120)
+
+The existing live command still runs the revision 1 proof. With
+`--check-config --supplier-quote`, the launcher also validates a staged Preview
+overlay that lets only Procurement generate a 32-byte review key on its
+container tmpfs. The key is generated at container start, with owner-only
+permissions, and is discarded with the container. Neither the live legacy
+profile nor the default execution model loads the overlay.
+
+The drafted `verifyReviewedSupplierQuote` scenario uses the calculation from
+the owner's `supplier-quote-reviewed-save.json` fixture. It expects a real
+Keycloak buyer to review EUR 1.005 → EUR 1.01, explicitly save, and reopen the
+stored revision 2 and historical EUR 1.00 revision 1 drafts in Workspace.
+It checks real owner denial for the steward and foreign selectors, and uses
+the buyer's original browser command to check frozen replay after the steward
+revises the pack and during a Master Data outage.
+
+Activation requires an exact merged Workspace writer from
+[UI #137](https://github.com/erp4us-org/erp4us-ui/issues/137) and compatible
+Backend and UI revisions with passing main CI. UI #136 is a read-only
+prerequisite. Once those pins are available, wire the Workspace actions to the
+scenario, pass the owner's fixture calculation, and run it using the same
+Preview stack with the staged Procurement overlay. The outage callback must
+stop only that project's `master-data` service and restart it in `finally`.
+Run the reviewed scenario alongside the legacy one in the existing
+`material-allocation` job. This draft carries no joined revision 2 result.
+
 ### WP5 reference flow
 
 Extend `runtime.sh` after the existing Sales-to-Inventory proof, using its
