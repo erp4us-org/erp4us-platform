@@ -121,19 +121,34 @@ independently built `erpctl` from the exact reviewed Platform revision.
 
 Before entering the offline phase, prepare `product/` at published Workspace
 commit `06f97616fc6333ec05444855abc4345b6cb1e088` and `restricted/` at the
-[UI #98 probe revision][ui-probe] under a private directory owned by a
+[UI #98 probe revision with the UI #114 fix][ui-probe]
+(`bd675bb1571e8e5acb6647fcd3b0d33461b27456`) under a private directory owned by a
 dedicated non-root probe user. Install each checkout's locked dependencies
 using `npm ci`; with `PLAYWRIGHT_BROWSERS_PATH="$PROBE_ROOT/browsers"`, install
 each checkout's pinned Chromium with its Playwright CLI. This does not start
 Angular or any product image. Do not add a pre-existing `.erp4us-preview`.
+Confirm normal [UI #114 review][ui-fix] and exact-head CI before using this revision.
 
 ```sh
-# On the dedicated VM, after maintainer review; preserve this short allowlist in sudo.
-sudo --preserve-env=PATH,TMPDIR,COMPOSE_PROJECT_NAME \
-  bash scripts/restricted-alpha-host.sh --live-reviewed "$REVIEWED_SHA" \
+# On the dedicated VM, after maintainer review. Set ROOT_TMPDIR to a short,
+# root-owned 0700 directory on a local disk with at least 4 GiB free.
+sudo env -i "PATH=$PATH" "TMPDIR=$ROOT_TMPDIR" "COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME" \
+  /bin/bash scripts/restricted-alpha-host.sh --live-reviewed "$REVIEWED_SHA" \
   "$RISK_REVIEW_SHA256" "$REVIEWED_EVIDENCE_INDEX_SHA256" \
   "$TRUSTED_ERPCTL" "$CI_EVIDENCE" "$PROBE_ROOT" "$PROBE_USER" "$SANITIZED_RESULT"
 ```
+
+The [first dedicated VM run][vm-run] found three host prerequisites. The guest
+`sudo --preserve-env` dropped `TMPDIR` and its tmpfs `/tmp` did not meet the
+space gate. The private Docker daemons need a classic image store: Docker 29's
+default containerd store on that VM returned the manifest digest as `.Id`,
+where the driver requires the reviewed config digest. Select an engine that
+defaults to the classic store for the private daemons; do not substitute the
+manifest digest or skip the config check. The runtime mount namespace also
+needs a visible cgroup v2 mount; the guest's `ip netns exec` hid it.
+Confirm these prerequisites on the disposable VM before pulling. If the
+isolated daemon cannot start with its cgroup mount or fails its namespace,
+route or digest checks, stop and report the failed step.
 
 Provision the evidence-index digest independently after reviewing the
 exact-head CI artifact. The driver binds owner metadata to that index,
@@ -153,10 +168,21 @@ denies a probe identity that can write to the VM's Docker socket. It runs both
 the five pinned product tests and the
 UI #98 probe with synthetic identity material and a verified local certificate.
 It must record five passes without skips/retries and a passing restricted
-probe. The workflow retains only the sanitized result (including separate
-probe revisions) and performs Compose stop/volume checks and `down --volumes`.
-Raw browser output, passwords, rendered Compose and signer material are
-excluded from artifacts; discard all private scratch with the VM. There is
-no upgrade, backup or production promotion claim.
+probe. The workflow records the probe revisions and performs Compose
+stop/volume checks and `down --volumes`. The rerun must reach the separate
+stop/retention check, which the first VM run did not reach.
 
-[ui-probe]: https://github.com/erp4us-org/erp4us-ui/blob/8b566e779d4a1366a001f362d3fe3d229601634f/docs/ui-evidence/87/restricted-acceptance.md#replay-from-the-separate-probe-workstation
+Retain the sanitized result. If the restricted probe fails, extract only the
+fixed failed step names and the UI reporter's bounded `Rejected browser
+traffic:` summary: the total and at most eight samples with kind, method,
+origin class and a fixed or redacted path. The driver keeps the reporter
+output in `restricted.log` in its root-only run directory. The probe reports
+Keycloak sign-out and auditor session verification separately; it still fails
+on any unexpected dispatch. Do not attach raw browser output, URLs, query strings,
+headers, bodies, passwords, rendered Compose or signer material. Discard
+private scratch with the VM. There is no upgrade, backup or production
+promotion claim.
+
+[ui-probe]: https://github.com/erp4us-org/erp4us-ui/blob/bd675bb1571e8e5acb6647fcd3b0d33461b27456/docs/ui-evidence/87/restricted-acceptance.md#replay-from-the-separate-probe-workstation
+[ui-fix]: https://github.com/erp4us-org/erp4us-ui/pull/114
+[vm-run]: https://github.com/erp4us-org/erp4us-platform/pull/100#issuecomment-7507332770
