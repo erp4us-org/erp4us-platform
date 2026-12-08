@@ -24,6 +24,10 @@ jobs:
         run: python3 tests/integration/erpctl_signing.py --erpctl target/debug/erpctl
       - name: Verify alpha bundle bindings and deny unsafe Compose models
         run: python3 tests/integration/erpctl_alpha_bundle.py --erpctl target/debug/erpctl
+      - name: Rehearse read-only reset preflight on an isolated synthetic demo
+        env:
+          COMPOSE_PROJECT_NAME: erp4us-demo-reset-${{ github.run_id }}-${{ github.run_attempt }}
+        run: python3 tests/integration/erpctl_demo_reset.py --erpctl target/debug/erpctl
       - name: Rehearse authenticated single-service restart on the local daemon
         env:
           COMPOSE_PROJECT_NAME: erp4us-restart-agent-${{ github.run_id }}-${{ github.run_attempt }}
