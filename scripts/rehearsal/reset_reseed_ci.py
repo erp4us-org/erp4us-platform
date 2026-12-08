@@ -20,6 +20,12 @@ ISSUER = "https://127.0.0.1:9443/realms/erp4us-preview"
 CLIENT_ID = "erp4us-workspace"
 CURL = ("curl", "-q", "-fsS", "--noproxy", "*", "--max-time", "5")
 MARKER = "/data/db/.platform-reset-reseed-fixture"
+START_TIMEOUT = 2400
+EARLY_START_WINDOW = 300
+
+
+class LauncherExit(RuntimeError):
+    """The pinned launcher ran and exited with a nonzero status."""
 
 
 def require(condition, message):
@@ -63,6 +69,7 @@ def launcher_checkpoint(backend, env):
 
 def run_launcher(backend, env, action, *args, timeout):
     # Launcher diagnostics may contain private fixture values.
+    error = RuntimeError
     try:
         result = subprocess.run(
             ["sh", f"scripts/demo-{action}.sh", *args], cwd=backend, env=env, timeout=timeout,
@@ -76,9 +83,11 @@ def run_launcher(backend, env, action, *args, timeout):
         if result.returncode == 0:
             return
         outcome = f"exit {result.returncode}"
+        if result.returncode > 0:
+            error = LauncherExit
     message = f"Pinned demo-{action}.sh failed ({outcome}); {launcher_checkpoint(backend, env)}"
     print(message, flush=True)
-    raise RuntimeError(message)
+    raise error(message)
 
 
 def smoke(backend, env):
@@ -117,13 +126,30 @@ def require_empty(inventory):
             "The Preview project already has a network")
 
 
+def start_preview(backend, env, inventory, *, cold):
+    started = time.monotonic()
+    try:
+        run_launcher(backend, env, "start", timeout=START_TIMEOUT)
+    except LauncherExit:
+        if (not cold or time.monotonic() - started > EARLY_START_WINDOW
+                or (backend / "ui/public/demo-oidc.json").exists()):
+            raise
+        # A cold source build can fail before Compose creates any resources.
+        # Keep the original failure visible and retry only on a verified empty
+        # hosted fixture; never clean up a partial start to make it retryable.
+        require_empty(inventory)
+        print("Retrying cold Preview start once on the verified empty fixture", flush=True)
+        remaining = int(START_TIMEOUT - (time.monotonic() - started))
+        run_launcher(backend, env, "start", timeout=remaining)
+
+
 def rehearse(backend, env):
     inventory = Inventory(backend, env)
     require_empty(inventory)
     mongo_image = compose_model(backend, env)["services"]["mongo"]["image"]
     for cycle in (1, 2):
         start = time.monotonic()
-        run_launcher(backend, env, "start", timeout=2400)
+        start_preview(backend, env, inventory, cold=cycle == 1)
         smoke(backend, env)
         preflight(backend, PROJECT, "default")
         require_denied(backend, PROJECT + "-wrong", "select project")
