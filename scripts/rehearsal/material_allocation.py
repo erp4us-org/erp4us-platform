@@ -23,8 +23,8 @@ HERE = Path(__file__).resolve().parent
 SCENARIO = json.loads((HERE / "scenario-v1.json").read_text(encoding="utf-8"))
 BACKEND = SCENARIO["backend"]["revision"]
 UI = SCENARIO["ui"]["revision"]
-QUOTE_BACKEND = "bf745346b0f934144d8b7a3a5d35c067872cc558"
-QUOTE_UI = "58c68fb691af193d8ad5e8328af1d1c16285e090"
+QUOTE_BACKEND = "5ccf7b9dd5d452053f2d5f6f2e94e1bd11783cf0"
+QUOTE_UI = "aeac9636ba52bdc50a5565824fb8546bcc642a98"
 EXECUTION_OVERLAY = "tests/integration/compose.execution-proof.yaml"
 PREVIEW_ISSUER = "https://127.0.0.1:9443/realms/erp4us-preview"
 
@@ -101,30 +101,36 @@ def prepare_spec(ui, backend, supplier_quote):
          "    if (receiptProbe) {"),
     ]
     if supplier_quote:
-        fixture_path = "supplier-quote-draft-v1.json"
-        owner_fixture = backend / "contracts/examples/procurement" / fixture_path
-        ui_fixture = tests / "fixtures" / fixture_path
-        if json.loads(owner_fixture.read_text()) != json.loads(ui_fixture.read_text()):
-            raise RuntimeError("The pinned UI and Backend supplier quote fixtures disagree")
-        spec = "import { verifySupplierQuote } from './platform-supplier-quote';\n" + spec
+        for fixture_path in ("supplier-quote-draft-v1.json", "supplier-quote-reviewed-save.json"):
+            owner_fixture = backend / "contracts/examples/procurement" / fixture_path
+            ui_fixture = tests / "fixtures" / fixture_path
+            if json.loads(owner_fixture.read_text()) != json.loads(ui_fixture.read_text()):
+                raise RuntimeError(f"The pinned UI and Backend fixtures disagree: {fixture_path}")
+        spec = ("import { verifyReviewedSupplierQuote, verifySupplierQuote } "
+                "from './platform-supplier-quote';\n" + spec)
         insertions += [
             ("    | 'platform-monitor'\n", "    | 'platform-monitor'\n    | 'catalog-steward'\n"),
             ("  const identity = execution\n",
              "  const identity = execution || process.env.ERP4US_PREVIEW_SUPPLIER_QUOTE_PROOF === '1'\n"),
         ]
         spec += """
-test('real OIDC: buyer reviews, saves and reads a supplier quote', async ({ browser, page }) => {
-  if (process.env.ERP4US_PREVIEW_SUPPLIER_QUOTE_PROOF !== '1' || execution) {
-    throw new Error('Supplier quote proof requires the isolated Preview profile');
-  }
-  test.setTimeout(120000);
-  const steward = await browser.newContext({ baseURL: origin, ignoreHTTPSErrors: true });
-  try {
-    await verifySupplierQuote(page, await steward.newPage(), login);
-  } finally {
-    await steward.close();
-  }
-});
+for (const quote of [
+  { title: 'legacy supplier quote', verify: verifySupplierQuote },
+  { title: 'reviewed half-up supplier quote', verify: verifyReviewedSupplierQuote },
+]) {
+  test(`real OIDC: buyer saves and reopens a ${quote.title}`, async ({ browser, page }) => {
+    if (process.env.ERP4US_PREVIEW_SUPPLIER_QUOTE_PROOF !== '1' || execution) {
+      throw new Error('Supplier quote proof requires the isolated Preview profile');
+    }
+    test.setTimeout(120000);
+    const steward = await browser.newContext({ baseURL: origin, ignoreHTTPSErrors: true });
+    try {
+      await quote.verify(page, await steward.newPage(), login);
+    } finally {
+      await steward.close();
+    }
+  });
+}
 """
         shutil.copyfile(HERE / "supplier-quote.ts", tests / "platform-supplier-quote.ts")
     for anchor, replacement in insertions:
@@ -278,20 +284,35 @@ def start_quote_identity(backend, execution, compose, preview):
         raise
 
 
-def rehearse_supplier_quote(backend, ui, execution, compose, preview):
+def rehearse_supplier_quote(backend, ui, execution, compose, review_compose, preview):
+    def run_quote_test(title, env):
+        subprocess.run(
+            ["npm", "run", "test:e2e", "--", "--workers=1", "--trace=off", "--grep",
+             title, "tests/platform-material-allocation.spec.ts"],
+            cwd=ui, env=env, check=True, timeout=300,
+        )
+
     start_quote_identity(backend, execution, compose, preview)
     config = json.loads((backend / "ui/public/demo-oidc.json").read_text())
     config["supplierQuoteDrafts"] = True
-    (ui / "public/demo-oidc.json").write_text(json.dumps(config), encoding="utf-8")
+    browser_config = ui / "public/demo-oidc.json"
+    browser_config.write_text(json.dumps(config), encoding="utf-8")
     # Switch only the two HTTP owners to the Preview issuer; keep the images,
     # initialized stores and supplier seed from the completed execution phase.
     execution.run([*compose, "up", "--no-build", "--no-deps", "--force-recreate",
                    "-d", "master-data", "procurement"], preview, timeout=180)
-    subprocess.run(
-        ["npm", "run", "test:e2e", "--", "--workers=1", "--trace=off", "--grep",
-         "buyer reviews, saves and reads a supplier quote", "tests/platform-material-allocation.spec.ts"],
-        cwd=ui, env=preview, check=True, timeout=300,
-    )
+    run_quote_test("legacy supplier quote", preview)
+
+    # Opt in only for the second browser phase; keep the same Preview realm,
+    # seeded stores and owner images. Only Procurement needs to be recreated.
+    config["supplierQuoteReviewedSave"] = True
+    browser_config.write_text(json.dumps(config), encoding="utf-8")
+    execution.run([*review_compose, "up", "--no-build", "--no-deps", "--force-recreate",
+                   "-d", "procurement"], preview, timeout=180)
+    run_quote_test("reviewed half-up supplier quote", preview | {
+        "ERP4US_PREVIEW_QUOTE_COMPOSE": json.dumps(review_compose[1:]),
+        "ERP4US_PREVIEW_QUOTE_BACKEND": str(backend),
+    })
 
 
 def require_unused_project(backend, env):
@@ -362,14 +383,11 @@ def rehearse(work, backend, ui, check_config, use_qualified_identity, supplier_q
         )
         quote_compose += ["-f", str(override), "-f", str(storage)]
         execution.run([*quote_compose, "config", "--quiet"], preview, timeout=30)
+        review = work / "quote-review.json"
+        write_quote_review_override(review)
+        review_compose = [*quote_compose, "-f", str(review)]
+        execution.run([*review_compose, "config", "--quiet"], preview, timeout=30)
     if check_config:
-        if supplier_quote:
-            # Validate the staged writer wiring without enabling it on the
-            # legacy live pins. UI #137 supplies the missing Workspace writer.
-            review = work / "quote-review.json"
-            write_quote_review_override(review)
-            execution.run([*quote_compose, "-f", str(review), "config", "--quiet"],
-                          preview, timeout=30)
         return
     require_unused_project(backend, env)
 
@@ -410,7 +428,7 @@ def rehearse(work, backend, ui, check_config, use_qualified_identity, supplier_q
              "production user saves and confirms a priced order",
              "tests/platform-material-allocation.spec.ts", timeout=540)
         if supplier_quote:
-            rehearse_supplier_quote(backend, ui, execution, quote_compose, preview)
+            rehearse_supplier_quote(backend, ui, execution, quote_compose, review_compose, preview)
     finally:
         try:
             execution.run([*compose, "down", "--volumes", "--remove-orphans"], env, timeout=180)
