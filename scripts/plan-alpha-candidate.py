@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 
+from alpha_domain import DOMAIN_ALPHA, DOMAIN_PRIVATE, DOMAIN_PROFILES, configure_model, edge_config
 from alpha_product import (BACKEND_ROLES, PRODUCT_ROLES, RESTRICTED_DEVELOPMENT_ALPHA,
                            STATIC_INPUTS, STORE_ROLES)
 
@@ -277,8 +278,10 @@ def plan(review, pin, evidence_dir, erpctl, minimum_free_bytes):
     return {**bundle_files, "manifest.json": json_bytes(manifest), "review.json": review}
 
 
-def compose_profile():
+def compose_profile(domain=None):
     compose = json.loads(PROFILE.read_bytes(), object_pairs_hook=unique_object)
+    if domain is not None:
+        configure_model(compose, domain)
     services = [
         {"service": name, "image_role": service.pop("image_role")}
         for name, service in sorted(compose["services"].items())
@@ -310,11 +313,15 @@ def product_manifest(release, manifest_inputs):
     }
 
 
-def restricted_review(document, pin, now):
+def restricted_review(document, pin, now, profile=RESTRICTED_DEVELOPMENT_ALPHA):
     require(matches(HEX, pin) and hashlib.sha256(document).hexdigest() == pin, "risk review SHA-256")
     review = json.loads(document, object_pairs_hook=unique_object)
-    fields(review, "profile", "stores", "reviewed_at", "compose_sha256", "publications_sha256")
-    require(review["profile"] == RESTRICTED_DEVELOPMENT_ALPHA, "restricted development profile")
+    domain_fields = ("origins", "edge_sha256", "workspace") if profile in DOMAIN_PROFILES else ()
+    if profile == DOMAIN_PRIVATE:
+        domain_fields += ("access_review_sha256",)
+    fields(review, "profile", "stores", "reviewed_at", "compose_sha256", "publications_sha256",
+           *domain_fields)
+    require(review["profile"] == profile, "restricted development profile")
     fields(review["stores"], *STORE_ROLES)
     utc = r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"
     require(matches(utc, review["reviewed_at"]), "review timestamp")
@@ -347,8 +354,30 @@ def store_scan(scan, store, config):
     return hashlib.sha256(raw).hexdigest()
 
 
-def restricted_plan(document, pin, evidence, erpctl, minimum_free_bytes, release):
-    review = restricted_review(document, pin, datetime.now(timezone.utc))
+def domain_workspace(workspace, published, evidence):
+    fields(workspace, "manifest", "config", "revision", "backend_revision", "service_version",
+           *EVIDENCE)
+    require(workspace["backend_revision"] == published["backend"]["revision"]
+            and matches(r"[a-f0-9]{40}", workspace["revision"])
+            and workspace["revision"] != published["workspace"]["revision"]
+            and workspace["manifest"] != published["published"]["workspace-ui"]["manifest"]
+            and workspace["config"] != published["published"]["workspace-ui"]["config"]
+            and check_platform_manifest(evidence, workspace["manifest"]) == workspace["config"],
+            "domain-enabled Workspace image and compatible Backend pin required")
+    config = registry_document(evidence, workspace["config"])
+    require(config["config"]["Labels"]["org.opencontainers.image.revision"] == workspace["revision"],
+            "Workspace OCI source revision")
+    for key in EVIDENCE:
+        digest = workspace[key]
+        require(matches(HEX, digest) and digest_file(evidence / digest) == digest,
+                "Workspace provenance, SBOM or scan evidence")
+    return workspace
+
+
+def restricted_plan(document, pin, evidence, erpctl, minimum_free_bytes, release,
+                    profile=RESTRICTED_DEVELOPMENT_ALPHA, *, propose_review=False):
+    require(not propose_review or profile in DOMAIN_PROFILES, "review proposal is domain-only")
+    review = restricted_review(document, pin, datetime.now(timezone.utc), profile)
     fields(release, "platform_version", "git_commit", "created_at", "database_schemas",
            "protocol_versions", "demo_dataset_version", "min_erpctl_version", "release_notes",
            "published_service_versions")
@@ -365,6 +394,19 @@ def restricted_plan(document, pin, evidence, erpctl, minimum_free_bytes, release
     require(published["static_inputs"].keys() == STATIC_INPUTS, "published static inputs")
     for path, digest in published["static_inputs"].items():
         require(digest_file(evidence / "static" / path) == digest, "published static input digest")
+
+    edge = None
+    domain = None
+    if profile in DOMAIN_PROFILES:
+        require(release["platform_version"] == "0.1.0-alpha.2", "domain rehearsal version")
+        release["release_notes"] = f"{profile}: HTTPS, synthetic data and clean install only."
+        domain = review["origins"]
+        edge = edge_config(domain)
+        if not propose_review:
+            require(hashlib.sha256(edge).hexdigest() == review["edge_sha256"], "domain edge review hash")
+        ui = domain_workspace(review["workspace"], published, evidence)
+        published["published"]["workspace-ui"] = ui
+        versions["workspace-ui"] = ui["service_version"]
 
     components = {}
     for role, pins in published["published"].items():
@@ -389,7 +431,7 @@ def restricted_plan(document, pin, evidence, erpctl, minimum_free_bytes, release
             "image", "scan_sha256", "expires_at", "remediation")}
         versions[role] = store["service_version"]
 
-    compose, services, roles = compose_profile()
+    compose, services, roles = compose_profile(domain)
     require(roles == components.keys() == PRODUCT_ROLES, "restricted deployment roles")
     images = []
     for role, component in sorted(components.items()):
@@ -398,33 +440,56 @@ def restricted_plan(document, pin, evidence, erpctl, minimum_free_bytes, release
         images.append({"service": role, "service_version": versions[role],
                        "repository": repository, "digest": digest})
     rehearsal = json_bytes({
-        "profile": RESTRICTED_DEVELOPMENT_ALPHA,
+        "profile": profile,
         "components": components,
         "static_inputs": published["static_inputs"],
         "ui_revision": ui["revision"],
         "backend_revision": backend["revision"],
         "sdk_revision": backend["sdk_revision"],
         "risk_review_sha256": pin,
+        **({"origins": domain, "edge_sha256": review["edge_sha256"],
+            "workspace_evidence": {key: ui[key] for key in EVIDENCE}} if domain else {}),
     })
-    inventory = {"profile": RESTRICTED_DEVELOPMENT_ALPHA, "stores": store_inventory,
+    inventory = {"profile": profile, "stores": store_inventory,
                  "reviewed_at": review["reviewed_at"], "compose_sha256": review["compose_sha256"],
                  "rehearsal_sha256": hashlib.sha256(rehearsal).hexdigest()}
+    attachments = {"edge.conf": edge} if edge else {}
+    if profile == DOMAIN_PRIVATE and not propose_review:
+        pin = review["access_review_sha256"]
+        require(matches(HEX, pin), "private access review pin")
+        access_review = read_document(evidence / "access-review.md")
+        require(access_review and hashlib.sha256(access_review).hexdigest() == pin,
+                "private access review digest")
+        attachments["access-review.md"] = access_review
+        inventory["access_review_sha256"] = pin
     files, manifest_inputs = bind_bundle(compose, services, images, inventory,
                                          erpctl, minimum_free_bytes)
+    if propose_review:
+        review["compose_sha256"] = manifest_inputs["alpha_bundle"]["compose_sha256"]
+        review["edge_sha256"] = hashlib.sha256(edge).hexdigest()
+        return {"review.json": json_bytes(review), "compose.json": files["compose.json"],
+                "edge.conf": edge}
     require(manifest_inputs["alpha_bundle"]["compose_sha256"] == review["compose_sha256"],
             "risk review does not cover the rendered synthetic topology")
-    manifest_inputs["alpha_bundle"]["profile"] = RESTRICTED_DEVELOPMENT_ALPHA
+    manifest_inputs["alpha_bundle"]["profile"] = profile
     return {**files, "manifest.json": json_bytes(product_manifest(release, manifest_inputs)),
-            "rehearsal.json": rehearsal}
+            "rehearsal.json": rehearsal, **attachments}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--review", type=Path, required=True)
     parser.add_argument("--review-sha256", required=True, help="independently obtained review pin")
-    parser.add_argument("--restricted-development-alpha", action="store_true",
-                        help="read a store risk review instead of production candidate intake")
-    parser.add_argument("--release", type=Path, help="release metadata for restricted development alpha")
+    profiles = parser.add_mutually_exclusive_group()
+    profiles.add_argument("--restricted-development-alpha", dest="profile", action="store_const",
+                          const=RESTRICTED_DEVELOPMENT_ALPHA)
+    profiles.add_argument("--domain-alpha-rehearsal", dest="profile", action="store_const",
+                          const=DOMAIN_ALPHA)
+    profiles.add_argument("--domain-alpha-private", dest="profile", action="store_const",
+                          const=DOMAIN_PRIVATE)
+    parser.add_argument("--release", type=Path, help="release metadata for the selected rehearsal")
+    parser.add_argument("--propose-domain-review", action="store_true",
+                        help="render a review and its topology without producing a signable manifest")
     parser.add_argument("--evidence-dir", type=Path, required=True)
     parser.add_argument("--erpctl", type=Path, required=True)
     parser.add_argument("--verifier", type=Path, help="independently trusted erpctl for product manifest validation")
@@ -433,13 +498,16 @@ def main():
     args = parser.parse_args()
     try:
         require(positive_int(args.minimum_free_bytes, 64), "minimum free bytes")
-        require(args.restricted_development_alpha == (args.release is not None),
-                "--release is specific to --restricted-development-alpha")
+        require(bool(args.profile) == (args.release is not None),
+                "--release is specific to a rehearsal profile")
+        require(not args.propose_domain_review or args.profile in DOMAIN_PROFILES,
+                "--propose-domain-review requires a domain profile")
         review = read_document(args.review)
-        if args.restricted_development_alpha:
+        if args.profile:
             release = json.loads(read_document(args.release), object_pairs_hook=unique_object)
             documents = restricted_plan(review, args.review_sha256, args.evidence_dir,
-                                        args.erpctl, args.minimum_free_bytes, release)
+                                        args.erpctl, args.minimum_free_bytes, release, args.profile,
+                                        propose_review=args.propose_domain_review)
         else:
             documents = plan(review, args.review_sha256, args.evidence_dir,
                              args.erpctl, args.minimum_free_bytes)

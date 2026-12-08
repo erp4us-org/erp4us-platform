@@ -52,12 +52,15 @@ isolate() {
 forward_probe() {
   check_probe_namespace
   test "$(ip netns identify "$$")" = "$RUNTIME_NS"
-  for port in 4200 9443; do
+  local -a ports=(4200 9443)
+  if test "$#" -gt 0; then ports=("$@"); fi
+  for port in "${ports[@]}"; do
     socat "UNIX-LISTEN:$RUN_DIR/forward-$port,fork,mode=0600" \
       "TCP4:127.0.0.1:$port" > "$RUN_DIR/runtime-forward-$port.log" 2>&1 &
     ip netns exec "$PROBE_NS" socat "TCP4-LISTEN:$port,bind=127.0.0.1,reuseaddr,fork" \
       "UNIX-CONNECT:$RUN_DIR/forward-$port" > "$RUN_DIR/probe-forward-$port.log" 2>&1 &
   done
+  if test "$#" -gt 0; then return; fi
   for _ in {1..20}; do
     if ip netns exec "$PROBE_NS" curl -fsS --noproxy '*' --max-time 2 \
         http://127.0.0.1:4200/healthz > /dev/null; then
@@ -66,6 +69,38 @@ forward_probe() {
     sleep 1
   done
   return 1
+}
+
+domain_probe() {
+  local work=$1 revision=$2 workspace=$3 identity=$4 mode=$5
+  local checkout="$PROBE_ROOT/product" inputs="$PROBE_ROOT/.erp4us-preview"
+  local cert="$work/.erp4us-preview/provider/localhost.crt"
+  test "$(git -c safe.directory="$checkout" -C "$checkout" rev-parse HEAD)" = "$revision"
+  git -c safe.directory="$checkout" -C "$checkout" diff --quiet HEAD --
+  check_probe_namespace
+  local -a browser=(ip netns exec "$PROBE_NS" setpriv --reuid "$PROBE_USER"
+    --regid "$(id -g "$PROBE_USER")" --clear-groups --no-new-privs env -i
+    "PATH=$PATH" "HOME=$inputs" "PLAYWRIGHT_BROWSERS_PATH=$PROBE_ROOT/browsers" CI=1)
+  if test "$mode" = write; then
+    forward_probe 443
+    mkdir -m 0700 -- "$inputs"
+    touch "$RUN_DIR/domain-probe-created"
+    chown "$PROBE_USER" "$inputs"
+    install -m 0600 -o "$PROBE_USER" "$work/.erp4us-preview/credentials.json" "$inputs/credentials.json"
+    install -m 0600 -o "$PROBE_USER" "$cert" "$inputs/localhost.crt"
+    "${browser[@]}" mkdir -p "$inputs/.pki/nssdb"
+    "${browser[@]}" certutil -N --empty-password -d "sql:$inputs/.pki/nssdb"
+    "${browser[@]}" certutil -A -d "sql:$inputs/.pki/nssdb" -n "ERP4US disposable rehearsal" \
+      -t "C,," -i "$inputs/localhost.crt"
+  fi
+  local origin
+  for origin in "$workspace" "$identity"; do
+    ip netns exec "$PROBE_NS" curl -sS --noproxy '*' --retry 5 --retry-connrefused --max-time 3 \
+      --resolve "${origin#https://}:443:127.0.0.1" --cacert "$cert" "$origin/" > /dev/null
+  done
+  "${browser[@]}" node "$root/scripts/domain-alpha-browser.cjs" "$checkout/node_modules/@playwright/test" \
+    "$workspace" "$identity" "$inputs/credentials.json" "$inputs/domain-record.json" "$mode" \
+    > "$RUN_DIR/domain-$mode.log" 2>&1
 }
 
 probe() {
@@ -122,19 +157,36 @@ cleanup() {
     ip netns pids "$ns" | xargs -r kill -TERM || true
     ip netns delete "$ns" || true
   done
-  if test -d "$PROBE_ROOT/.erp4us-preview"; then
+  if test "$profile" = domain-alpha-rehearsal; then
+    if test -f "$RUN_DIR/domain-probe-created"; then
+      setpriv --reuid "$PROBE_USER" --regid "$(id -g "$PROBE_USER")" --clear-groups --no-new-privs \
+        rm -rf -- "$PROBE_ROOT/.erp4us-preview"
+    fi
+  elif test -d "$PROBE_ROOT/.erp4us-preview"; then
     rm -f -- "$PROBE_ROOT/.erp4us-preview/"{localhost.crt,credentials.json,manifest.json}
     rmdir -- "$PROBE_ROOT/.erp4us-preview"
   fi
 }
 
+profile=restricted-development-alpha
 case ${1:-} in
   isolate) isolate; exit ;;
   product-probe|restricted-probe) probe "$@"; exit ;;
+  domain-probe) shift; domain_probe "$@"; exit ;;
+  --domain-reviewed) profile=domain-alpha-rehearsal; shift ;;
   --live-reviewed) shift ;;
-  *) echo 'Usage: restricted-alpha-host.sh --live-reviewed REVIEWED_SHA RISK_SHA EVIDENCE_INDEX_SHA ERPCTL EVIDENCE PROBE_ROOT PROBE_USER RESULT' >&2; exit 2 ;;
+  *) echo 'Usage: restricted-alpha-host.sh --live-reviewed REVIEWED_SHA RISK_SHA EVIDENCE_INDEX_SHA ERPCTL EVIDENCE PROBE_ROOT PROBE_USER RESULT' >&2
+     echo 'For --domain-reviewed append the absolute PATH_TO_DOMAIN_RISK_REVIEW.' >&2; exit 2 ;;
 esac
-test "$#" = 8
+if test "$profile" = domain-alpha-rehearsal; then
+  test "$#" = 9
+  risk_review=$9
+  [[ $risk_review == /* ]]
+  command -v certutil > /dev/null
+else
+  test "$#" = 8
+  risk_review="$root/infrastructure/alpha/restricted-development-alpha.json"
+fi
 reviewed_sha=$1 risk_sha=$2 index_sha=$3 cli=$4 evidence=$5 PROBE_ROOT=$6 PROBE_USER=$7 result=$8
 test "$(id -u)" = 0 && test "$(uname -sm)" = 'Linux x86_64'
 test "$(id -u "$PROBE_USER")" != 0
@@ -148,10 +200,18 @@ for tool in docker dockerd ip jq socat setpriv curl openssl node python3; do com
 setpriv --reuid "$PROBE_USER" --regid "$(id -g "$PROBE_USER")" --clear-groups --no-new-privs \
   test ! -w /var/run/docker.sock
 test -r "$PROBE_ROOT/product/node_modules/playwright/cli.js"
-test -r "$PROBE_ROOT/restricted/node_modules/playwright/cli.js"
+if test "$profile" = restricted-development-alpha; then
+  test -r "$PROBE_ROOT/restricted/node_modules/playwright/cli.js"
+fi
 test ! -e "$PROBE_ROOT/.erp4us-preview"
 printf '%s  %s\n' "$index_sha" "$evidence/evidence-index.json" | sha256sum --check --status
-metadata_sha=$(jq -er --arg sha "$reviewed_sha" --arg risk "$risk_sha" \
+index_risk_sha=$risk_sha
+if test "$profile" = domain-alpha-rehearsal; then
+  # The public evidence index describes the alpha.1 source intake, not a
+  # domain approval. The domain review has its own independent pin.
+  index_risk_sha=$(jq -er .risk_review_sha256 "$evidence/evidence-index.json")
+fi
+metadata_sha=$(jq -er --arg sha "$reviewed_sha" --arg risk "$index_risk_sha" \
   'select(.platform_sha == $sha and .risk_review_sha256 == $risk) | .release_metadata_sha256' \
   "$evidence/evidence-index.json")
 [[ $metadata_sha =~ ^[0-9a-f]{64}$ ]]
@@ -177,8 +237,8 @@ ip -n "$RUNTIME_NS" link set lo up
 ip -n "$PROBE_NS" link set lo up
 
 test "$(jq -r .git_commit "$evidence/release-metadata.json")" = "$reviewed_sha"
-python3 -B "$root/scripts/plan-alpha-candidate.py" --restricted-development-alpha \
-  --review "$root/infrastructure/alpha/restricted-development-alpha.json" --review-sha256 "$risk_sha" \
+python3 -B "$root/scripts/plan-alpha-candidate.py" "--$profile" \
+  --review "$risk_review" --review-sha256 "$risk_sha" \
   --release "$evidence/release-metadata.json" --evidence-dir "$evidence" --erpctl "$cli" --verifier "$cli" \
   --minimum-free-bytes 4294967296 --output-dir "$RUN_DIR/bundle"
 cp -- "$cli" "$RUN_DIR/bundle/erpctl"
@@ -204,7 +264,7 @@ ip netns exec "$RUNTIME_NS" env -i "PATH=$PATH" "HOME=$HOME" "TMPDIR=$RUN_DIR" \
   "COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME" "DOCKER_HOST=$DOCKER_HOST" "DOCKER_CONFIG=$DOCKER_CONFIG" \
   "RUN_DIR=$RUN_DIR" "RUNTIME_NS=$RUNTIME_NS" "PROBE_NS=$PROBE_NS" "PULL_DAEMON_PID=$PULL_DAEMON_PID" \
   "PROBE_ROOT=$PROBE_ROOT" "PROBE_USER=$PROBE_USER" \
-  python3 -B "$root/scripts/rehearse-alpha-product.py" --restricted-development-alpha \
+  python3 -B "$root/scripts/rehearse-alpha-product.py" "--$profile" \
   --host-driver "$driver" --erpctl "$cli" --bundle "$RUN_DIR/bundle" \
   --manifest "$RUN_DIR/bundle/manifest.json" --signature "$RUN_DIR/statement.json" \
   --trust-policy "$RUN_DIR/policy.json" --trust-sha256 "$trust" --inputs "$evidence/static" \

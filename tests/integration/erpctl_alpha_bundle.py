@@ -142,7 +142,8 @@ def runtime_binding(binding):
     binding["schema_version"] = 2
 
 
-def restricted_development_checks(work, cli):
+def restricted_development_checks(work, cli, profile="restricted-development-alpha"):
+    domain = profile.startswith("domain-alpha-")
     refs = {role: f"{repo}@sha256:{char * 64}" for role, repo, char in (
         ("mongo", "docker.io/library/mongo", "a"),
         ("nats", "docker.io/library/nats", "b"),
@@ -157,12 +158,16 @@ def restricted_development_checks(work, cli):
                                   if image["service"] in refs]
     model = {"services": {role: {"image": ref, "platform": "linux/amd64"}
                           for role, ref in refs.items()}}
-    for role, target, published in (("workspace-ui", 8080, "4200"),
-                                    ("preview-identity", 8443, "9443")):
+    if domain:
+        fixture.document["platform_version"] = "0.1.0-alpha.2"
+        model["services"]["domain-edge"] = {"image": refs["workspace-ui"], "platform": "linux/amd64"}
+    ingress = (("domain-edge", 8443, "443"),) if domain else (
+        ("workspace-ui", 8080, "4200"), ("preview-identity", 8443, "9443"))
+    for role, target, published in ingress:
         model["services"][role]["ports"] = [{"host_ip": "127.0.0.1", "target": target,
                                              "published": published}]
     review = {
-        "profile": "restricted-development-alpha", "rehearsal_sha256": "e" * 64,
+        "profile": profile, "rehearsal_sha256": "e" * 64,
         "reviewed_at": (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat(),
         "compose_sha256": hashlib.sha256(json.dumps(model).encode()).hexdigest(),
         "stores": {role: {
@@ -171,11 +176,17 @@ def restricted_development_checks(work, cli):
             "remediation": "https://github.com/erp4us-org/erp4us-platform/issues/98",
         } for role in ("mongo", "nats")},
     }
+    access_review = fixture.bundle / "access-review.md"
+    if profile == "domain-alpha-private":
+        access_review.write_text("Synthetic private-access decision fixture.")
+        review["access_review_sha256"] = digest(access_review)
 
     def binding(document):
         runtime_binding(document)
-        document["profile"] = "restricted-development-alpha"
+        document["profile"] = profile
         document["services"] = [{"service": role, "image_role": role} for role in refs]
+        if domain:
+            document["services"].append({"service": "domain-edge", "image_role": "workspace-ui"})
 
     def verify(inventory, compose, *, denied=False):
         (fixture.bundle / "inventory.json").write_text(json.dumps(inventory))
@@ -187,11 +198,15 @@ def restricted_development_checks(work, cli):
         ), capture_output=True, check=False, timeout=20)
         assert production.returncode != 0
         assert json.loads(production.stderr)["code"] == "invalid_bundle"
-        result = subprocess.run((*fixture.verify_args, "--restricted-development-alpha"),
+        for other in {"restricted-development-alpha", "domain-alpha-rehearsal", "domain-alpha-private"} - {profile}:
+            wrong_scope = subprocess.run((*fixture.verify_args, f"--{other}"),
+                                         capture_output=True, check=False, timeout=20)
+            assert wrong_scope.returncode != 0 and not fixture.snapshot.exists()
+        result = subprocess.run((*fixture.verify_args, f"--{profile}"),
                                 capture_output=True, check=False, timeout=20)
         if denied:
             assert result.returncode != 0
-            assert json.loads(result.stderr)["code"] == "invalid_bundle"
+            assert json.loads(result.stderr)["code"] in ("invalid_bundle", "bundle_digest_mismatch")
             assert not fixture.snapshot.exists()
         else:
             assert result.returncode == 0, result.stderr.decode()
@@ -199,6 +214,13 @@ def restricted_development_checks(work, cli):
             fixture.snapshot.unlink()
 
     verify(review, model)
+    if profile == "domain-alpha-private":
+        access_review.write_text("Substituted private-access decision.")
+        verify(review, model, denied=True)
+        access_review.write_text("Synthetic private-access decision fixture.")
+    if domain:
+        subprocess.run(("docker", "compose", "--env-file", "/dev/null", "-f",
+                        fixture.bundle / "compose.json", "config", "--quiet"), check=True, timeout=20)
     for key, value in (("expires_at", "2020-01-01T00:00:00Z"),
                        ("expires_at", (datetime.now(timezone.utc) + timedelta(days=8)).isoformat()),
                        ("remediation", "https://example.org"),
@@ -212,7 +234,12 @@ def restricted_development_checks(work, cli):
     verify(review, exposed, denied=True)
     exposed_review = {**review, "compose_sha256": hashlib.sha256(json.dumps(exposed).encode()).hexdigest()}
     verify(exposed_review, exposed, denied=True)
-    print("Signed restricted development alpha: opt-in, expiry, digest and store-port checks passed")
+    if domain:
+        exposed = deepcopy(model)
+        exposed["services"]["domain-edge"]["ports"][0]["host_ip"] = "0.0.0.0"
+        verify({**review, "compose_sha256": hashlib.sha256(json.dumps(exposed).encode()).hexdigest()},
+               exposed, denied=True)
+    print(f"Signed {profile}: opt-in, expiry, digest and store-port checks passed")
 
 
 def component_plan_checks(work, cli):
@@ -711,11 +738,11 @@ def product_checks(work, cli, plan, document, artifact, config_digest, fixture):
     args = argparse.Namespace(
         manifest=manifest, bundle=bundle, inputs=inputs, erpctl=cli, signature=fixture.statement,
         trust_policy=fixture.trust[1], trust_sha256=fixture.trust[3], work=work / "operator-product",
-        restricted_development_alpha=False,
+        profile=None,
     )
     args.work.mkdir()
-    _, snapshot, _, profile, ui_revision = runner.prepare_inputs(args)
-    assert profile == "restricted-ai-off" and ui_revision == "2" * 40
+    _, snapshot, _, product_review, ui_revision = runner.prepare_inputs(args)
+    assert product_review["profile"] == "restricted-ai-off" and ui_revision == "2" * 40
     subprocess.run(("docker", "compose", "--env-file", "/dev/null", "-f",
                     snapshot, "config", "--quiet"), check=True, timeout=20)
     for tampered in (inputs / sorted(hashes)[0], bundle / "review.json"):
@@ -1446,3 +1473,7 @@ if __name__ == "__main__":
                 work = Path(directory) / name
                 work.mkdir()
                 check(work, args.erpctl.resolve())
+            for profile in ("domain-alpha-rehearsal", "domain-alpha-private"):
+                domain = Path(directory) / profile
+                domain.mkdir()
+                restricted_development_checks(domain, args.erpctl.resolve(), profile)
