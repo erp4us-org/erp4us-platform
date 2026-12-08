@@ -101,7 +101,7 @@ async function probe() {
 
     await page.goto(`${workspace}/local-access`);
     const config = await page.evaluate(async () => (await fetch('/demo-oidc.json')).json());
-    expect(config).toEqual({ issuer, clientId: 'erp4us-workspace' });
+    expect(config).toEqual({ workspaceOrigin: workspace, issuer, clientId: 'erp4us-workspace' });
     const admin = await context.newPage();
     expect((await admin.goto(`${identity}/admin/`)).status()).toBe(404);
     await admin.close();

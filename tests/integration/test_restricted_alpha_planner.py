@@ -206,7 +206,11 @@ class RestrictedAlphaPlanner(unittest.TestCase):
                   "principals": {"fixture": {"grants": []}}}
         workspace = "https://workspace.example.test"
         issuer, config = configure_identity(realm, policy, {"workspace": workspace, "identity": identity})
-        self.assertEqual((issuer, config["issuer"], policy["issuer"]), (identity + "/realms/erp4us-preview",) * 3)
+        self.assertEqual(config, {"workspaceOrigin": workspace,
+                                  "issuer": "https://auth.example.test/realms/erp4us-preview",
+                                  "clientId": "erp4us-workspace"})
+        self.assertEqual(issuer, config["issuer"])
+        self.assertEqual(policy["issuer"], issuer)
         self.assertEqual(policy["audience"], audience)
         self.assertEqual(policy["principals"], {"fixture": {"grants": []}})
         self.assertEqual(client["redirectUris"], [workspace + "/auth/callback"])

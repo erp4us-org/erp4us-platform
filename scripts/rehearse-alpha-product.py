@@ -22,7 +22,7 @@ from urllib.error import URLError
 from urllib.request import HTTPSHandler, ProxyHandler, build_opener
 
 from alpha_domain import (
-    CLIENT, DOMAIN_ALPHA, DOMAIN_PRIVATE, DOMAIN_PROFILES, OIDC, configure_identity, edge_config, origins,
+    CLIENT, DOMAIN_ALPHA, DOMAIN_PRIVATE, DOMAIN_PROFILES, OIDC, REALM, configure_identity, edge_config, origins,
 )
 from alpha_product import (IDENTITY_SCRIPT, PRODUCT_ROLES, RESTRICTED_BROWSER_PROBE,
                            RESTRICTED_DEVELOPMENT_ALPHA, STATIC_INPUTS, STATIC_VOLUMES)
@@ -397,7 +397,7 @@ def start_stack(args, evidence, runtime, components, model, product):
     start_identity(runtime, args.work, helper, product, args.tls)
     if args.profile in DOMAIN_PROFILES:
         workspace, identity = origins(product["origins"])
-        expected = {"issuer": f"{identity}/realms/erp4us-preview", "clientId": CLIENT}
+        expected = {"workspaceOrigin": workspace, "issuer": f"{identity}/realms/{REALM}", "clientId": CLIENT}
     else:
         expected = {"issuer": ISSUER, "clientId": CLIENT}
     evidence["config_and_identity_seconds"] = round(time.monotonic() - started, 2)

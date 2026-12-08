@@ -15,7 +15,19 @@ The identity origin derives the exact issuer `/realms/erp4us-preview`. The pinne
 
 Use the immutable [nine publication pins](../../infrastructure/alpha/product-intake-94.json) and [two store pins](../../infrastructure/alpha/restricted-development-alpha.json) from alpha.1. The seven backend roles (`article-delivery`, `diagnostics`, `inventory`, `manufacturing`, `master-data`, `procurement`, `sales`) and `preview-identity` need no known binary change for these origins; owner verification reads the local issuer policy and JWKS. The reviewed MongoDB and NATS amd64 digests are reuse candidates pending the applicable review below.
 
-**Required replacement:** `workspace-ui` at `ghcr.io/erp4us-org/workspace-ui@sha256:61f63953cd9ef1d33004abd5a1412c6142b9128f15bf3473b2e65eed12404b33` (config `sha256:a183e89385885a953068f0d94ca2850490f60b910a6fa8546555001a177f6767`) hardcodes loopback and is rejected by the domain planner. [UI #115](https://github.com/erp4us-org/erp4us-ui/issues/115) owns the replacement manifest/config digest, source revision, exact-image owner evidence and compatibility with the pinned Backend revision. Platform expects the replacement to read `demo-oidc.json` (`issuer`, `clientId`) at runtime, derive the Workspace origin from its serving HTTPS origin, use same-origin owner paths, and retain the image's `nginx` executable, UID 101 and `/healthz`. The same replacement image runs the edge with a separate read-only configuration. Confirm these image and application contracts before signing; a Git commit or mutable image tag is insufficient. Neither an exact replacement digest nor a domain-qualified product run is asserted here.
+**Required replacement:** `workspace-ui` at `ghcr.io/erp4us-org/workspace-ui@sha256:61f63953cd9ef1d33004abd5a1412c6142b9128f15bf3473b2e65eed12404b33` (config `sha256:a183e89385885a953068f0d94ca2850490f60b910a6fa8546555001a177f6767`) hardcodes loopback and is rejected by the domain planner. [UI #115](https://github.com/erp4us-org/erp4us-ui/issues/115) owns the replacement manifest/config digest, source revision, exact-image owner evidence and compatibility with the pinned Backend revision. The same replacement image serves Workspace and runs the edge with a separate read-only configuration; it must retain same-origin owner paths, the `nginx` executable, UID 101 and `/healthz`. Confirm these contracts before signing; a Git commit or mutable image tag is insufficient. Neither an exact replacement digest nor a domain-qualified product run is asserted here.
+
+The public, same-origin `/demo-oidc.json` follows the [UI HTTPS contract](https://github.com/erp4us-org/erp4us-ui/blob/0339ccacffa0a9a950a70506b896f0dde55d62b9/docs/workspace-https-runtime.md) and contains exactly these three keys, without credentials:
+
+```json
+{
+  "workspaceOrigin": "https://workspace.example.test",
+  "issuer": "https://auth.example.test/realms/erp4us-preview",
+  "clientId": "erp4us-workspace"
+}
+```
+
+`workspaceOrigin` must equal the browser's exact HTTPS origin. The alpha.1 loopback profile still serves only `issuer` and `clientId`.
 
 ### Store and access review
 
