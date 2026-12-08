@@ -124,7 +124,8 @@ def rehearse(erpctl, directory, project, docker_socket):
     with agent():
         try:
             assert ask(snapshot) is None
-        except ConnectionResetError:
+        except (BrokenPipeError, ConnectionResetError):
+            # The agent can close before the client finishes sending.
             pass
 
     configure()
