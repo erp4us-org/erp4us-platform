@@ -57,39 +57,31 @@ def configure_model(model, domain):
     model["volumes"]["domain-edge"] = {}
 
 
-def edge_config(domain):
-    workspace, identity = (origin.removeprefix("https://") for origin in origins(domain))
-    return f"""pid /tmp/domain-edge.pid;
-error_log /dev/stderr crit;
-events {{}}
-http {{
-    access_log off;
-    server_tokens off;
-    resolver 127.0.0.11 valid=5s ipv6=off;
-    resolver_timeout 2s;
-    proxy_connect_timeout 3s;
-    proxy_buffering off;
-    proxy_request_buffering off;
-    client_body_temp_path /tmp/client;
-    proxy_temp_path /tmp/proxy;
-    fastcgi_temp_path /tmp/fastcgi;
-    uwsgi_temp_path /tmp/uwsgi;
-    scgi_temp_path /tmp/scgi;
-    ssl_protocols TLSv1.2 TLSv1.3;
-    ssl_certificate /etc/erp4us/edge/localhost.crt;
-    ssl_certificate_key /etc/erp4us/edge/localhost.key;
-    add_header Referrer-Policy no-referrer always;
+def public_workspace_locations():
+    return r"""        location = /v1/articles:register {
+            if ($request_method != POST) { return 405; }
+            if ($http_content_type !~* "^application/json(\s*;|$)") { return 415; }
+            client_max_body_size 8k;
+            limit_req zone=public_requests burst=30 nodelay;
+            limit_req zone=public_article_writes burst=1 nodelay;
+            proxy_pass $ui;
+        }
+        location ~ "^/v1/(session|articles(:find-by-sku|/[0-9a-f-]{36})?|manufacturing/products)$" {
+            if ($request_method != GET) { return 405; }
+            proxy_pass $ui;
+        }
+        location ~ ^/(v[0-9]+|admin|management|metrics)(/|$) { return 404; }
+        location / {
+            if ($request_method !~ ^(GET|HEAD)$) { return 405; }
+            proxy_pass $ui;
+        }
+"""
 
-    server {{
-        listen 8443 ssl default_server;
-        ssl_reject_handshake on;
-        return 421;
-    }}
-    server {{
-        listen 8443 ssl;
-        server_name {workspace};
-        if ($ssl_server_name != $host) {{ return 421; }}
-        # These GET-only diagnostics are authorized by the owning service.
+
+def edge_config(domain, *, public_synthetic=False):
+    workspace, identity = (origin.removeprefix("https://") for origin in origins(domain))
+    public_limits = public_server = ""
+    workspace_locations = f"""        # These GET-only diagnostics are authorized by the owning service.
         location ~ ^/v1/admin/(application-health|runtime|diagnostic-logs)$ {{
             limit_except GET {{ deny all; }}
             proxy_set_header Host {workspace};
@@ -102,12 +94,78 @@ http {{
             set $ui http://workspace-ui:8080;
             proxy_pass $ui;
         }}
+"""
+    request_buffering = "off"
+    if public_synthetic:
+        request_buffering = "on"
+        # Keys are independent of client IP and forwarding headers: the budget
+        # is shared by all visitors, including clients behind different proxies.
+        public_limits = """    limit_req_zone $server_name zone=public_requests:1m rate=10r/s;
+    limit_req_zone $server_name zone=public_article_writes:1m rate=2r/m;
+    limit_conn_zone $server_name zone=public_connections:1m;
+    limit_req_status 429;
+    limit_conn_status 429;
+    client_max_body_size 16k;
+    client_header_timeout 10s;
+    client_body_timeout 10s;
+    send_timeout 15s;
+    proxy_read_timeout 15s;
+    proxy_send_timeout 15s;
+"""
+        public_server = r"""        if ($ssl_server_name != $http_host) { return 421; }
+        if ($request_uri !~ "^/[A-Za-z0-9._:/-]*(\?|$)") { return 400; }
+        if ($request_uri ~ "^[^?]*(//|/\.\.?(/|\?|$))") { return 400; }
+        limit_req zone=public_requests burst=30 nodelay;
+        limit_conn public_connections 16;
+        proxy_set_header Forwarded "";
+        proxy_set_header X-Forwarded-For "";
+        proxy_set_header X-Forwarded-Host "";
+        proxy_set_header X-Forwarded-Port "";
+        proxy_set_header X-Forwarded-Proto "";
+        proxy_set_header X-Real-IP "";
+"""
+        workspace_locations = (f"        proxy_set_header Host {workspace};\n"
+                               "        set $ui http://workspace-ui:8080;\n"
+                               + public_workspace_locations())
+    identity_methods = ""
+    if public_synthetic:
+        identity_methods = "        if ($request_method !~ ^(GET|HEAD|POST|OPTIONS)$) { return 405; }\n"
+    return f"""pid /tmp/domain-edge.pid;
+error_log /dev/stderr crit;
+events {{}}
+http {{
+    access_log off;
+    server_tokens off;
+    resolver 127.0.0.11 valid=5s ipv6=off;
+    resolver_timeout 2s;
+    proxy_connect_timeout 3s;
+    proxy_buffering off;
+    proxy_request_buffering {request_buffering};
+    client_body_temp_path /tmp/client;
+    proxy_temp_path /tmp/proxy;
+    fastcgi_temp_path /tmp/fastcgi;
+    uwsgi_temp_path /tmp/uwsgi;
+    scgi_temp_path /tmp/scgi;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_certificate /etc/erp4us/edge/localhost.crt;
+    ssl_certificate_key /etc/erp4us/edge/localhost.key;
+    add_header Referrer-Policy no-referrer always;
+{public_limits}
+    server {{
+        listen 8443 ssl default_server;
+        ssl_reject_handshake on;
+        return 421;
     }}
+    server {{
+        listen 8443 ssl;
+        server_name {workspace};
+        if ($ssl_server_name != $host) {{ return 421; }}
+{public_server}{workspace_locations}    }}
     server {{
         listen 8443 ssl;
         server_name {identity};
         if ($ssl_server_name != $host) {{ return 421; }}
-        if ($request_uri !~ "^/[A-Za-z0-9._/-]*(\\?|$)") {{ return 400; }}
+{public_server}{identity_methods}        if ($request_uri !~ "^/[A-Za-z0-9._/-]*(\\?|$)") {{ return 400; }}
         proxy_ssl_verify on;
         proxy_ssl_server_name on;
         proxy_ssl_name {identity};
