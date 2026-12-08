@@ -177,6 +177,25 @@ rehearsal took 31:33. The sum for these successful jobs fell from 90:27 to
 source launch, so the comparison excludes that job and does not establish
 an end-to-end speedup or a saving attributable to sharing the CLI alone.
 
+The [complete #113 comparison][reuse-pr] uses the successful
+[#111 baseline][baseline] and [#113 candidate][complete-candidate], both on
+attempt 1 with the same `scenario-v1.json` (Backend, UI and locked SDK pins).
+
+| Job | Baseline | Candidate | Difference |
+| --- | ---: | ---: | ---: |
+| `rehearsal` | 26:35 | 39:37 | +13:02 |
+| `material-allocation` | 26:05 | 24:01 | −2:04 |
+| `reset-reseed` | 26:24 | 16:24 | −10:00 |
+| `operator-entry` | 20:12 | 20:14 | +0:02 |
+| `alpha-bundle` | 11:23 | 11:14 | −0:09 |
+| `erpctl-build` | — | 0:37 | +0:37 |
+| Sum of job durations | 110:39 | 112:07 | +1:28 |
+| Workflow elapsed (run start to completion) | 26:55 | 40:22 | +13:27 |
+
+Build reuse removed duplicate work. In the complete sample, the longer
+`rehearsal` outweighed the gains: both total runner time and workflow elapsed
+increased. The comparison does not isolate the effect of sharing `erpctl`.
+
 Owner images still build from the exact selected source. Alpha.2's Backend
 candidate uses a different revision; the material-allocation proof builds
 also have a different feature set from the default services. The same default
@@ -189,6 +208,24 @@ To roll back, revert the #112 commits together to restore the three identity
 source builds and independent CLI builds. The source and release pins remain
 unchanged.
 
+### WP1 supplier quote follow-up
+
+The joined [WP1][work-packages] proof for [step 01][step-01] waits for the exact merged
+Backend [#365][quote-backend] and UI [#128][quote-ui] revisions. Use the
+[material-allocation source rehearsal](#current-material-allocation-source-rehearsal)
+(`material_allocation.py` in the existing `material-allocation` job) for the
+later joined flow: it already starts real Preview OIDC, the pinned UI and the
+owner services. The manual purchase checks in `runtime.sh` above are a
+reference for preview without writes and explicit save/readback.
+
+On the accepted pins, use the merged owner contracts and synthetic grants to
+show that a scoped buyer previews without writing, explicitly saves and reads
+back the non-binding quote draft, and a scoped steward revises the pack rule.
+Use real OIDC access tokens to assert wrong-role and foreign tenant or
+organization denials at the owners. The current rehearsal does not prove this
+flow; the inventory retains its current pins until both owner revisions are
+merged and ready for joined proof.
+
 ### WP5 reference flow
 
 Extend `runtime.sh` after the existing Sales-to-Inventory proof, using its
@@ -198,14 +235,19 @@ when the pinned owner contracts support quotation, partial shipment,
 backorder and cancellation. Run the same flow with distinct synthetic
 tenant/organization grants for NovaMotion and the non-NovaMotion company,
 and verify owner readback and cross-company denial. The current assertions
-do not establish WP5 acceptance ([erp4us#345][wp5]).
+do not establish WP5 acceptance ([erp4us#345][work-packages]).
 
 [keycloak-publisher]: https://github.com/erp4us-org/erp4us/actions/runs/47141478750
 [baseline]: https://github.com/erp4us-org/erp4us-platform/actions/runs/48056364106
 [allocation-baseline]: https://github.com/erp4us-org/erp4us-platform/actions/runs/48056364106/job/147442950313
 [runtime-baseline]: https://github.com/erp4us-org/erp4us-platform/actions/runs/48056364106/job/147442950417
 [candidate]: https://github.com/erp4us-org/erp4us-platform/actions/runs/48084165299
-[wp5]: https://github.com/erp4us-org/erp4us/issues/345
+[reuse-pr]: https://github.com/erp4us-org/erp4us-platform/pull/113
+[complete-candidate]: https://github.com/erp4us-org/erp4us-platform/actions/runs/48106978794
+[step-01]: https://github.com/erp4us-org/erp4us/issues/322
+[quote-backend]: https://github.com/erp4us-org/erp4us/issues/365
+[quote-ui]: https://github.com/erp4us-org/erp4us-ui/issues/128
+[work-packages]: https://github.com/erp4us-org/erp4us/issues/345
 
 ## Current material allocation source rehearsal
 
