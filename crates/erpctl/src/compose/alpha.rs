@@ -108,6 +108,21 @@ pub struct Installed {
     image_ids: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     override_approval: Option<OverrideApproval>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    override_revision: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    previous_override: Option<PreviousOverride>,
+}
+
+fn is_zero(revision: &u32) -> bool {
+    *revision == 0
+}
+
+#[derive(Clone, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct PreviousOverride {
+    reference: String,
+    approval: OverrideApproval,
 }
 
 #[derive(Clone, Deserialize, PartialEq, Eq, Serialize)]
@@ -205,7 +220,7 @@ pub fn baseline(
             {
                 return Err(BaselineError::Conflict);
             }
-            let (containers, image_ids) = project.observe(&fixture)?;
+            let (containers, image_ids) = project.observe(&fixture, None)?;
             if intent.daemon_id != daemon_id()? {
                 return Err(BaselineError::Conflict);
             }
@@ -214,6 +229,8 @@ pub fn baseline(
                 containers,
                 image_ids,
                 override_approval: None,
+                override_revision: 0,
+                previous_override: None,
             };
             let bytes = encode(&installed)?;
             if committed.is_some_and(|previous| previous != bytes) {
@@ -381,8 +398,12 @@ impl Project<'_> {
     fn observe(
         &self,
         fixture: &FixtureBaseline,
+        override_model: Option<(&str, &Self)>,
     ) -> Result<(Identities, Identities), BaselineError> {
         let hashes = self.model_hashes()?;
+        let override_hashes = override_model
+            .map(|(_, project)| project.model_hashes())
+            .transpose()?;
         let containers = self.containers()?;
         if containers.len() != fixture.services.len() || hashes.len() != fixture.services.len() {
             return Err(BaselineError::RuntimeMismatch);
@@ -403,7 +424,13 @@ impl Project<'_> {
                     .get(&name)
                     .ok_or(BaselineError::RuntimeMismatch)?;
                 let container = observed.container;
-                if !self.matches_model(&container, &hashes)
+                let (model, hashes) = match (override_model, &override_hashes) {
+                    (Some((selected, project)), Some(hashes)) if name == selected => {
+                        (project, hashes)
+                    }
+                    _ => (self, &hashes),
+                };
+                if !model.matches_model(&container, hashes)
                     || fixture.images.get(&service.role) != Some(&container.reference)
                     || image_ids.get(&service.role) != Some(&container.image_id)
                     || !container.matches_state(&service.expected_state)

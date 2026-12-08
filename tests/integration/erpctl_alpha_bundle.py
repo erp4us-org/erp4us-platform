@@ -798,7 +798,7 @@ def sign_component(base, work, reference, *, role="reader", migration="none"):
     return target
 
 
-def component_command(base, target, root, project, reference, role="reader"):
+def component_command(base, target, root, project, reference, role="reader", *, prior=()):
     def args(action, approval=None):
         command = (
             base.verify_args[0], "--root", root, "--output", "json", "alpha", action,
@@ -808,6 +808,8 @@ def component_command(base, target, root, project, reference, role="reader"):
             *base.trust, "--project", project, "--operator-config", base.work / "operator.json",
             "--image-role", role, "--digest", reference.split("@")[1],
         )
+        for bundle in prior:
+            command += ("--prior-override", bundle.manifest, bundle.statement, bundle.bundle)
         return command if approval is None else (*command, "--expected-plan-sha256", approval)
     return args
 
@@ -856,15 +858,52 @@ else:
     return {**env, "PATH": f"{bin_dir}:{env['PATH']}"}, ready, resume, pulls
 
 
-def assert_noop(base, work, root, project, env, reference, role):
+def assert_component_noop(command, root, env):
     committed = root / "alpha.installed.json"
     initial = committed.read_bytes()
-    candidate = sign_component(base, work / "noop", reference, role=role)
-    command = component_command(base, candidate, root, project, reference, role)
     plan = component_call(command, env, "plan-component")
     assert not plan["pull_required"] and plan["plan"]["changed_images"] == []
+    assert plan["effective_compose_sha256"] == plan["observed"]["baseline"]["compose_sha256"]
     assert component_call(command, env, "apply-component", plan["plan_sha256"]) == {"action": "no_change"}
     assert committed.read_bytes() == initial and not (root / "alpha.component.incomplete.json").exists()
+
+
+def assert_noop(base, work, root, project, env, reference, role):
+    candidate = sign_component(base, work / "noop", reference, role=role)
+    command = component_command(base, candidate, root, project, reference, role)
+    assert_component_noop(command, root, env)
+
+
+def interrupt_component(command, env, adapter, approval, root):
+    adapted, ready, resume, _ = adapter
+    committed = root / "alpha.installed.json"
+    initial = committed.read_bytes()
+    with subprocess.Popen(command("apply-component", approval), env=adapted,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) as process:
+        try:
+            deadline = time.monotonic() + 30
+            while not ready.exists() and process.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.05)
+            if not ready.exists():
+                if process.poll() is None:
+                    process.kill()
+                raise AssertionError(process.communicate(timeout=5)[1].decode())
+            process.kill()
+            process.wait(timeout=5)
+            assert (root / "alpha.component.incomplete.json").exists() and committed.read_bytes() == initial
+            component_call(command, env, "recover-component", approval, denied="operation_locked")
+        finally:
+            resume.touch()
+    # Wait until the orphaned, completed Compose invocation releases the inherited lock.
+    deadline = time.monotonic() + 5
+    with (root / "operation.lock").open() as lock:
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                assert time.monotonic() < deadline
+                time.sleep(0.05)
 
 
 def component_rehearsal(work, base, refs, configs, docker, env, project, root, foreign, compose, installed):
@@ -893,8 +932,8 @@ def component_rehearsal(work, base, refs, configs, docker, env, project, root, f
     assert_noop(base, work, root, project, env, refs["reader"], "reader")
     assert assert_runtime(b"reader-base\n", "reader") == installed["containers"]["reader"]
     following, candidate = command("next")
-    migration, _ = command("migration", image="next", migration="backup_required")
-    dependency, _ = command("dependency", image="next", role="api")
+    migration, migration_candidate = command("migration", image="next", migration="backup_required")
+    dependency, dependency_candidate = command("dependency", image="next", role="api")
     component_call(migration, env, "apply-component", "0" * 64, denied="incompatible_component")
     component_call(dependency, env, "apply-component", "0" * 64, denied="incompatible_component")
     plan = component_call(following, env, "plan-component")
@@ -921,33 +960,9 @@ def component_rehearsal(work, base, refs, configs, docker, env, project, root, f
     assert committed.read_bytes() == initial and not journal.exists()
     assert docker("image", "inspect", refs["next"], check=False).returncode != 0
 
-    adapted, ready, resume, pulls = interruption_adapter(work, env)
-    with subprocess.Popen(following("apply-component", approval), env=adapted,
-                          stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) as process:
-        try:
-            deadline = time.monotonic() + 30
-            while not ready.exists() and process.poll() is None and time.monotonic() < deadline:
-                time.sleep(0.05)
-            if not ready.exists():
-                if process.poll() is None:
-                    process.kill()
-                raise AssertionError(process.communicate(timeout=5)[1].decode())
-            process.kill()
-            process.wait(timeout=5)
-            assert journal.exists() and committed.read_bytes() == initial
-            component_call(following, env, "recover-component", approval, denied="operation_locked")
-        finally:
-            resume.touch()
-    # Wait until the orphaned, completed Compose invocation releases the inherited lock.
-    deadline = time.monotonic() + 5
-    with (root / "operation.lock").open() as lock:
-        while True:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                assert time.monotonic() < deadline
-                time.sleep(0.05)
+    adapter = interruption_adapter(work, env)
+    adapted, _, _, pulls = adapter
+    interrupt_component(following, env, adapter, approval, root)
     interrupted_id = assert_runtime(b"reader-updated\n", "next")
     assert interrupted_id != installed["containers"]["reader"]
     assert pulls.read_text().splitlines() == [refs["next"]]
@@ -966,7 +981,7 @@ def component_rehearsal(work, base, refs, configs, docker, env, project, root, f
     assert restored["baseline"] == installed["baseline"] and restored["image_ids"] == installed["image_ids"]
     component_call(following, env, "apply-component", approval, denied="stale_component_plan")
 
-    broken, _ = command("broken")
+    broken, broken_candidate = command("broken")
     failed_plan = component_call(broken, env, "plan-component")
     assert failed_plan["pull_required"]
     component_call(broken, adapted, "apply-component", failed_plan["plan_sha256"],
@@ -975,6 +990,8 @@ def component_rehearsal(work, base, refs, configs, docker, env, project, root, f
     restored_reader = assert_runtime(b"reader-base\n", "reader")
     assert json.loads(committed.read_bytes())["containers"]["reader"] == restored_reader
 
+    second_from_base, second_candidate = command("second")
+    stale_second = component_call(second_from_base, env, "plan-component")["plan_sha256"]
     warm_plan = component_call(following, env, "plan-component")
     assert not warm_plan["pull_required"]
     assert component_call(following, adapted, "apply-component", warm_plan["plan_sha256"]) == {"action": "applied"}
@@ -991,10 +1008,109 @@ def component_rehearsal(work, base, refs, configs, docker, env, project, root, f
         "candidate_manifest_sha256": digest(candidate.manifest), "plan_sha256": warm_plan["plan_sha256"],
     }
     assert updated_reader != restored_reader
-    component_call(following, env, "plan-component", denied="incompatible_component")
-    component_call(broken, env, "apply-component", failed_plan["plan_sha256"], denied="incompatible_component")
-    print("Selective fixture update: cold pull, no-op, interruption lock, fail-closed recovery, "
-          "failed readiness rollback, warm apply, reader HTTP change and untouched API/seed/volume passed.")
+    assert effective["override_revision"] == 1
+    assert "previous_override" not in effective
+
+    def after_first(target, image, *, prior=(candidate,)):
+        return component_command(base, target, root, project, refs[image], prior=prior)
+
+    second = after_first(second_candidate, "second")
+    component_call(second_from_base, env, "plan-component", denied="alpha_baseline_conflict")
+    component_call(after_first(second_candidate, "second", prior=(broken_candidate,)),
+                   env, "plan-component", denied="alpha_baseline_conflict")
+    component_call(second, env, "apply-component", stale_second, denied="stale_component_plan")
+    assert_component_noop(after_first(candidate, "next"), root, env)
+    component_call(after_first(migration_candidate, "next"), env, "plan-component",
+                   denied="incompatible_component")
+    component_call(component_command(base, dependency_candidate, root, project, refs["next"],
+                                     "api", prior=(candidate,)),
+                   env, "plan-component", denied="incompatible_component")
+
+    statement = candidate.statement
+    signed_bytes = statement.read_bytes()
+    try:
+        bad_signature = {**json.loads(signed_bytes), "signature": "0" * 128}
+        statement.write_text(json.dumps(bad_signature))
+        component_call(second, env, "plan-component", denied="signature_mismatch")
+    finally:
+        statement.write_bytes(signed_bytes)
+
+    snapshot = root / f'alpha.override-{effective["baseline"]["compose_sha256"]}.json'
+    snapshot_bytes = snapshot.read_bytes()
+    try:
+        snapshot.write_bytes(snapshot_bytes + b"\n")
+        component_call(second, env, "plan-component", denied="alpha_baseline_conflict")
+    finally:
+        snapshot.write_bytes(snapshot_bytes)
+
+    first_bytes = committed.read_bytes()
+    try:
+        legacy = {key: value for key, value in effective.items() if key != "override_revision"}
+        committed.write_text(json.dumps(legacy))
+        assert component_call(second, env, "plan-component")["observed"] == legacy
+        inconsistent = deepcopy(effective)
+        inconsistent["baseline"]["images"]["reader"] = refs["reader"]
+        committed.write_text(json.dumps(inconsistent))
+        component_call(second, env, "plan-component", denied="alpha_baseline_conflict")
+    finally:
+        committed.write_bytes(first_bytes)
+
+    second_plan = component_call(second, env, "plan-component")
+    assert second_plan["pull_required"] and second_plan["observed"] == effective
+    assert second_plan["plan"]["affected_services"] == ["reader"]
+    assert second_plan["plan"]["base_release"]["manifest_sha256"] == digest(base.manifest)
+    second_work = work / "second-interruption"
+    second_work.mkdir()
+    second_adapter = interruption_adapter(second_work, env)
+    second_approval = second_plan["plan_sha256"]
+    interrupt_component(second, env, second_adapter, second_approval, root)
+    interrupted_id = assert_runtime(b"reader-second\n", "second")
+    assert second_adapter[-1].read_text().splitlines() == [refs["second"]]
+    component_call(second_from_base, env, "recover-component", second_approval, denied="alpha_baseline_conflict")
+    assert component_call(second, env, "recover-component", second_approval) == {"action": "recovered"}
+    assert assert_runtime(b"reader-updated\n", "next") != interrupted_id
+    assert not journal.exists()
+    restored = json.loads(committed.read_bytes())
+    assert restored == {**effective, "containers": {
+        **effective["containers"], "reader": assert_runtime(b"reader-updated\n", "next"),
+    }}
+    component_call(second, env, "apply-component", second_approval, denied="stale_component_plan")
+
+    broken_second = after_first(broken_candidate, "broken")
+    failed_second = component_call(broken_second, env, "plan-component")
+    component_call(broken_second, env, "apply-component", failed_second["plan_sha256"],
+                   denied="alpha_component_rolled_back")
+    assert not journal.exists()
+    assert json.loads(committed.read_bytes()) == {**effective, "containers": {
+        **effective["containers"], "reader": assert_runtime(b"reader-updated\n", "next"),
+    }}
+    fresh = component_call(second, env, "plan-component")
+    assert not fresh["pull_required"]
+    assert component_call(second, env, "apply-component", fresh["plan_sha256"]) == {"action": "applied"}
+    reader = assert_runtime(b"reader-second\n", "second")
+    final = json.loads(committed.read_bytes())
+    assert final["baseline"] == {
+        **effective["baseline"], "overrides": {"reader": refs["second"]},
+        "images": {**installed["baseline"]["images"], "reader": refs["second"]},
+        "compose_sha256": fresh["effective_compose_sha256"],
+    }
+    assert final["containers"] == {**installed["containers"], "reader": reader}
+    assert final["image_ids"] == {**installed["image_ids"], "reader": configs["second"]}
+    assert final["override_revision"] == 2
+    assert final["previous_override"] == {"approval": effective["override_approval"], "reference": refs["next"]}
+    assert final["override_approval"] == {
+        "candidate_manifest_sha256": digest(second_candidate.manifest), "plan_sha256": fresh["plan_sha256"],
+    }
+    history = (candidate, second_candidate)
+    final_noop = after_first(second_candidate, "second", prior=history)
+    assert_component_noop(final_noop, root, env)
+    component_call(final_noop, env, "apply-component", fresh["plan_sha256"], denied="stale_component_plan")
+    component_call(after_first(second_candidate, "second", prior=history[::-1]),
+                   env, "plan-component", denied="alpha_baseline_conflict")
+    component_call(after_first(broken_candidate, "broken", prior=history),
+                   env, "plan-component", denied="incompatible_component")
+    print("Two selective fixture updates: signed history, stale approval, no-op, interruption lock, "
+          "prior-digest recovery, failed readiness rollback and untouched API/seed/volume passed.")
 
 
 def produce_images(work, address, docker, revision):
@@ -1002,7 +1118,7 @@ def produce_images(work, address, docker, revision):
     for build, role, content in (
         ("api", "api", None), ("store", "store", None),
         ("reader", "reader", "reader-base"), ("next", "reader", "reader-updated"),
-        ("broken", "reader", None),
+        ("broken", "reader", None), ("second", "reader", "reader-second"),
     ):
         tag = f"{address}/alpha-{role}:{build}"
         metadata = work / f"{build}.metadata.json"

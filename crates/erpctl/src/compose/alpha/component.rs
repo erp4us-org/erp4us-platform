@@ -1,8 +1,8 @@
-//! Approve and apply a single fixture override against the observed deployment.
+//! Approve and apply fixture overrides against the observed deployment.
 
 use std::{
     fs::{self, File},
-    path::Path,
+    path::{Path, PathBuf},
     process::Stdio,
     thread::sleep,
     time::{Duration, Instant},
@@ -10,8 +10,9 @@ use std::{
 
 use super::{
     BASELINE, BaselineError, INTENT, Identities, Inputs, Installed, Intent, LOCAL_HOST,
-    OverrideApproval, Project, SNAPSHOT, daemon_id, decode, docker, encode, full_id,
-    inspect_fixture_image, local_docker, lock_operations, put_fixed, read_private, valid_project,
+    OverrideApproval, PreviousOverride, Project, SNAPSHOT, daemon_id, decode, docker, encode,
+    full_id, inspect_fixture_image, local_docker, lock_operations, put_fixed, read_private,
+    valid_project,
 };
 use crate::{
     compose::{InstallError, run_command_with_io, update::persist_state},
@@ -25,14 +26,17 @@ use sha2::{Digest, Sha256};
 
 const JOURNAL: &str = "alpha.component.incomplete.json";
 const READY_TIMEOUT: Duration = Duration::from_secs(12);
+pub const MAX_OVERRIDES: usize = 2;
 
 pub struct ComponentInputs<'a> {
     pub base: Inputs<'a>,
     pub candidate: &'a VerifiedManifest,
     pub candidate_bundle: &'a Path,
     pub selection: ComponentSelection<'a>,
+    pub prior: &'a [(VerifiedManifest, &'a Path)],
 }
 
+#[derive(Clone, Copy)]
 pub enum Action<'a> {
     Plan,
     Apply(&'a str),
@@ -69,8 +73,16 @@ struct Journal {
     resources: Resources,
 }
 
+struct VerifiedRevision {
+    service: String,
+    snapshot: PathBuf,
+    plan: ComponentPlan,
+}
+
 struct Runtime<'a> {
     project: Project<'a>,
+    original: Project<'a>,
+    overridden_service: Option<&'a str>,
     fixture: FixtureBaseline,
     base: Intent,
     compose_version: String,
@@ -100,7 +112,7 @@ pub fn execute(
     let root = DeploymentConfig::normalize_root(root).map_err(|_| InstallError::UnsafeInput)?;
     let lock = lock_operations(&root)?;
     let config = DeploymentConfig::load(&root).map_err(|_| BaselineError::InvalidTarget)?;
-    let base = inputs.base;
+    let base = &inputs.base;
     if config.profile() != Profile::Development
         || config.channel() != Channel::Nightly
         || !valid_project(base.project)
@@ -115,54 +127,56 @@ pub fn execute(
     {
         return Err(InstallError::UnsafeInput.into());
     }
-    let fixture =
+    let mut fixture =
         base.manifest
             .fixture_baseline(base.bundle, base.client_version, base.operator_config)?;
-    let plan = base.manifest.plan_component(
-        base.bundle,
-        inputs.candidate,
-        inputs.candidate_bundle,
-        &inputs.selection,
-        base.client_version,
-    )?;
-    let change = plan
-        .fixture_change(&fixture)?
-        .map(|(service, role, reference)| {
-            let snapshot = fixture.override_snapshot(service, reference)?;
-            Ok::<_, ReleaseError>(Change {
-                service,
-                role,
-                reference,
-                candidate_manifest_sha256: inputs.candidate.manifest_sha256(),
-                snapshot_sha256: sha256(&snapshot),
-                snapshot,
-            })
-        })
-        .transpose()?;
-    let snapshot = root.join(SNAPSHOT);
-    let runtime = Runtime {
-        project: Project {
-            root: &root,
-            name: base.project,
-            snapshot: &snapshot,
-        },
-        base: Intent::new(&config, &base, &fixture)?,
-        fixture,
-        compose_version: docker(&["compose", "version", "--short"])?,
-    };
-    if read_private(&root.join(INTENT))?.as_deref() != Some(&encode(&runtime.base)?)
-        || read_private(&snapshot)?.as_deref() != Some(&runtime.fixture.snapshot)
+    let intent = Intent::new(&config, base, &fixture)?;
+    let base_snapshot = root.join(SNAPSHOT);
+    if read_private(&root.join(INTENT))?.as_deref() != Some(&encode(&intent)?)
+        || read_private(&base_snapshot)?.as_deref() != Some(&fixture.snapshot)
     {
         return Err(BaselineError::Conflict);
     }
     let installed: Installed = read_state(&root, BASELINE)?.ok_or(BaselineError::Conflict)?;
+    let journal: Option<Journal> = match action {
+        Action::Recover(_) => Some(read_state(&root, JOURNAL)?.ok_or(BaselineError::NoRecovery)?),
+        _ => None,
+    };
+    let before = journal
+        .as_ref()
+        .map_or(&installed, |journal| &journal.before);
+    let revision = verify_revision(&root, &inputs, &fixture, &intent, before)?;
+    let original = Project {
+        root: &root,
+        name: base.project,
+        snapshot: &base_snapshot,
+    };
 
-    if let Action::Recover(expected) = action {
-        let journal: Journal = read_state(&root, JOURNAL)?.ok_or(BaselineError::NoRecovery)?;
+    let mut plan = base.plan(inputs.candidate, inputs.candidate_bundle, &inputs.selection)?;
+    if let Some(revision) = &revision {
+        plan.against_fixture_override(&revision.plan)?;
+    }
+    let change = Change::from_plan(&plan, &fixture, inputs.candidate)?;
+    if change.is_some() && inputs.prior.len() == MAX_OVERRIDES {
+        return Err(ReleaseError::IncompatibleComponent("fixture override history is full").into());
+    }
+    fixture.images.clone_from(&before.baseline.images);
+    let runtime = Runtime {
+        project: Project {
+            snapshot: revision
+                .as_ref()
+                .map_or(&base_snapshot, |state| &state.snapshot),
+            ..original
+        },
+        original,
+        overridden_service: revision.as_ref().map(|state| state.service.as_str()),
+        base: intent,
+        fixture,
+        compose_version: docker(&["compose", "version", "--short"])?,
+    };
+    if let (Action::Recover(expected), Some(journal)) = (action, journal) {
         let change = change.as_ref().ok_or(ReleaseError::StaleComponentPlan)?;
-        if journal.before.baseline != runtime.base
-            || journal.before.override_approval.is_some()
-            || journal.plan_sha256 != expected
+        if journal.plan_sha256 != expected
             || runtime.approval(&plan, Some(change), &journal.before, &journal.resources)?
                 != expected
         {
@@ -174,17 +188,8 @@ pub fn execute(
         return Ok(Outcome::Recovered);
     }
 
-    if !installed.baseline.overrides.is_empty() {
-        return Err(ReleaseError::IncompatibleComponent(
-            "sequential fixture overrides are unsupported",
-        )
-        .into());
-    }
-    if installed.baseline != runtime.base || installed.override_approval.is_some() {
-        return Err(BaselineError::Conflict);
-    }
     let resources = runtime.resources()?;
-    runtime.verify_base(&installed, &resources)?;
+    runtime.verify_revision(&installed, &resources)?;
     let plan_sha256 = runtime.approval(&plan, change.as_ref(), &installed, &resources)?;
     match action {
         Action::Plan => {
@@ -194,7 +199,7 @@ pub fn execute(
             };
             let effective_compose_sha256 = match change {
                 Some(change) => change.snapshot_sha256,
-                None => runtime.base.compose_sha256,
+                None => installed.baseline.compose_sha256.clone(),
             };
             Ok(Outcome::Plan {
                 plan_sha256,
@@ -224,6 +229,95 @@ pub fn execute(
         }
         Action::Recover(_) => Err(BaselineError::NoRecovery),
     }
+}
+
+impl Inputs<'_> {
+    fn plan(
+        &self,
+        candidate: &VerifiedManifest,
+        bundle: &Path,
+        selection: &ComponentSelection<'_>,
+    ) -> Result<ComponentPlan, ReleaseError> {
+        self.manifest.plan_component(
+            self.bundle,
+            candidate,
+            bundle,
+            selection,
+            self.client_version,
+        )
+    }
+}
+
+fn verify_revision(
+    root: &Path,
+    inputs: &ComponentInputs<'_>,
+    fixture: &FixtureBaseline,
+    base: &Intent,
+    installed: &Installed,
+) -> Result<Option<VerifiedRevision>, BaselineError> {
+    let Some(approval) = &installed.override_approval else {
+        if installed.baseline != *base
+            || installed.override_revision != 0
+            || installed.previous_override.is_some()
+            || !inputs.prior.is_empty()
+        {
+            return Err(BaselineError::Conflict);
+        }
+        return Ok(None);
+    };
+    let (role, current) = installed
+        .baseline
+        .overrides
+        .first_key_value()
+        .filter(|_| installed.baseline.overrides.len() == 1)
+        .ok_or(BaselineError::Conflict)?;
+    let mut history = Vec::new();
+    if let Some(previous) = &installed.previous_override {
+        history.push((&previous.reference, &previous.approval));
+    }
+    history.push((current, approval));
+    // Older clients omitted the revision field for their single override.
+    if history.len() != inputs.prior.len()
+        || installed.override_revision.max(1) as usize != history.len()
+    {
+        return Err(BaselineError::Conflict);
+    }
+    let mut revision: Option<VerifiedRevision> = None;
+    for ((reference, approval), (manifest, bundle)) in history.into_iter().zip(inputs.prior) {
+        let (_, digest) = reference.split_once('@').ok_or(BaselineError::Conflict)?;
+        if approval.candidate_manifest_sha256 != manifest.manifest_sha256()
+            || !full_id(&approval.plan_sha256)
+        {
+            return Err(BaselineError::Conflict);
+        }
+        let mut plan = inputs.base.plan(
+            manifest,
+            bundle,
+            &ComponentSelection {
+                expected_base_sha256: inputs.selection.expected_base_sha256,
+                image_role: role,
+                digest,
+            },
+        )?;
+        if let Some(previous) = &revision {
+            plan.against_fixture_override(&previous.plan)?;
+        }
+        let change = Change::from_plan(&plan, fixture, manifest)?
+            .filter(|change| change.reference == reference)
+            .ok_or(BaselineError::Conflict)?;
+        let snapshot = root.join(change.file_name());
+        if read_private(&snapshot)?.as_deref() != Some(&change.snapshot)
+            || (reference == current && installed.baseline != change.effective(base))
+        {
+            return Err(BaselineError::Conflict);
+        }
+        revision = Some(VerifiedRevision {
+            service: change.service.to_owned(),
+            snapshot,
+            plan,
+        });
+    }
+    Ok(revision)
 }
 
 impl Runtime<'_> {
@@ -286,12 +380,15 @@ impl Runtime<'_> {
         Ok(())
     }
 
-    fn verify_base(
+    fn verify_revision(
         &self,
         installed: &Installed,
         resources: &Resources,
     ) -> Result<(), BaselineError> {
-        let (containers, image_ids) = self.project.observe(&self.fixture)?;
+        let model = self
+            .overridden_service
+            .map(|service| (service, &self.project));
+        let (containers, image_ids) = self.original.observe(&self.fixture, model)?;
         if containers != installed.containers || image_ids != installed.image_ids {
             return Err(BaselineError::Conflict);
         }
@@ -324,7 +421,7 @@ impl Runtime<'_> {
     ) -> Result<Option<super::ObservedContainer>, BaselineError> {
         let mut observed = self.project.containers()?;
         let selected = observed.remove(change.service);
-        let hashes = self.project.model_hashes()?;
+        let hashes = self.original.model_hashes()?;
         if observed.len() + 1 != self.fixture.services.len()
             || hashes.len() != self.fixture.services.len()
         {
@@ -338,7 +435,7 @@ impl Runtime<'_> {
                 .ok_or(BaselineError::RuntimeMismatch)?;
             let container = entry.container;
             if journal.before.containers.get(&name) != Some(&entry.id)
-                || !self.project.matches_model(&container, &hashes)
+                || !self.original.matches_model(&container, &hashes)
                 || self.fixture.images.get(&service.role) != Some(&container.reference)
                 || journal.before.image_ids.get(&service.role) != Some(&container.image_id)
                 || !container.matches_state(&service.expected_state)
@@ -388,7 +485,7 @@ impl Runtime<'_> {
             Err(error) => {
                 // Staging has no container side effects. Clear intent only if the
                 // entire original runtime is still verified.
-                self.verify_base(&journal.before, &journal.resources)
+                self.verify_revision(&journal.before, &journal.resources)
                     .and_then(|()| self.clear_journal())
                     .map_err(|_| BaselineError::RecoveryRequired)?;
                 return Err(error);
@@ -402,7 +499,7 @@ impl Runtime<'_> {
         let hashes = target
             .model_hashes()
             .map_err(|_| BaselineError::RecoveryRequired)?;
-        self.verify_base(&journal.before, &journal.resources)
+        self.verify_revision(&journal.before, &journal.resources)
             .map_err(|_| BaselineError::RecoveryRequired)?;
 
         if recreate(&target, change.service, lock)?
@@ -415,9 +512,7 @@ impl Runtime<'_> {
                 &image_id,
             )
         {
-            let mut effective = journal.before.clone();
-            effective.baseline = change.effective(&self.base);
-            effective.override_approval = Some(change.approval(&journal));
+            let mut effective = change.committed(&self.base, &journal)?;
             effective.containers.insert(change.service.to_owned(), id);
             effective.image_ids.insert(change.role.to_owned(), image_id);
             return self.finish(&effective, Outcome::Applied);
@@ -465,13 +560,14 @@ impl Runtime<'_> {
         Ok((image_id, file_name))
     }
 
-    fn previous_image(
+    fn previous_image<'a>(
         &self,
         change: &Change<'_>,
-        journal: &Journal,
-    ) -> Result<(&str, String), BaselineError> {
-        let previous = self
-            .base
+        journal: &'a Journal,
+    ) -> Result<(&'a str, String), BaselineError> {
+        let previous = journal
+            .before
+            .baseline
             .images
             .get(change.role)
             .ok_or(BaselineError::Conflict)?;
@@ -490,10 +586,11 @@ impl Runtime<'_> {
         lock: &File,
     ) -> Result<Outcome, BaselineError> {
         let (previous, previous_id) = self.previous_image(change, journal)?;
-        let is_base = installed.baseline == self.base && installed.override_approval.is_none();
-        let is_target = installed.baseline == change.effective(&self.base)
-            && installed.override_approval.as_ref() == Some(&change.approval(journal));
-        if !is_base && !is_target {
+        let mut committed = change.committed(&self.base, journal)?;
+        if committed.override_revision == 1 && installed.override_revision == 0 {
+            committed.override_revision = 0;
+        }
+        if !installed.matches_revision(&journal.before) && !installed.matches_revision(&committed) {
             return Err(BaselineError::Conflict);
         }
         let base_hashes = self.project.model_hashes()?;
@@ -591,7 +688,35 @@ impl Runtime<'_> {
     }
 }
 
-impl Change<'_> {
+impl Installed {
+    fn matches_revision(&self, other: &Self) -> bool {
+        self.baseline == other.baseline
+            && self.override_approval == other.override_approval
+            && self.override_revision == other.override_revision
+            && self.previous_override == other.previous_override
+    }
+}
+
+impl<'a> Change<'a> {
+    fn from_plan(
+        plan: &'a ComponentPlan,
+        fixture: &FixtureBaseline,
+        candidate: &'a VerifiedManifest,
+    ) -> Result<Option<Self>, ReleaseError> {
+        let Some((service, role, reference)) = plan.fixture_change(fixture)? else {
+            return Ok(None);
+        };
+        let snapshot = fixture.override_snapshot(service, reference)?;
+        Ok(Some(Self {
+            service,
+            role,
+            reference,
+            candidate_manifest_sha256: candidate.manifest_sha256(),
+            snapshot_sha256: sha256(&snapshot),
+            snapshot,
+        }))
+    }
+
     fn file_name(&self) -> String {
         format!("alpha.override-{}.json", self.snapshot_sha256)
     }
@@ -608,11 +733,31 @@ impl Change<'_> {
         effective
     }
 
-    fn approval(&self, journal: &Journal) -> OverrideApproval {
-        OverrideApproval {
+    fn committed(&self, base: &Intent, journal: &Journal) -> Result<Installed, BaselineError> {
+        let mut installed = journal.before.clone();
+        installed.baseline = self.effective(base);
+        if let Some(approval) = installed.override_approval.take() {
+            let reference = journal
+                .before
+                .baseline
+                .overrides
+                .get(self.role)
+                .ok_or(BaselineError::Conflict)?;
+            installed.previous_override = Some(PreviousOverride {
+                reference: reference.clone(),
+                approval,
+            });
+        }
+        installed.override_revision = if installed.previous_override.is_some() {
+            2
+        } else {
+            1
+        };
+        installed.override_approval = Some(OverrideApproval {
             candidate_manifest_sha256: self.candidate_manifest_sha256.to_owned(),
             plan_sha256: journal.plan_sha256.clone(),
-        }
+        });
+        Ok(installed)
     }
 }
 
