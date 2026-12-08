@@ -29,6 +29,8 @@ cleanup() {
     exit "$original"
 }
 trap cleanup EXIT
+export DOCKER_CONFIG="$work/docker"
+mkdir "$DOCKER_CONFIG"
 
 tls="$work/etc/erp4us/edge"
 mkdir -p "$tls" "$work/fixture"

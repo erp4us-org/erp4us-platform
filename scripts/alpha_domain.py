@@ -61,16 +61,17 @@ def public_workspace_locations():
     return r"""        location = /v1/articles:register {
             if ($request_method != POST) { return 405; }
             if ($http_content_type !~* "^application/json([ ]*;|$)") { return 415; }
+            if ($http_content_encoding != "") { return 415; }
             client_max_body_size 8k;
             limit_req zone=public_requests burst=30 nodelay;
             limit_req zone=public_article_writes burst=1 nodelay;
             proxy_pass $ui;
         }
-        location ~ "^/v1/(session|articles(:find-by-sku|/[0-9a-f-]{36})?|manufacturing/products)$" {
+        location ~ "^/v1/(session|articles(:find-by-(sku|name)|/[0-9a-f-]{36})?|manufacturing/products)$" {
             if ($request_method != GET) { return 405; }
             proxy_pass $ui;
         }
-        location ~ ^/(v[0-9]+|admin|management|metrics)(/|$) { return 404; }
+        location ~ ^/(v[0-9]+|admin|administration|management|metrics)(/|$) { return 404; }
         location / {
             if ($request_method !~ ^(GET|HEAD)$) { return 405; }
             proxy_pass $ui;
@@ -80,7 +81,9 @@ def public_workspace_locations():
 
 def edge_config(domain, *, public_synthetic=False):
     workspace, identity = (origin.removeprefix("https://") for origin in origins(domain))
-    public_limits = public_server = ""
+    public_limits = public_server = identity_methods = ""
+    identity_login_path = f"location /realms/{REALM}/login-actions/"
+    identity_assets = "proxy_pass $keycloak;"
     workspace_locations = f"""        # These GET-only diagnostics are authorized by the owning service.
         location ~ ^/v1/admin/(application-health|runtime|diagnostic-logs)$ {{
             limit_except GET {{ deny all; }}
@@ -131,9 +134,9 @@ def edge_config(domain, *, public_synthetic=False):
         workspace_locations = (f"        proxy_set_header Host {workspace};\n"
                                "        set $ui http://workspace-ui:8080;\n"
                                + public_workspace_locations())
-    identity_methods = ""
-    if public_synthetic:
         identity_methods = "        if ($request_method !~ ^(GET|HEAD|POST|OPTIONS)$) { return 405; }\n"
+        identity_login_path = f"location ~ ^/realms/{REALM}/login-actions/(authenticate|restart|required-action)$"
+        identity_assets = "if ($request_method !~ ^(GET|HEAD)$) { return 405; } proxy_pass $keycloak;"
     return f"""pid /tmp/domain-edge.pid;
 error_log /dev/stderr crit;
 events {{}}
@@ -180,8 +183,8 @@ http {{
         location ~ ^{OIDC}/(auth|token|certs|logout|logout/logout-confirm|login-status-iframe\\.html(/init)?|3p-cookies/step[12]\\.html)$ {{
             proxy_pass $keycloak;
         }}
-        location /realms/{REALM}/login-actions/ {{ proxy_pass $keycloak; }}
-        location /resources/ {{ proxy_pass $keycloak; }}
+        {identity_login_path} {{ proxy_pass $keycloak; }}
+        location /resources/ {{ {identity_assets} }}
         location / {{ return 404; }}
     }}
 }}

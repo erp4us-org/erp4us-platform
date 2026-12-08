@@ -103,19 +103,22 @@ def verify():
     else:
         raise AssertionError("unknown SNI completed a TLS handshake")
 
-    for path in ("/admin", "/v1/admin/application-health", "/v1/admin/runtime",
+    for path in ("/admin", "/administration", "/v1/admin/application-health", "/v1/admin/runtime",
                  "/v1/admin/diagnostic-logs", "/v1/admin/restart", "/v2/procurement/orders",
                  "/v1/workspace/goals"):
         request(WORKSPACE, path, status=404)
     for path in ("/admin/", "/realms/master/.well-known/openid-configuration",
-                 f"{REALM}/account", f"{REALM}/protocol/openid-connect/introspect", "/health", "/metrics"):
+                 f"{REALM}/account", f"{REALM}/login-actions/registration",
+                 f"{REALM}/protocol/openid-connect/introspect", "/health", "/metrics"):
         request(IDENTITY, path, status=404)
     for host in (WORKSPACE, IDENTITY):
         for path in ("/v1/%61dmin", "/resources/../admin", "/resources//a"):
             request(host, path, status=400)
     request(WORKSPACE, ARTICLE, "DELETE", status=405)
     request(WORKSPACE, "/local-access", "POST", b"fixture", status=405)
+    request(IDENTITY, "/resources/synthetic/login.css", "POST", b"fixture", status=405)
     request(WORKSPACE, REGISTER, "POST", RECORD, status=415)
+    request(WORKSPACE, REGISTER, "POST", RECORD, {**JSON_HEADERS, "Content-Encoding": "gzip"}, status=415)
     request(WORKSPACE, REGISTER, "POST", b"x" * 8193, JSON_HEADERS, status=413)
     request(IDENTITY, f"{REALM}/protocol/openid-connect/token", "POST", b"x" * 16385, status=413)
     request(WORKSPACE, ARTICLE, status=404)
