@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -19,6 +20,9 @@ HERE = Path(__file__).resolve().parent
 SCENARIO = json.loads((HERE / "scenario-v1.json").read_text(encoding="utf-8"))
 BACKEND = SCENARIO["backend"]["revision"]
 UI = SCENARIO["ui"]["revision"]
+QUOTE_BACKEND = "bf745346b0f934144d8b7a3a5d35c067872cc558"
+QUOTE_UI = "58c68fb691af193d8ad5e8328af1d1c16285e090"
+EXECUTION_OVERLAY = "tests/integration/compose.execution-proof.yaml"
 
 
 def checkout(work, repo, revision):
@@ -100,17 +104,19 @@ def prepare_spec(ui):
 def execution_environment(work, backend, execution, stock_credentials, stock_users):
     env = {name: value for name, value in os.environ.items()
            if not name.startswith(("DEV_", "COMPOSE_", "ERP4US_", "DOCKER_", "BUILDX_"))}
-    project = f"erp4us-allocation-{uuid4().hex[:12]}"
+    project = os.environ.get("COMPOSE_PROJECT_NAME") or f"erp4us-allocation-{uuid4().hex[:12]}"
     identity = work / "identity"
     env.update(execution.PORTS)
     env.update(
         CI="1",
         COMPOSE_PROJECT_NAME=project,
         COMPOSE_PARALLEL_LIMIT="1",
-        DOCKER_HOST="unix:///var/run/docker.sock",
+        DOCKER_HOST=os.environ.get("DOCKER_HOST", "unix:///var/run/docker.sock"),
         DOCKER_CONFIG=str(work / "docker"),
+        NPM_CONFIG_CACHE=str(work / "npm-cache"),
         NPM_CONFIG_USERCONFIG=os.devnull,
         NPM_CONFIG_GLOBALCONFIG=str(work / "npm-global.conf"),
+        PLAYWRIGHT_BROWSERS_PATH=str(work / "browsers"),
         ERP4US_IDENTITY_DIR=str(identity),
         ERP4US_ENV_FILE=str(work / "compose.env"),
         ERP4US_MASTER_DATA_IMAGE=f"{project}-master-data",
@@ -167,21 +173,45 @@ def execution_environment(work, backend, execution, stock_credentials, stock_use
     return env
 
 
-def rehearse(work, backend, ui, check_config, use_qualified_identity):
+def preview_environment(backend, execution, env):
+    preview = env | {
+        "ERP4US_IDENTITY_DIR": str(backend / ".erp4us-preview"),
+        "ERP4US_EXECUTION_E2E": "0",
+        "ERP4US_PREVIEW_SUPPLIER_QUOTE_PROOF": "1",
+    }
+    execution.run(["python3", "scripts/preview-identity.py", "prepare"], preview, timeout=30)
+    return preview
+
+
+def rehearse(work, backend, ui, check_config, use_qualified_identity, supplier_quote):
     sys.path.insert(0, str(backend / "tests/integration"))
     import execution_browser as execution
     from fixture_stock_broker import stock_credentials, stock_users
 
     if not check_config:
         execution.fresh_ports()
+        if supplier_quote:
+            for port in (4200, 9443):
+                with socket.socket() as probe:
+                    probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    probe.bind(("127.0.0.1", port))
+                    probe.listen(1)
     env = execution_environment(work, backend, execution, stock_credentials, stock_users)
-    compose = ["docker", "compose"]
+    base = ["docker", "compose"]
     if check_config and not shutil.which("docker"):
-        compose = ["docker-compose"]
-    compose += ["--env-file", env["ERP4US_ENV_FILE"]]
+        base = ["docker-compose"]
+    base += ["--env-file", env["ERP4US_ENV_FILE"]]
+    compose = base.copy()
     for path in execution.FILES:
         compose += ["-f", path]
     execution.run([*compose, "config", "--quiet"], env, timeout=30)
+    if supplier_quote:
+        preview = preview_environment(backend, execution, env)
+        quote_compose = base.copy()
+        for path in execution.FILES:
+            if path != EXECUTION_OVERLAY:
+                quote_compose += ["-f", path]
+        execution.run([*quote_compose, "config", "--quiet"], preview, timeout=30)
     if check_config:
         return
 
@@ -239,14 +269,16 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check-config", action="store_true", help="render the pinned Compose model only")
     mode.add_argument("--qualified-identity", action="store_true", help="use the qualified identity digest")
+    parser.add_argument("--supplier-quote", action="store_true",
+                        help="select the WP1 owner revisions and prepare the synthetic quote profile")
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     with TemporaryDirectory(prefix="erp4us-allocation-") as directory:
         work = Path(directory)
-        backend = checkout(work, "erp4us", BACKEND)
-        ui = checkout(work, "erp4us-ui", UI)
+        backend = checkout(work, "erp4us", QUOTE_BACKEND if args.supplier_quote else BACKEND)
+        ui = checkout(work, "erp4us-ui", QUOTE_UI if args.supplier_quote else UI)
         prepare_spec(ui)
-        rehearse(work, backend, ui, args.check_config, args.qualified_identity)
+        rehearse(work, backend, ui, args.check_config, args.qualified_identity, args.supplier_quote)
 
 
 if __name__ == "__main__":
