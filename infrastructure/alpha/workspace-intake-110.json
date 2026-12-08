@@ -5,6 +5,7 @@
     "identity": "https://auth.erp4us.cloud"
   },
   "publications_sha256": "8bdd5c68fb67b7ab2ad22670a6585467f92a6ace32502f28861657f0183d1062",
+  "store_pins_sha256": "c4d94649a9cf6d8d5f5cc64adb8f0edd547b50b6724d7bcb7594ec568b0fd60d",
   "workspace": {
     "manifest": "sha256:dffecd8a04861b14b69de08dd6b9dd36934d8e6207b35c206bc99b89b308abae",
     "config": "sha256:f08441b0a1d918907c58727d9bfbafc4868db9eb5d8bd6b23983f338f3b5befc",
