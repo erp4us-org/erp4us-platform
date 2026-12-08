@@ -32,7 +32,7 @@ The [Platform #11 runtime rehearsal](https://github.com/erp4us-org/erp4us-platfo
 
 ## Development checks
 
-Read [AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md). Prefer the [digest-pinned Platform development image](docs/development/sortie-images.md#platform-checkout) for static and offline checks. For [native validation](docs/development/sortie-images.md#native-platform-fallback), use the pinned Rust toolchain, a disposable development environment, and synthetic fixtures. From the repository root:
+Read [AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md). Prefer the [digest-pinned Platform development image](docs/development/sortie-images.md#platform-checkout) for static and offline checks. For [native validation](docs/development/sortie-images.md#native-platform-fallback), use the pinned Rust toolchain, a disposable development environment, and synthetic fixtures. Select the checks relevant to the change and run them from the repository root:
 
 ```sh
 cargo fmt --all -- --check
