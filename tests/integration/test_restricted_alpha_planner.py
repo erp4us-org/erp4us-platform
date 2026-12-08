@@ -10,8 +10,9 @@ import runpy
 import sys
 import tarfile
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -236,3 +237,30 @@ class RestrictedAlphaPlanner(unittest.TestCase):
         RUNNER["check_exported_config"](image_export(config), manifest_id, config_id)
         with self.assertRaisesRegex(RUNNER["RehearsalError"], "metadata hash mismatch"):
             RUNNER["check_exported_config"](image_export(b"wrong config"), manifest_id, config_id)
+
+    def test_stack_checks_domain_and_loopback_metadata_separately(self):
+        start_stack = RUNNER["start_stack"]
+        domain = {"workspace": "https://workspace.example.test", "identity": "https://auth.example.test"}
+        loopback_config = {"issuer": "https://127.0.0.1:9443/realms/erp4us-preview",
+                           "clientId": "erp4us-workspace"}
+        domain_config = {**loopback_config, "workspaceOrigin": domain["workspace"],
+                         "issuer": "https://auth.example.test/realms/erp4us-preview"}
+        domain_url = Mock(return_value=json.dumps(domain_config))
+        opener = Mock()
+        opener.open.return_value = io.BytesIO(json.dumps(loopback_config).encode())
+        runtime = Mock()
+        components = {"mongo": {"image": "fixture"}}
+        with patch.dict(start_stack.__globals__, {"start_identity": Mock(),
+                                                 "domain_https": domain_url,
+                                                 "build_opener": Mock(return_value=opener)}):
+            args = SimpleNamespace(work=self.work, profile=DOMAIN_ALPHA, tls=None)
+            start_stack(args, {}, runtime, components, {}, {"origins": domain})
+            domain_url.assert_called_once_with(self.work, domain["workspace"], "/demo-oidc.json")
+
+            domain_url.return_value = json.dumps({key: domain_config[key] for key in loopback_config})
+            with self.assertRaisesRegex(RUNNER["RehearsalError"], "unexpected OIDC configuration"):
+                start_stack(args, {}, runtime, components, {}, {"origins": domain})
+
+            args.profile = None
+            start_stack(args, {}, runtime, components, {}, {})
+            opener.open.assert_called_once_with("http://127.0.0.1:4200/demo-oidc.json", timeout=5)

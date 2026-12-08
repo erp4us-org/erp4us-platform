@@ -67,14 +67,15 @@ python3 -B rehearse-alpha-product.py --domain-alpha-private \
 
 Install pulls only signed digest references, verifies the local config identity, creates containers without running seeds yet, stages the reviewed configuration and operator inputs, checks TLS discovery/JWKS, and starts the stack with no build or implicit pull. If Docker's local ID is the direct manifest digest (containerd store), the runner hashes both original OCI metadata blobs from the local image export and checks their link and platform before starting. The classic store compares the image ID to the reviewed config hash directly. The verification works without retrieving fresh registry metadata at startup. Exports need temporary space (`$TMPDIR`). The initial known volume owners are MongoDB (`mongo-data`), NATS JetStream (`jetstream-data`) and Keycloak (`preview-identity-data`). Keep `$WORK`, the project name and the daemon stable; the private work directory holds operator configuration, TLS material and generated synthetic credentials. Verify the signed statement, reachability and application login from the approved client path before granting users access. An unsuccessful install may leave project resources for diagnosis; stop that project using its snapshot before deciding how to retry.
 
+The installer writes `$WORK/.env` with just the Compose file and project name. Use it with the verified Compose snapshot for day-to-day operations. From a shell with `DOCKER_HOST` pointing to the same local Unix socket as installation (or unset for its default), run:
+
 ```bash
-compose=(docker compose --env-file /dev/null --project-directory "$WORK" \
-  -f "$WORK/verified.compose.json" -p "$COMPOSE_PROJECT_NAME")
-"${compose[@]}" ps --all
-"${compose[@]}" stop
+unset DOCKER_CONTEXT COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_ENV_FILES COMPOSE_DISABLE_ENV_FILE
+(cd "$WORK" && docker compose ps --all)
+(cd "$WORK" && docker compose stop)
 ```
 
-Before starting retained containers, re-verify the private bundle and compare its newly rendered snapshot with the installed one. This rejects an expired review before resuming the service. Only start the existing service containers; seed/init jobs remain exited. Run status and TLS-verified Workspace/Keycloak checks again.
+Before starting retained containers, confirm with `ps --all` that every installed container is present; a missing container is outside this stop/start procedure. Re-verify the private bundle and compare its newly rendered snapshot with the installed one. This rejects an expired review before resuming the service. Use `up --no-deps --no-recreate` for the long-running services: `docker compose start` also starts their completed seed dependencies. Wait for the stores first, then resume the application. Run status and TLS-verified Workspace/Keycloak checks again.
 
 ```bash
 CHECK=$(mktemp -d "$TMPDIR/domain-resume.XXXXXXXX")
@@ -83,10 +84,14 @@ CHECK=$(mktemp -d "$TMPDIR/domain-resume.XXXXXXXX")
   --bundle bundle --trust-policy policy.json --trust-sha256 "$TRUST_SHA256" \
   --operator-config "$WORK/operator.json" --compose-output "$CHECK/compose.json" &&
 cmp -s "$CHECK/compose.json" "$WORK/verified.compose.json" &&
-"${compose[@]}" start --wait --wait-timeout 180 \
-  mongo nats preview-identity master-data manufacturing inventory procurement sales \
+(
+  cd "$WORK" &&
+  resume=(docker compose up -d --no-deps --no-recreate --no-build --pull never --wait --wait-timeout 180) &&
+  "${resume[@]}" mongo nats &&
+  "${resume[@]}" preview-identity master-data manufacturing inventory procurement sales \
   diagnostics article-relay article-receipts inventory-worker inventory-plan-relay \
   procurement-worker sales-relay workspace-ui domain-edge
+)
 ```
 
 `stop` preserves data and configuration volumes. Do not use `down --volumes` on a retained installation. Upgrade, backup/restore, component replacement, reset, certificates/JWKS rotation and recovery guarantees are outside this first-install profile.
