@@ -22,7 +22,7 @@ from urllib.error import URLError
 from urllib.request import HTTPSHandler, ProxyHandler, build_opener
 
 from alpha_domain import (
-    CLIENT, DOMAIN_ALPHA, DOMAIN_PRIVATE, DOMAIN_PROFILES, OIDC, configure_identity, edge_config, origins,
+    CLIENT, DOMAIN_ALPHA, DOMAIN_PRIVATE, DOMAIN_PROFILES, OIDC, REALM, configure_identity, edge_config, origins,
 )
 from alpha_product import (IDENTITY_SCRIPT, PRODUCT_ROLES, RESTRICTED_BROWSER_PROBE,
                            RESTRICTED_DEVELOPMENT_ALPHA, STATIC_INPUTS, STATIC_VOLUMES)
@@ -80,6 +80,10 @@ def check_exported_config(archive, manifest_digest, config_digest):
     require((config["os"], config["architecture"]) == ("linux", "amd64"), "local OCI config platform")
 
 
+def write_operator_env(snapshot, project):
+    snapshot.with_name(".env").write_text(f"COMPOSE_FILE={snapshot.name}\nCOMPOSE_PROJECT_NAME={project}\n")
+
+
 def prepare_inputs(args):
     model = json.loads(verified_bytes(args.bundle / "compose.json"))
     slots = {value["secret"] for service in model["services"].values()
@@ -135,6 +139,8 @@ def prepare_inputs(args):
         target = args.work / name
         target.parent.mkdir(exist_ok=True, parents=True)
         target.write_bytes(verified_bytes(args.inputs / name, product["static_inputs"][name]))
+    if args.profile == DOMAIN_PRIVATE:
+        write_operator_env(snapshot, args.project)
     return verified, snapshot, components, product, ui_revision
 
 
@@ -397,7 +403,7 @@ def start_stack(args, evidence, runtime, components, model, product):
     start_identity(runtime, args.work, helper, product, args.tls)
     if args.profile in DOMAIN_PROFILES:
         workspace, identity = origins(product["origins"])
-        expected = {"issuer": f"{identity}/realms/erp4us-preview", "clientId": CLIENT}
+        expected = {"workspaceOrigin": workspace, "issuer": f"{identity}/realms/{REALM}", "clientId": CLIENT}
     else:
         expected = {"issuer": ISSUER, "clientId": CLIENT}
     evidence["config_and_identity_seconds"] = round(time.monotonic() - started, 2)
@@ -481,11 +487,15 @@ def rehearse(args, evidence):
         evidence["stop_and_volume_retention"] = "passed"
         if args.profile == DOMAIN_ALPHA:
             inventory = evidence["runtime_inventory"]["services"]
-            services = [name for name, state in inventory.items() if state["state"] == "running"]
+            stores = ("mongo", "nats")
+            services = [name for name, state in inventory.items()
+                        if state["state"] == "running" and name not in stores]
             require(datetime.now(timezone.utc) < verified["risk_expires_at"],
                     "store risk review expired before retained-stack start")
-            runtime.compose_run("retained stack start failed", "start", "--wait", "--wait-timeout",
-                                "180", *services, timeout=210)
+            for group in (stores, services):
+                runtime.compose_run("retained stack start failed", "up", "-d", "--no-deps", "--no-recreate",
+                                    "--no-build", "--pull", "never", "--wait", "--wait-timeout", "180",
+                                    *group, timeout=210)
             runtime.check_services(model)
             command("domain browser retained-record readback failed", [*probe, "read"], timeout=180)
             require(volumes == {name: runtime.volume(name) for name in volumes},

@@ -15,7 +15,19 @@ The identity origin derives the exact issuer `/realms/erp4us-preview`. The pinne
 
 Use the immutable [nine publication pins](../../infrastructure/alpha/product-intake-94.json) and [two store pins](../../infrastructure/alpha/restricted-development-alpha.json) from alpha.1. The seven backend roles (`article-delivery`, `diagnostics`, `inventory`, `manufacturing`, `master-data`, `procurement`, `sales`) and `preview-identity` need no known binary change for these origins; owner verification reads the local issuer policy and JWKS. The reviewed MongoDB and NATS amd64 digests are reuse candidates pending the applicable review below.
 
-**Required replacement:** `workspace-ui` at `ghcr.io/erp4us-org/workspace-ui@sha256:61f63953cd9ef1d33004abd5a1412c6142b9128f15bf3473b2e65eed12404b33` (config `sha256:a183e89385885a953068f0d94ca2850490f60b910a6fa8546555001a177f6767`) hardcodes loopback and is rejected by the domain planner. [UI #115](https://github.com/erp4us-org/erp4us-ui/issues/115) owns the replacement manifest/config digest, source revision, exact-image owner evidence and compatibility with the pinned Backend revision. Platform expects the replacement to read `demo-oidc.json` (`issuer`, `clientId`) at runtime, derive the Workspace origin from its serving HTTPS origin, use same-origin owner paths, and retain the image's `nginx` executable, UID 101 and `/healthz`. The same replacement image runs the edge with a separate read-only configuration. Confirm these image and application contracts before signing; a Git commit or mutable image tag is insufficient. Neither an exact replacement digest nor a domain-qualified product run is asserted here.
+**Required replacement:** `workspace-ui` at `ghcr.io/erp4us-org/workspace-ui@sha256:61f63953cd9ef1d33004abd5a1412c6142b9128f15bf3473b2e65eed12404b33` (config `sha256:a183e89385885a953068f0d94ca2850490f60b910a6fa8546555001a177f6767`) hardcodes loopback and is rejected by the domain planner. [UI #115](https://github.com/erp4us-org/erp4us-ui/issues/115) owns the replacement manifest/config digest, source revision, exact-image owner evidence and compatibility with the pinned Backend revision. The same replacement image serves Workspace and runs the edge with a separate read-only configuration; it must retain same-origin owner paths, the `nginx` executable, UID 101 and `/healthz`. Confirm these contracts before signing; a Git commit or mutable image tag is insufficient. Neither an exact replacement digest nor a domain-qualified product run is asserted here.
+
+The public, same-origin `/demo-oidc.json` follows the [UI HTTPS contract](https://github.com/erp4us-org/erp4us-ui/blob/0339ccacffa0a9a950a70506b896f0dde55d62b9/docs/workspace-https-runtime.md) and contains exactly these three keys, without credentials:
+
+```json
+{
+  "workspaceOrigin": "https://workspace.example.test",
+  "issuer": "https://auth.example.test/realms/erp4us-preview",
+  "clientId": "erp4us-workspace"
+}
+```
+
+`workspaceOrigin` must equal the browser's exact HTTPS origin. The alpha.1 loopback profile still serves only `issuer` and `clientId`.
 
 ### Store and access review
 
@@ -55,14 +67,15 @@ python3 -B rehearse-alpha-product.py --domain-alpha-private \
 
 Install pulls only signed digest references, verifies the local config identity, creates containers without running seeds yet, stages the reviewed configuration and operator inputs, checks TLS discovery/JWKS, and starts the stack with no build or implicit pull. If Docker's local ID is the direct manifest digest (containerd store), the runner hashes both original OCI metadata blobs from the local image export and checks their link and platform before starting. The classic store compares the image ID to the reviewed config hash directly. The verification works without retrieving fresh registry metadata at startup. Exports need temporary space (`$TMPDIR`). The initial known volume owners are MongoDB (`mongo-data`), NATS JetStream (`jetstream-data`) and Keycloak (`preview-identity-data`). Keep `$WORK`, the project name and the daemon stable; the private work directory holds operator configuration, TLS material and generated synthetic credentials. Verify the signed statement, reachability and application login from the approved client path before granting users access. An unsuccessful install may leave project resources for diagnosis; stop that project using its snapshot before deciding how to retry.
 
+The installer writes `$WORK/.env` with just the Compose file and project name. Use it with the verified Compose snapshot for day-to-day operations. From a shell with `DOCKER_HOST` pointing to the same local Unix socket as installation (or unset for its default), run:
+
 ```bash
-compose=(docker compose --env-file /dev/null --project-directory "$WORK" \
-  -f "$WORK/verified.compose.json" -p "$COMPOSE_PROJECT_NAME")
-"${compose[@]}" ps --all
-"${compose[@]}" stop
+unset DOCKER_CONTEXT COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_ENV_FILES COMPOSE_DISABLE_ENV_FILE
+(cd "$WORK" && docker compose ps --all)
+(cd "$WORK" && docker compose stop)
 ```
 
-Before starting retained containers, re-verify the private bundle and compare its newly rendered snapshot with the installed one. This rejects an expired review before resuming the service. Only start the existing service containers; seed/init jobs remain exited. Run status and TLS-verified Workspace/Keycloak checks again.
+Before starting retained containers, confirm with `ps --all` that every installed container is present; a missing container is outside this stop/start procedure. Re-verify the private bundle and compare its newly rendered snapshot with the installed one. This rejects an expired review before resuming the service. Use `up --no-deps --no-recreate` for the long-running services: `docker compose start` also starts their completed seed dependencies. Wait for the stores first, then resume the application. Run status and TLS-verified Workspace/Keycloak checks again.
 
 ```bash
 CHECK=$(mktemp -d "$TMPDIR/domain-resume.XXXXXXXX")
@@ -71,10 +84,14 @@ CHECK=$(mktemp -d "$TMPDIR/domain-resume.XXXXXXXX")
   --bundle bundle --trust-policy policy.json --trust-sha256 "$TRUST_SHA256" \
   --operator-config "$WORK/operator.json" --compose-output "$CHECK/compose.json" &&
 cmp -s "$CHECK/compose.json" "$WORK/verified.compose.json" &&
-"${compose[@]}" start --wait --wait-timeout 180 \
-  mongo nats preview-identity master-data manufacturing inventory procurement sales \
+(
+  cd "$WORK" &&
+  resume=(docker compose up -d --no-deps --no-recreate --no-build --pull never --wait --wait-timeout 180) &&
+  "${resume[@]}" mongo nats &&
+  "${resume[@]}" preview-identity master-data manufacturing inventory procurement sales \
   diagnostics article-relay article-receipts inventory-worker inventory-plan-relay \
   procurement-worker sales-relay workspace-ui domain-edge
+)
 ```
 
 `stop` preserves data and configuration volumes. Do not use `down --volumes` on a retained installation. Upgrade, backup/restore, component replacement, reset, certificates/JWKS rotation and recovery guarantees are outside this first-install profile.

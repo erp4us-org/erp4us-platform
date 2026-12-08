@@ -142,4 +142,4 @@ def configure_identity(realm, policy, domain):
     client["webOrigins"] = [workspace]
     client["attributes"]["post.logout.redirect.uris"] = f"{workspace}/local-access"
     policy["issuer"] = issuer
-    return issuer, {"issuer": issuer, "clientId": CLIENT}
+    return issuer, {"workspaceOrigin": workspace, "issuer": issuer, "clientId": CLIENT}

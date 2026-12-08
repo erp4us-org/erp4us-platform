@@ -1395,13 +1395,32 @@ def local_product_runtime(work, cli):
         result = runtime.compose_run("fixture staging readback", "exec", "-T", "api",
                                      "cat", "/data/alpha-marker")
         assert result == b"staged-fixture\n"
-        runtime.compose_run("fixture stop", "stop")
+        runner.write_operator_env(fixture.snapshot, project)
+
+        def operator_compose(*args):
+            return subprocess.run(
+                (*runtime.docker, "compose", *args), cwd=work, env=runtime.env,
+                stdout=subprocess.PIPE, check=True, timeout=60,
+            ).stdout
+
+        assert b"api" in operator_compose("ps", "--all", "--services").splitlines()
+        seed, = operator_compose("ps", "--all", "--quiet", "seed").decode().splitlines()
+        seed_started = runtime.docker_run("fixture seed start time", "inspect",
+                                          "--format", "{{.State.StartedAt}}", seed)
+        operator_compose("stop")
         runtime.check_services(model, stopped=True)
-        runtime.volume("fixture-data")
+        volume = runtime.volume("fixture-data")
+        operator_compose("up", "-d", "--no-deps", "--no-recreate", "--no-build", "--pull", "never",
+                         "--wait", "--wait-timeout", "45", "api", "reader")
+        runtime.check_services(model)
+        assert runtime.volume("fixture-data") == volume
+        assert runtime.docker_run("fixture seed start time", "inspect",
+                                  "--format", "{{.State.StartedAt}}", seed) == seed_started
+        assert operator_compose("exec", "-T", "api", "cat", "/data/alpha-marker") == b"staged-fixture\n"
     finally:
         runtime.compose_run("fixture cleanup", "down", "--volumes")
     assert not any(runtime.project_resources(kind) for kind in ("container", "network", "volume"))
-    print("Product Docker operations with signed BusyBox fixture: digest, staging, seed/health, stop and cleanup passed")
+    print("Signed BusyBox fixture: digest, staging, Compose .env status/stop/start, retention and cleanup passed")
 
 
 def live_rehearsal(work, cli):
