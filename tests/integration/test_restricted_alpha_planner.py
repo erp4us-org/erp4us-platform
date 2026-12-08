@@ -19,7 +19,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 PLAN = runpy.run_path(str(ROOT / "scripts/plan-alpha-candidate.py"))
 RUNNER = runpy.run_path(str(ROOT / "scripts/rehearse-alpha-product.py"))
-from alpha_domain import DOMAIN_ALPHA, configure_identity, origins
+from alpha_domain import DOMAIN_ALPHA, DOMAIN_PRIVATE, configure_identity, origins
+from alpha_product import alpha2_intake
 
 
 def sha(data):
@@ -217,6 +218,35 @@ class RestrictedAlphaPlanner(unittest.TestCase):
         self.assertEqual(client["redirectUris"], [workspace + "/auth/callback"])
         self.assertEqual(client["webOrigins"], [workspace])
         self.assertEqual(client["attributes"]["post.logout.redirect.uris"], workspace + "/local-access")
+
+    def test_exact_private_plan_rejects_candidate_substitution_before_evidence_loading(self):
+        intake, _, stores = alpha2_intake()
+        review = {**self.policy, "profile": DOMAIN_PRIVATE, "origins": intake["origins"],
+                  "workspace": intake["workspace"], "publications_sha256": intake["publications_sha256"],
+                  "edge_sha256": "", "access_review_sha256": ""}
+        for role, pins in stores["stores"].items():
+            review["stores"][role].update({key: pins[key] for key in ("image", "config_digest")})
+
+        def propose(value):
+            raw = PLAN["json_bytes"](value)
+            return PLAN["restricted_plan"](raw, sha(raw), self.work, self.erpctl, 4096,
+                                           deepcopy(self.release), DOMAIN_PRIVATE,
+                                           propose_review=True, exact_alpha2=True)
+
+        # Matching pins reach ordinary evidence validation, where the synthetic
+        # publication index in this test intentionally differs from the real one.
+        with self.assertRaisesRegex(ValueError, "reviewed publications and static input pins"):
+            propose(review)
+        for section, key in (
+            ("origins", "workspace"), ("workspace", "scan_sha256"),
+            ("workspace", "manifest"), ("workspace", "config"),
+            ("mongo", "image"), ("nats", "config_digest"),
+        ):
+            changed = deepcopy(review)
+            target = changed["stores"][section] if section in stores["stores"] else changed[section]
+            target[key] = "substituted candidate input"
+            with self.subTest(section=section, key=key), self.assertRaisesRegex(ValueError, "exact alpha.2 intake"):
+                propose(changed)
 
     def test_containerd_store_requires_the_exact_local_config_blob(self):
         config = PLAN["json_bytes"]({"os": "linux", "architecture": "amd64"})

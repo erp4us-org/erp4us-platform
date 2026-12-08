@@ -75,7 +75,7 @@ unset DOCKER_CONTEXT COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_ENV_FILES COMPOSE
 (cd "$WORK" && docker compose stop)
 ```
 
-Before starting retained containers, confirm with `ps --all` that every installed container is present; a missing container is outside this stop/start procedure. Re-verify the private bundle and compare its newly rendered snapshot with the installed one. This rejects an expired review before resuming the service. Use `up --no-deps --no-recreate` for the long-running services: `docker compose start` also starts their completed seed dependencies. Wait for the stores first, then resume the application. Run status and TLS-verified Workspace/Keycloak checks again.
+Before starting retained containers, confirm with `ps --all` that every installed container is present; a missing container is outside this stop/start procedure. Re-verify the private bundle and compare its newly rendered snapshot with the installed one. This rejects an expired review before resuming the service. Use `up --no-deps --no-recreate` for the long-running services: `docker compose start` also starts their completed seed dependencies. Wait for the stores first, then resume the application. Run status and TLS-verified Workspace/Keycloak checks again. Run from the directory containing the staged `bundle/`, `statement.json` and `policy.json`; run the status/stop environment setup above first.
 
 ```bash
 CHECK=$(mktemp -d "$TMPDIR/domain-resume.XXXXXXXX")
@@ -86,6 +86,9 @@ CHECK=$(mktemp -d "$TMPDIR/domain-resume.XXXXXXXX")
 cmp -s "$CHECK/compose.json" "$WORK/verified.compose.json" &&
 (
   cd "$WORK" &&
+  docker compose config --services > "$CHECK/expected-services" &&
+  docker compose ps --all --services > "$CHECK/installed-services" &&
+  diff -u <(sort "$CHECK/expected-services") <(sort "$CHECK/installed-services") &&
   resume=(docker compose up -d --no-deps --no-recreate --no-build --pull never --wait --wait-timeout 180) &&
   "${resume[@]}" mongo nats &&
   "${resume[@]}" preview-identity master-data manufacturing inventory procurement sales \
