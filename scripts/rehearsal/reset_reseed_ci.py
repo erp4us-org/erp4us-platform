@@ -94,11 +94,12 @@ def run_launcher(backend, env, action, *args, timeout, launcher=None, diagnose=F
     diagnostic = ""
     # The operator run can inspect a private temporary stream. Never keep
     # raw output as a named log or artifact; other callers still discard it.
+    stderr = subprocess.STDOUT if diagnose else subprocess.DEVNULL
     with (TemporaryFile() if diagnose else nullcontext(subprocess.DEVNULL)) as output:
         try:
             result = subprocess.run(
                 ["sh", launcher, *args], cwd=backend, env=env, timeout=timeout,
-                stdout=output, stderr=subprocess.STDOUT,
+                stdout=output, stderr=stderr,
             )
         except subprocess.TimeoutExpired:
             outcome = f"timeout after {timeout}s"
