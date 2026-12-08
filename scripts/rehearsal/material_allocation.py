@@ -221,6 +221,22 @@ def preview_environment(backend, execution, env):
     return preview
 
 
+def write_quote_review_override(path):
+    # Match the owner proof: Procurement generates its own key on tmpfs.
+    # Only the reviewed Preview model can opt in; no key crosses the host.
+    path.write_text(json.dumps({"services": {"procurement": {
+        "environment": {
+            "ERP4US_PROCUREMENT_SUPPLIER_QUOTE_REVIEW_KEY_FILE": "/tmp/quote-review-key",
+        },
+        "entrypoint": [
+            "/bin/sh", "-ec",
+            "umask 077; head -c 32 /dev/urandom > /tmp/quote-review-key; "
+            "exec /usr/local/bin/procurement serve",
+        ],
+        "tmpfs": ["/tmp"],
+    }}}), encoding="utf-8")
+
+
 def report_preview_readiness(backend, compose, env):
     # Keep provider logs, environment, keys and HTTP payloads out of CI output.
     for args in (
@@ -347,6 +363,13 @@ def rehearse(work, backend, ui, check_config, use_qualified_identity, supplier_q
         quote_compose += ["-f", str(override), "-f", str(storage)]
         execution.run([*quote_compose, "config", "--quiet"], preview, timeout=30)
     if check_config:
+        if supplier_quote:
+            # Validate the staged writer wiring without enabling it on the
+            # legacy live pins. UI #137 supplies the missing Workspace writer.
+            review = work / "quote-review.json"
+            write_quote_review_override(review)
+            execution.run([*quote_compose, "-f", str(review), "config", "--quiet"],
+                          preview, timeout=30)
         return
     require_unused_project(backend, env)
 
