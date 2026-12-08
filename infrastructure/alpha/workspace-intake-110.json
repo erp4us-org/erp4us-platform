@@ -1,0 +1,25 @@
+{
+  "platform_version": "0.1.0-alpha.2",
+  "origins": {
+    "workspace": "https://demo.erp4us.cloud",
+    "identity": "https://auth.erp4us.cloud"
+  },
+  "publications_sha256": "8bdd5c68fb67b7ab2ad22670a6585467f92a6ace32502f28861657f0183d1062",
+  "workspace": {
+    "manifest": "sha256:dffecd8a04861b14b69de08dd6b9dd36934d8e6207b35c206bc99b89b308abae",
+    "config": "sha256:f08441b0a1d918907c58727d9bfbafc4868db9eb5d8bd6b23983f338f3b5befc",
+    "revision": "d5d37e950403055b2d63431635e326dffb65e537",
+    "backend_revision": "ca5dd67427c47979666f21918966fcad0c78661d",
+    "service_version": "0.1.0",
+    "provenance_sha256": "4884613f93412a42b1cd826c0da846dd959ca6a891dec3b9140a43de6de97b00",
+    "sbom_sha256": "2516f4d2073f5d9226b87c824f0ac482b8ae55f2651411948a122cd00c2a81a0",
+    "scan_sha256": "1e8474581cd4a24d5bdef8510aeb8d26d74301a27bbc1ab5b8f0ba2ad5baf4cb"
+  },
+  "publication": {
+    "workflow_revision": "49fd11af0c68ef96d768c30095f2affe18cfedf0",
+    "run": 48054591270,
+    "attempt": 1,
+    "artifact": 16165266427,
+    "zip_sha256": "8df85fabb945f17846f0fac2cc95613b16a96dcba8e028659797b8877895f11f"
+  }
+}
