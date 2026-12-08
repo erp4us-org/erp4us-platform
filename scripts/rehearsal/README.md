@@ -225,11 +225,22 @@ ports are `4200` (Workspace) and `9443` (Keycloak).
 
 After allocation, the same project, image builds and seeded stores serve the
 quote. Keycloak switches from the execution realm to the supported Preview
-origin/realm, and the Master Data and Procurement HTTP owners restart with
-its issuer and keys. Only the disposable UI checkout receives
+origin/realm with a fresh disposable data volume, and the Master Data and
+Procurement HTTP owners restart with its issuer and keys. Only the disposable UI checkout receives
 `supplierQuoteDrafts: true`. The Backend's existing synthetic Preview grants
 provide the buyer and catalog steward. Compose removes the project and volumes
 on exit. Release, scenario inventory and other rehearsal pins are unchanged.
+
+To reproduce the realm switch alone on a disposable Linux amd64 Docker host
+that supports bind mounts, run:
+
+```sh
+python3 scripts/rehearsal/material_allocation.py \
+  --qualified-identity --supplier-quote --identity-transition-only
+```
+
+This uses the same Compose models and checks readiness for both issuers
+without building the owners, installing Chromium or running a browser.
 
 The buyer opens the Workspace quote action, previews with real scope and no
 draft POST, explicitly saves a non-binding draft, and reads back its original

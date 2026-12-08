@@ -8,9 +8,12 @@ from pathlib import Path
 import shutil
 import signal
 import socket
+import ssl
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from urllib.error import HTTPError, URLError
+from urllib.request import HTTPSHandler, ProxyHandler, build_opener
 from uuid import uuid4
 
 from qualified_identity import write_qualified_identity_override
@@ -23,6 +26,7 @@ UI = SCENARIO["ui"]["revision"]
 QUOTE_BACKEND = "bf745346b0f934144d8b7a3a5d35c067872cc558"
 QUOTE_UI = "58c68fb691af193d8ad5e8328af1d1c16285e090"
 EXECUTION_OVERLAY = "tests/integration/compose.execution-proof.yaml"
+PREVIEW_ISSUER = "https://127.0.0.1:9443/realms/erp4us-preview"
 
 
 def checkout(work, repo, revision):
@@ -217,9 +221,49 @@ def preview_environment(backend, execution, env):
     return preview
 
 
+def report_preview_readiness(backend, compose, env):
+    # Keep provider logs, environment, keys and HTTP payloads out of CI output.
+    for args in (
+        ("ps", "--all", "--format", "{{.State}} exit={{.ExitCode}} health={{.Health}}"),
+        ("port", "preview-identity", "8443"),
+    ):
+        command = [*compose, *args]
+        if args[0] == "ps":
+            command.append("preview-identity")
+        try:
+            result = subprocess.run(command, cwd=backend, env=env, text=True, timeout=5,
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            print(f"Preview identity {args[0]}: {result.stdout.strip() or 'unavailable'}", flush=True)
+        except (OSError, subprocess.SubprocessError):
+            print(f"Preview identity {args[0]}: unavailable", flush=True)
+    certificate = Path(env["ERP4US_IDENTITY_DIR"]) / "provider/localhost.crt"
+    try:
+        context = ssl.create_default_context(cafile=certificate)
+        opener = build_opener(ProxyHandler({}), HTTPSHandler(context=context))
+        with opener.open(PREVIEW_ISSUER + "/.well-known/openid-configuration", timeout=5) as response:
+            issuer_matches = json.loads(response.read(65536)).get("issuer") == PREVIEW_ISSUER
+        outcome = "expected issuer" if issuer_matches else "issuer mismatch"
+    except HTTPError as error:
+        outcome = f"HTTP {error.code} with fixture certificate"
+    except URLError as error:
+        outcome = type(error.reason).__name__
+    except (OSError, ValueError):
+        outcome = "invalid certificate, response or connection"
+    print(f"Preview identity TLS discovery: {outcome}", flush=True)
+
+
+def start_quote_identity(backend, execution, compose, preview):
+    try:
+        execution.run([*compose, "up", "--no-build", "--renew-anon-volumes",
+                       "-d", "preview-identity"], preview, timeout=180)
+        execution.run(["python3", "scripts/preview-identity.py", "configure"], preview, timeout=120)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        report_preview_readiness(backend, compose, preview)
+        raise
+
+
 def rehearse_supplier_quote(backend, ui, execution, compose, preview):
-    execution.run([*compose, "up", "--no-build", "-d", "preview-identity"], preview, timeout=180)
-    execution.run(["python3", "scripts/preview-identity.py", "configure"], preview, timeout=120)
+    start_quote_identity(backend, execution, compose, preview)
     config = json.loads((backend / "ui/public/demo-oidc.json").read_text())
     config["supplierQuoteDrafts"] = True
     (ui / "public/demo-oidc.json").write_text(json.dumps(config), encoding="utf-8")
@@ -250,7 +294,8 @@ def require_unused_project(backend, env):
             raise RuntimeError(f"Compose project {project} already has {listing[0]} resources")
 
 
-def rehearse(work, backend, ui, check_config, use_qualified_identity, supplier_quote):
+def rehearse(work, backend, ui, check_config, use_qualified_identity, supplier_quote,
+             identity_transition_only):
     sys.path.insert(0, str(backend / "tests/integration"))
     import execution_browser as execution
     from fixture_stock_broker import stock_credentials, stock_users
@@ -291,7 +336,15 @@ def rehearse(work, backend, ui, check_config, use_qualified_identity, supplier_q
             encoding="utf-8",
         )
     if supplier_quote:
-        quote_compose += ["-f", str(override)]
+        # The Preview realm has its own import and signing keys. Do not mount
+        # the execution realm's H2 store under it. The attached anonymous
+        # volume is removed by the existing project down --volumes.
+        storage = work / "quote-identity-storage.yaml"
+        storage.write_text(
+            "services:\n  preview-identity:\n    volumes:\n      - /opt/keycloak/data\n",
+            encoding="utf-8",
+        )
+        quote_compose += ["-f", str(override), "-f", str(storage)]
         execution.run([*quote_compose, "config", "--quiet"], preview, timeout=30)
     if check_config:
         return
@@ -300,16 +353,21 @@ def rehearse(work, backend, ui, check_config, use_qualified_identity, supplier_q
     def npm(*args, timeout):
         subprocess.run(["npm", *args], cwd=ui, env=env, check=True, timeout=timeout)
 
-    npm("ci", timeout=300)
-    npm("run", "typecheck:tests", timeout=90)
-    # Give slow APT mirrors a separate budget from the pinned browser download.
-    npm("exec", "--", "playwright", "install-deps", "chromium", timeout=600)
-    npm("exec", "--", "playwright", "install", "chromium", timeout=300)
+    if not identity_transition_only:
+        npm("ci", timeout=300)
+        npm("run", "typecheck:tests", timeout=90)
+        # Give slow APT mirrors a separate budget from the pinned browser download.
+        npm("exec", "--", "playwright", "install-deps", "chromium", timeout=600)
+        npm("exec", "--", "playwright", "install", "chromium", timeout=300)
     try:
         build = "--no-build" if use_qualified_identity else "--build"
         execution.run([*compose, "up", build, "-d", "preview-identity"], env, timeout=900)
         execution.run(["python3", "scripts/preview-identity.py", "configure-execution",
                        env["ERP4US_IDENTITY_DIR"]], env, timeout=120)
+        if identity_transition_only:
+            start_quote_identity(backend, execution, quote_compose, preview)
+            print("Execution and Preview OIDC readiness passed", flush=True)
+            return
         # The worker dependencies share the delivery image built by delivery-init.
         execution.run([*compose, "up", "--build", "-d", "master-data", "manufacturing",
                        "sales", "sales-relay", "inventory", "procurement", "delivery-init"],
@@ -349,14 +407,21 @@ def main():
     mode.add_argument("--qualified-identity", action="store_true", help="use the qualified identity digest")
     parser.add_argument("--supplier-quote", action="store_true",
                         help="also prove the synthetic WP1 quote flow at its exact owner revisions")
+    parser.add_argument("--identity-transition-only", action="store_true",
+                        help="exercise the two WP1 issuers without building owners or running the browser")
     args = parser.parse_args()
+    if args.identity_transition_only and not (args.supplier_quote and args.qualified_identity):
+        parser.error("--identity-transition-only requires --supplier-quote and --qualified-identity")
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     with TemporaryDirectory(prefix="erp4us-allocation-") as directory:
         work = Path(directory)
         backend = checkout(work, "erp4us", QUOTE_BACKEND if args.supplier_quote else BACKEND)
-        ui = checkout(work, "erp4us-ui", QUOTE_UI if args.supplier_quote else UI)
-        prepare_spec(ui, backend, args.supplier_quote)
-        rehearse(work, backend, ui, args.check_config, args.qualified_identity, args.supplier_quote)
+        ui = None
+        if not args.identity_transition_only:
+            ui = checkout(work, "erp4us-ui", QUOTE_UI if args.supplier_quote else UI)
+            prepare_spec(ui, backend, args.supplier_quote)
+        rehearse(work, backend, ui, args.check_config, args.qualified_identity, args.supplier_quote,
+                 args.identity_transition_only)
 
 
 if __name__ == "__main__":

@@ -268,7 +268,10 @@ def rehearse(work, ssh_directory, env):
     verify_ssh_fixture(work, env, ssh_commands)
     try:
         with measure_phase("cold-launcher-build-and-seed", work, docker_root):
-            start_preview(backend, env, inventory, cold=True, diagnose=True)
+            # Keep BuildKit vertices in the private launcher stream so a
+            # source failure can be attributed without retrying the build.
+            start_preview(backend, dict(env, BUILDKIT_PROGRESS="plain", COMPOSE_PROGRESS="plain"),
+                          inventory, cold=False, diagnose=True)
         smoke_ui(work, backend, ui, env, docker_root, inventory, ssh_commands)
     finally:
         if (backend / ".erp4us-preview/compose.env").is_file():
