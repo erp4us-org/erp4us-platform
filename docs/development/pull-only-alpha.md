@@ -303,29 +303,54 @@ On success, `alpha.installed.json` atomically records the base release,
 effective role references, override, candidate and approval hashes, and
 verified runtime identities. The updated service uses the private
 `alpha.override-<sha256>.json` snapshot; the original snapshot is kept for
-the other services and recovery. A further override on a committed
-override, dependency fan-out, and product-profile updates are unsupported.
+the other services and recovery.
+
+[Platform #101](https://github.com/erp4us-org/erp4us-platform/issues/101)
+allows two successful overrides of the **same fixture leaf role**. For the
+second operation, replace the candidate paths and digest in `fixture` and
+also supply the first committed candidate:
+
+```bash
+prior=(--prior-override first/manifest.json first/statement.json first/bundle)
+erpctl --root "$ROOT" alpha plan-component "${fixture[@]}" "${prior[@]}" --output json
+erpctl --root "$ROOT" alpha apply-component "${fixture[@]}" "${prior[@]}" \
+  --expected-plan-sha256 "$APPROVED_PLAN_SHA256" --output json
+```
+
+Keep the original base inputs and hash: each candidate must name that base
+in its signed compatibility declaration. The fixture commands independently
+reauthenticate the prior bundles against the pinned policy and match their
+exact role references to the private installed history and snapshots. They
+verify the current runtime before issuing or accepting an approval bound
+to that revision. Previously installed single-override state can be read
+with the same prior bundle inputs. After two successful updates, pass both
+`--prior-override` triples oldest first to plan or apply a no-op for the
+currently installed digest. Further changes, a return to the base through
+these commands, dependency fan-out, and product-profile updates are outside
+this bounded fixture workflow.
 
 Failed readiness triggers a verified rollback when the previous image and
 project still match. The `alpha_component_rolled_back` result means the
 operation failed and the prior digest is healthy again; replan before any
 retry. On an interruption or an uncertain result, preserve the journal,
-snapshots, candidate and base bundles, and the previous image. Keep other
+snapshots, candidate, base and prior bundles, and the previous image. Keep other
 Docker clients away from the project. Verify that the interrupted Compose
 invocation and its daemon work have stopped before explicit recovery:
 
 ```bash
-erpctl --root "$ROOT" alpha recover-component "${fixture[@]}" \
+erpctl --root "$ROOT" alpha recover-component "${fixture[@]}" "${prior[@]}" \
   --expected-plan-sha256 "$APPROVED_PLAN_SHA256" --output json
 ```
 
-Recovery reauthenticates the same approved operation and checks all
-unrelated services and project resources before it can restore the prior
-digest. It performs no pull and leaves the journal in place if project
-ownership, prior image or readiness cannot be verified. Resolve the cause
+Recovery takes the same prior-bundle arguments as the interrupted apply
+(an empty array for the first operation). It reauthenticates that operation
+and checks all unrelated services and project resources before it can restore
+the prior digest and its committed history. It performs no pull and leaves
+the journal in place if project ownership, prior image or readiness cannot
+be verified. Resolve the cause
 within the isolated fixture before retrying; do not remove the journal to
 clear the denial. The rehearsal checks reader HTTP content before and
-after a digest change and both recovery paths, alongside the unchanged API
+after two digest changes and both recovery paths, alongside the unchanged API
 and seed container IDs and the API's volume-backed HTTP response. The
 rehearsal alone tears down its disposable project with `down --volumes`.
 

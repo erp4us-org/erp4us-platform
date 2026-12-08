@@ -156,6 +156,9 @@ struct AlphaComponentInput {
     project: String,
     #[arg(long)]
     operator_config: Option<PathBuf>,
+    /// Signed bundles for committed overrides, oldest first (one triple per override).
+    #[arg(long, num_args = 3, value_names = ["MANIFEST", "SIGNATURE", "BUNDLE"])]
+    prior_override: Vec<PathBuf>,
 }
 
 #[derive(Args)]
@@ -181,19 +184,21 @@ struct ComponentInput {
 }
 
 impl ComponentInput {
-    fn verify(&self) -> Result<(VerifiedManifest, VerifiedManifest), CliError> {
-        let policy = self.candidate.policy()?;
+    fn verify(
+        &self,
+        policy: &TrustPolicy,
+    ) -> Result<(VerifiedManifest, VerifiedManifest), CliError> {
         Ok((
             read_verified(
                 &self.base_manifest,
                 &self.base_signature,
-                &policy,
+                policy,
                 Channel::Nightly,
             )?,
             read_verified(
                 &self.candidate.manifest,
                 &self.candidate.signature,
-                &policy,
+                policy,
                 Channel::Nightly,
             )?,
         ))
@@ -784,7 +789,7 @@ fn run(command: Command, output: Output, root: &std::path::Path) -> Result<(), C
                 },
         } => {
             let config = DeploymentConfig::load(root)?;
-            let (base, candidate) = input.verify()?;
+            let (base, candidate) = input.verify(&input.candidate.policy()?)?;
             let result = update::plan_component(
                 &config,
                 root,
@@ -1052,7 +1057,21 @@ fn run_alpha_component(
     if config.profile() != Profile::Development || config.channel() != Channel::Nightly {
         return Err(BaselineError::InvalidTarget.into());
     }
-    let (base, candidate) = input.component.verify()?;
+    let (prior_paths, remainder) = input.prior_override.as_chunks::<3>();
+    if !remainder.is_empty() || prior_paths.len() > component::MAX_OVERRIDES {
+        return Err(BaselineError::Conflict.into());
+    }
+    let policy = input.component.candidate.policy()?;
+    let (base, candidate) = input.component.verify(&policy)?;
+    let prior = prior_paths
+        .iter()
+        .map(|[manifest, signature, bundle]| {
+            Ok((
+                read_verified(manifest, signature, &policy, Channel::Nightly)?,
+                bundle.as_path(),
+            ))
+        })
+        .collect::<Result<Vec<_>, CliError>>()?;
     let result = component::execute(
         root,
         component::ComponentInputs {
@@ -1066,6 +1085,7 @@ fn run_alpha_component(
             candidate: &candidate,
             candidate_bundle: &input.component.bundle,
             selection: input.component.selection(),
+            prior: &prior,
         },
         action,
     )?;
