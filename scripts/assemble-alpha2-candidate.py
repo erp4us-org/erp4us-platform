@@ -2,33 +2,22 @@
 """Render the unsigned, pull-only alpha.2 operator review packet without Docker."""
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 import subprocess
 import sys
 
 from alpha_domain import CLIENT, REALM, configure_model, origins
+from alpha_product import alpha2_intake
 
 
 ROOT = Path(__file__).resolve().parents[1]
 ALPHA = ROOT / "infrastructure/alpha"
 
 
-def pinned_input(name, digest):
-    data = (ALPHA / name).read_bytes()
-    if hashlib.sha256(data).hexdigest() != digest:
-        raise ValueError(f"{name} does not match the alpha.2 intake pin")
-    return json.loads(data)
-
-
 def assemble():
-    intake = json.loads((ALPHA / "workspace-intake-110.json").read_bytes())
-    publications = pinned_input("product-intake-94.json", intake["publications_sha256"])
-    stores = pinned_input("restricted-development-alpha.json", intake["store_pins_sha256"])
+    intake, publications, stores = alpha2_intake()
     workspace = intake["workspace"]
-    if workspace["backend_revision"] != publications["backend"]["revision"]:
-        raise ValueError("Workspace and Backend source pins are incompatible")
 
     published = publications["published"]
     published["workspace-ui"] = workspace

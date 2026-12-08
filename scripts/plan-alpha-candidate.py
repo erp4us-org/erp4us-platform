@@ -13,7 +13,7 @@ import tempfile
 
 from alpha_domain import DOMAIN_ALPHA, DOMAIN_PRIVATE, DOMAIN_PROFILES, configure_model, edge_config
 from alpha_product import (BACKEND_ROLES, PRODUCT_ROLES, RESTRICTED_DEVELOPMENT_ALPHA,
-                           STATIC_INPUTS, STORE_ROLES)
+                           STATIC_INPUTS, STORE_ROLES, alpha2_intake)
 
 
 PROFILE = Path(__file__).resolve().parents[1] / "infrastructure/alpha/restricted-compose.json"
@@ -375,9 +375,16 @@ def domain_workspace(workspace, published, evidence):
 
 
 def restricted_plan(document, pin, evidence, erpctl, minimum_free_bytes, release,
-                    profile=RESTRICTED_DEVELOPMENT_ALPHA, *, propose_review=False):
+                    profile=RESTRICTED_DEVELOPMENT_ALPHA, *, propose_review=False, exact_alpha2=False):
     require(not propose_review or profile in DOMAIN_PROFILES, "review proposal is domain-only")
     review = restricted_review(document, pin, datetime.now(timezone.utc), profile)
+    if exact_alpha2:
+        require(profile == DOMAIN_PRIVATE, "exact alpha.2 requires the private profile")
+        intake, _, stores = alpha2_intake()
+        require(all(review[key] == intake[key] for key in ("origins", "workspace", "publications_sha256"))
+                and all(review["stores"][role][key] == stores["stores"][role][key]
+                        for role in STORE_ROLES for key in ("image", "config_digest")),
+                "private review does not match the exact alpha.2 intake")
     fields(release, "platform_version", "git_commit", "created_at", "database_schemas",
            "protocol_versions", "demo_dataset_version", "min_erpctl_version", "release_notes",
            "published_service_versions")
@@ -490,6 +497,8 @@ def main():
     parser.add_argument("--release", type=Path, help="release metadata for the selected rehearsal")
     parser.add_argument("--propose-domain-review", action="store_true",
                         help="render a review and its topology without producing a signable manifest")
+    parser.add_argument("--exact-alpha2", action="store_true",
+                        help="bind a private plan to the merged alpha.2 origins, evidence and image pins")
     parser.add_argument("--evidence-dir", type=Path, required=True)
     parser.add_argument("--erpctl", type=Path, required=True)
     parser.add_argument("--verifier", type=Path, help="independently trusted erpctl for product manifest validation")
@@ -502,12 +511,14 @@ def main():
                 "--release is specific to a rehearsal profile")
         require(not args.propose_domain_review or args.profile in DOMAIN_PROFILES,
                 "--propose-domain-review requires a domain profile")
+        require(not args.exact_alpha2 or args.profile == DOMAIN_PRIVATE,
+                "--exact-alpha2 requires --domain-alpha-private")
         review = read_document(args.review)
         if args.profile:
             release = json.loads(read_document(args.release), object_pairs_hook=unique_object)
             documents = restricted_plan(review, args.review_sha256, args.evidence_dir,
                                         args.erpctl, args.minimum_free_bytes, release, args.profile,
-                                        propose_review=args.propose_domain_review)
+                                        propose_review=args.propose_domain_review, exact_alpha2=args.exact_alpha2)
         else:
             documents = plan(review, args.review_sha256, args.evidence_dir,
                              args.erpctl, args.minimum_free_bytes)
