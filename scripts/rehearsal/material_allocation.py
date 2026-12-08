@@ -12,7 +12,7 @@ import sys
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-from qualified_identity import qualified_identity
+from qualified_identity import write_qualified_identity_override
 
 
 HERE = Path(__file__).resolve().parent
@@ -186,9 +186,8 @@ def rehearse(work, backend, ui, check_config, use_qualified_identity):
         return
 
     if use_qualified_identity:
-        image = qualified_identity(backend, env)
         override = work / "qualified-identity.yaml"
-        override.write_text(f"services:\n  preview-identity:\n    image: {image}\n    build: !reset null\n")
+        write_qualified_identity_override(backend, env, override)
         compose += ["-f", str(override)]
         execution.run([*compose, "config", "--quiet"], env, timeout=30)
 

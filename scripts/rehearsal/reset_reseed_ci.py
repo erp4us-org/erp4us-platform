@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 import time
 
 from material_allocation import checkout
+from qualified_identity import write_qualified_identity_override
 from reset_preflight import (
     BACKEND, DOCKER, LABEL, PROJECT, Inventory, Refused, clean_environment,
     compose_model, preflight,
@@ -67,12 +68,13 @@ def launcher_checkpoint(backend, env):
     return f"public OIDC metadata={oidc}; {summary}"
 
 
-def run_launcher(backend, env, action, *args, timeout):
+def run_launcher(backend, env, action, *args, timeout, launcher=None):
     # Launcher diagnostics may contain private fixture values.
+    launcher = launcher or f"scripts/demo-{action}.sh"
     error = RuntimeError
     try:
         result = subprocess.run(
-            ["sh", f"scripts/demo-{action}.sh", *args], cwd=backend, env=env, timeout=timeout,
+            ["sh", launcher, *args], cwd=backend, env=env, timeout=timeout,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
     except subprocess.TimeoutExpired:
@@ -85,7 +87,7 @@ def run_launcher(backend, env, action, *args, timeout):
         outcome = f"exit {result.returncode}"
         if result.returncode > 0:
             error = LauncherExit
-    message = f"Pinned demo-{action}.sh failed ({outcome}); {launcher_checkpoint(backend, env)}"
+    message = f"Pinned {Path(launcher).name} failed ({outcome}); {launcher_checkpoint(backend, env)}"
     print(message, flush=True)
     raise error(message)
 
@@ -126,10 +128,10 @@ def require_empty(inventory):
             "The Preview project already has a network")
 
 
-def start_preview(backend, env, inventory, *, cold):
+def start_preview(backend, env, inventory, *, cold, launcher=None):
     started = time.monotonic()
     try:
-        run_launcher(backend, env, "start", timeout=START_TIMEOUT)
+        run_launcher(backend, env, "start", timeout=START_TIMEOUT, launcher=launcher)
     except LauncherExit:
         if (not cold or time.monotonic() - started > EARLY_START_WINDOW
                 or (backend / "ui/public/demo-oidc.json").exists()):
@@ -140,16 +142,32 @@ def start_preview(backend, env, inventory, *, cold):
         require_empty(inventory)
         print("Retrying cold Preview start once on the verified empty fixture", flush=True)
         remaining = int(START_TIMEOUT - (time.monotonic() - started))
-        run_launcher(backend, env, "start", timeout=remaining)
+        run_launcher(backend, env, "start", timeout=remaining, launcher=launcher)
+
+
+def prepare_qualified_launcher(backend, env):
+    # Keep the original Compose files byte-identical for reset preflight and
+    # change only the identity startup in this disposable copy of the launcher.
+    source = (backend / "scripts/demo-start.sh").read_text(encoding="utf-8")
+    command = "\ncompose up --build -d preview-identity\n"
+    require(source.count(command) == 1, "Pinned launcher identity startup has changed")
+    override = ".platform-ci-qualified-identity.yaml"
+    write_qualified_identity_override(backend, env, backend / override)
+    launcher = "scripts/demo-start-qualified-ci.sh"
+    (backend / launcher).write_text(source.replace(
+        command, f"\ncompose -f {override} up --no-build -d preview-identity\n",
+    ), encoding="utf-8")
+    return launcher
 
 
 def rehearse(backend, env):
     inventory = Inventory(backend, env)
     require_empty(inventory)
     mongo_image = compose_model(backend, env)["services"]["mongo"]["image"]
+    launcher = prepare_qualified_launcher(backend, env)
     for cycle in (1, 2):
         start = time.monotonic()
-        start_preview(backend, env, inventory, cold=cycle == 1)
+        start_preview(backend, env, inventory, cold=cycle == 1, launcher=launcher)
         smoke(backend, env)
         preflight(backend, PROJECT, "default")
         require_denied(backend, PROJECT + "-wrong", "select project")

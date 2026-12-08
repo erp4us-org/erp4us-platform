@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts/rehearsal"))
 from reset_preflight import FILES, LABEL, PROJECT, Refused, preflight, verify
-from reset_reseed_ci import LauncherExit, run_launcher, start_preview
+from reset_reseed_ci import LauncherExit, prepare_qualified_launcher, run_launcher, start_preview
 
 
 class LauncherDiagnosticsTests(unittest.TestCase):
@@ -20,6 +20,32 @@ class LauncherDiagnosticsTests(unittest.TestCase):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.backend = Path(directory.name)
+
+    @patch("reset_reseed_ci.write_qualified_identity_override")
+    def test_qualified_launcher_changes_only_identity_start(self, override):
+        source = self.backend / "scripts/demo-start.sh"
+        source.parent.mkdir()
+        original = "#!/bin/sh\ncompose up --build -d preview-identity\ncompose up --build -d master-data\n"
+        source.write_text(original)
+
+        launcher = prepare_qualified_launcher(self.backend, {})
+
+        override.assert_called_once_with(self.backend, {}, self.backend / ".platform-ci-qualified-identity.yaml")
+        self.assertEqual(source.read_text(), original)
+        self.assertEqual((self.backend / launcher).read_text(),
+                         "#!/bin/sh\ncompose -f .platform-ci-qualified-identity.yaml up --no-build -d preview-identity\n"
+                         "compose up --build -d master-data\n")
+
+    @patch("reset_reseed_ci.write_qualified_identity_override")
+    def test_qualified_launcher_refuses_changed_identity_start(self, override):
+        source = self.backend / "scripts/demo-start.sh"
+        source.parent.mkdir()
+        source.write_text("#!/bin/sh\ncompose up -d preview-identity\n")
+
+        with self.assertRaisesRegex(RuntimeError, "Pinned launcher identity startup has changed"):
+            prepare_qualified_launcher(self.backend, {})
+
+        override.assert_not_called()
 
     def assert_failure_summary(self, expected, action="start", failure_type=LauncherExit):
         output = StringIO()

@@ -1,16 +1,24 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+erpctl=
+check_config=false
 case "$#:${1:-}" in
     0:) compose=(docker compose) ;;
+    2:--erpctl)
+        compose=(docker compose)
+        erpctl=$(realpath -e -- "$2")
+        test -f "$erpctl" && test -x "$erpctl" || exit 2
+        ;;
     1:--check-config)
+        check_config=true
         if command -v docker >/dev/null; then
             compose=(docker compose)
         else
             compose=(docker-compose)
         fi
         ;;
-    *) printf 'Usage: %s [--check-config]\n' "$0" >&2; exit 2 ;;
+    *) printf 'Usage: %s [--check-config | --erpctl PATH]\n' "$0" >&2; exit 2 ;;
 esac
 
 platform=$(cd -- "$(dirname -- "$0")/../.." && pwd)
@@ -56,7 +64,7 @@ unset COMPOSE_FILE COMPOSE_ENV_FILES COMPOSE_DISABLE_ENV_FILE COMPOSE_PROFILES \
 export DOCKER_HOST=unix:///var/run/docker.sock
 export DOCKER_CONFIG="$work/docker"
 mkdir -p "$DOCKER_CONFIG" "$backend" "$model"
-if (($# == 0)); then
+if ! "$check_config"; then
     docker compose version
     docker buildx version
 fi
@@ -143,7 +151,7 @@ for stage in base delivery manufacturing diagnostics sales confirmation inventor
         procurement)   "${compose[@]}" "${procurement[@]}" config --quiet ;;
     esac
 done
-if (($#)); then
+if "$check_config"; then
     exit 0
 fi
 
@@ -210,9 +218,12 @@ CI=1 ERP4US_REAL_OIDC_E2E=0 ERP4US_MANUAL_DRAFT_E2E=1 ERP4US_PLAYWRIGHT_FIXTURE_
 # Stop the earlier disposable stack before starting the CLI-owned projects.
 "${compose[@]}" --profile '*' "${procurement[@]}" -f compose.diagnostics.yaml down --volumes --remove-orphans
 stack_started=false
-(cd "$platform" && cargo build --locked -p erpctl)
+if [[ -z "$erpctl" ]]; then
+    (cd "$platform" && cargo build --locked -p erpctl)
+    erpctl="$platform/target/debug/erpctl"
+fi
 python3 "$platform/tests/integration/erpctl_install.py" \
-    --erpctl "$platform/target/debug/erpctl" \
+    --erpctl "$erpctl" \
     --master-data-image "$ERP4US_MASTER_DATA_IMAGE" \
     --identity-fixture "$integration/identity_fixture.py"
 
