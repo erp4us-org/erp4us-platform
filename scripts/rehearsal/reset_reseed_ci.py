@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Rehearse the upstream destructive reset on its own disposable hosted runner."""
 
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
 import time
 
 from material_allocation import checkout
+from qualified_identity import pull_qualified_identity
 from reset_preflight import (
     BACKEND, DOCKER, LABEL, PROJECT, Inventory, Refused, clean_environment,
     compose_model, preflight,
@@ -67,25 +69,51 @@ def launcher_checkpoint(backend, env):
     return f"public OIDC metadata={oidc}; {summary}"
 
 
-def run_launcher(backend, env, action, *args, timeout):
-    # Launcher diagnostics may contain private fixture values.
-    error = RuntimeError
-    try:
-        result = subprocess.run(
-            ["sh", f"scripts/demo-{action}.sh", *args], cwd=backend, env=env, timeout=timeout,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
-    except subprocess.TimeoutExpired:
-        outcome = f"timeout after {timeout}s"
-    except OSError:
-        outcome = "could not launch shell"
+def launcher_diagnostic(output):
+    # Inspect only the terminal output, and emit fixed labels rather than
+    # copying any substrings (including URLs and command arguments) to CI.
+    end = output.seek(0, os.SEEK_END)
+    output.seek(max(0, end - 32 * 1024))
+    tail = output.read(32 * 1024).lower()
+    if b"target preview-identity: failed to solve" in tail:
+        stage = "Preview identity image build failed"
+    elif b"failed to solve:" in tail:
+        stage = "Compose image build failed (target unavailable)"
+    elif b"local preview identity provider did not become ready" in tail:
+        stage = "Preview identity readiness failed"
     else:
-        if result.returncode == 0:
-            return
-        outcome = f"exit {result.returncode}"
-        if result.returncode > 0:
-            error = LauncherExit
-    message = f"Pinned demo-{action}.sh failed ({outcome}); {launcher_checkpoint(backend, env)}"
+        stage = "no recognized terminal diagnostic"
+    if re.search(rb"(?:returned error:|status code:?) 429\b", tail):
+        stage += "; HTTP 429 observed in launcher output"
+    return stage
+
+
+def run_launcher(backend, env, action, *args, timeout, launcher=None, diagnose=False):
+    launcher = launcher or f"scripts/demo-{action}.sh"
+    error = RuntimeError
+    diagnostic = ""
+    # The operator run can inspect a private temporary stream. Never keep
+    # raw output as a named log or artifact; other callers still discard it.
+    stderr = subprocess.STDOUT if diagnose else subprocess.DEVNULL
+    with (TemporaryFile() if diagnose else nullcontext(subprocess.DEVNULL)) as output:
+        try:
+            result = subprocess.run(
+                ["sh", launcher, *args], cwd=backend, env=env, timeout=timeout,
+                stdout=output, stderr=stderr,
+            )
+        except subprocess.TimeoutExpired:
+            outcome = f"timeout after {timeout}s"
+        except OSError:
+            outcome = "could not launch shell"
+        else:
+            if result.returncode == 0:
+                return
+            outcome = f"exit {result.returncode}"
+            if result.returncode > 0:
+                error = LauncherExit
+        if diagnose:
+            diagnostic = f"; {launcher_diagnostic(output)}"
+    message = f"Pinned {Path(launcher).name} failed ({outcome}){diagnostic}; {launcher_checkpoint(backend, env)}"
     print(message, flush=True)
     raise error(message)
 
@@ -126,10 +154,10 @@ def require_empty(inventory):
             "The Preview project already has a network")
 
 
-def start_preview(backend, env, inventory, *, cold):
+def start_preview(backend, env, inventory, *, cold, launcher=None):
     started = time.monotonic()
     try:
-        run_launcher(backend, env, "start", timeout=START_TIMEOUT)
+        run_launcher(backend, env, "start", timeout=START_TIMEOUT, launcher=launcher)
     except LauncherExit:
         if (not cold or time.monotonic() - started > EARLY_START_WINDOW
                 or (backend / "ui/public/demo-oidc.json").exists()):
@@ -140,16 +168,38 @@ def start_preview(backend, env, inventory, *, cold):
         require_empty(inventory)
         print("Retrying cold Preview start once on the verified empty fixture", flush=True)
         remaining = int(START_TIMEOUT - (time.monotonic() - started))
-        run_launcher(backend, env, "start", timeout=remaining)
+        run_launcher(backend, env, "start", timeout=remaining, launcher=launcher)
+
+
+def prepare_qualified_launcher(backend):
+    # Preflight requires the exact pinned file list in every container's Compose labels.
+    source = (backend / "scripts/demo-start.sh").read_text(encoding="utf-8")
+    command = "\ncompose up --build -d preview-identity\n"
+    require(source.count(command) == 1, "Pinned launcher identity startup has changed")
+    launcher = "scripts/demo-start-qualified-ci.sh"
+    (backend / launcher).write_text(source.replace(
+        command, "\ncompose up --no-build --pull never -d preview-identity\n",
+    ), encoding="utf-8")
+    return launcher
 
 
 def rehearse(backend, env):
     inventory = Inventory(backend, env)
     require_empty(inventory)
-    mongo_image = compose_model(backend, env)["services"]["mongo"]["image"]
+    services = compose_model(backend, env)["services"]
+    mongo_image = services["mongo"]["image"]
+    launcher = prepare_qualified_launcher(backend)
+    image = pull_qualified_identity(backend, env)
+    identity_id = inventory.docker("image", "inspect", "--format", "{{.Id}}", image).strip()
+    # This tag is local to the dedicated hosted runner. Keep the pinned Compose model
+    # and check the actual container image ID after each startup.
+    inventory.docker("image", "tag", identity_id, services["preview-identity"]["image"])
     for cycle in (1, 2):
         start = time.monotonic()
-        start_preview(backend, env, inventory, cold=cycle == 1)
+        start_preview(backend, env, inventory, cold=cycle == 1, launcher=launcher)
+        actual_id = inventory.docker("container", "inspect", "--format", "{{.Image}}",
+                                     f"{PROJECT}-preview-identity-1").strip()
+        require(actual_id == identity_id, "Preview identity container did not use the qualified image")
         smoke(backend, env)
         preflight(backend, PROJECT, "default")
         require_denied(backend, PROJECT + "-wrong", "select project")

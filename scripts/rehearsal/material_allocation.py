@@ -12,6 +12,8 @@ import sys
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
+from qualified_identity import write_qualified_identity_override
+
 
 HERE = Path(__file__).resolve().parent
 SCENARIO = json.loads((HERE / "scenario-v1.json").read_text(encoding="utf-8"))
@@ -165,7 +167,7 @@ def execution_environment(work, backend, execution, stock_credentials, stock_use
     return env
 
 
-def rehearse(work, backend, ui, check_config):
+def rehearse(work, backend, ui, check_config, use_qualified_identity):
     sys.path.insert(0, str(backend / "tests/integration"))
     import execution_browser as execution
     from fixture_stock_broker import stock_credentials, stock_users
@@ -183,14 +185,23 @@ def rehearse(work, backend, ui, check_config):
     if check_config:
         return
 
+    if use_qualified_identity:
+        override = work / "qualified-identity.yaml"
+        write_qualified_identity_override(backend, env, override)
+        compose += ["-f", str(override)]
+        execution.run([*compose, "config", "--quiet"], env, timeout=30)
+
     def npm(*args, timeout):
         subprocess.run(["npm", *args], cwd=ui, env=env, check=True, timeout=timeout)
 
     npm("ci", timeout=300)
     npm("run", "typecheck:tests", timeout=90)
-    npm("exec", "--", "playwright", "install", "--with-deps", "chromium", timeout=300)
+    # Give slow APT mirrors a separate budget from the pinned browser download.
+    npm("exec", "--", "playwright", "install-deps", "chromium", timeout=600)
+    npm("exec", "--", "playwright", "install", "chromium", timeout=300)
     try:
-        execution.run([*compose, "up", "--build", "-d", "preview-identity"], env, timeout=900)
+        build = "--no-build" if use_qualified_identity else "--build"
+        execution.run([*compose, "up", build, "-d", "preview-identity"], env, timeout=900)
         execution.run(["python3", "scripts/preview-identity.py", "configure-execution",
                        env["ERP4US_IDENTITY_DIR"]], env, timeout=120)
         # The worker dependencies share the delivery image built by delivery-init.
@@ -225,7 +236,9 @@ def rehearse(work, backend, ui, check_config):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check-config", action="store_true", help="render the pinned Compose model only")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check-config", action="store_true", help="render the pinned Compose model only")
+    mode.add_argument("--qualified-identity", action="store_true", help="use the qualified identity digest")
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     with TemporaryDirectory(prefix="erp4us-allocation-") as directory:
@@ -233,7 +246,7 @@ def main():
         backend = checkout(work, "erp4us", BACKEND)
         ui = checkout(work, "erp4us-ui", UI)
         prepare_spec(ui)
-        rehearse(work, backend, ui, args.check_config)
+        rehearse(work, backend, ui, args.check_config, args.qualified_identity)
 
 
 if __name__ == "__main__":

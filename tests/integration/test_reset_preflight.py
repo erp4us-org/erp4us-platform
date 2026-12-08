@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts/rehearsal"))
 from reset_preflight import FILES, LABEL, PROJECT, Refused, preflight, verify
-from reset_reseed_ci import LauncherExit, run_launcher, start_preview
+from reset_reseed_ci import LauncherExit, prepare_qualified_launcher, run_launcher, start_preview
 
 
 class LauncherDiagnosticsTests(unittest.TestCase):
@@ -20,6 +20,27 @@ class LauncherDiagnosticsTests(unittest.TestCase):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.backend = Path(directory.name)
+
+    def test_qualified_launcher_changes_only_identity_start(self):
+        source = self.backend / "scripts/demo-start.sh"
+        source.parent.mkdir()
+        original = "#!/bin/sh\ncompose up --build -d preview-identity\ncompose up --build -d master-data\n"
+        source.write_text(original)
+
+        launcher = prepare_qualified_launcher(self.backend)
+
+        self.assertEqual(source.read_text(), original)
+        self.assertEqual((self.backend / launcher).read_text(),
+                         "#!/bin/sh\ncompose up --no-build --pull never -d preview-identity\n"
+                         "compose up --build -d master-data\n")
+
+    def test_qualified_launcher_refuses_changed_identity_start(self):
+        source = self.backend / "scripts/demo-start.sh"
+        source.parent.mkdir()
+        source.write_text("#!/bin/sh\ncompose up -d preview-identity\n")
+
+        with self.assertRaisesRegex(RuntimeError, "Pinned launcher identity startup has changed"):
+            prepare_qualified_launcher(self.backend)
 
     def assert_failure_summary(self, expected, action="start", failure_type=LauncherExit):
         output = StringIO()
@@ -241,6 +262,11 @@ class ResetPreflightTests(unittest.TestCase):
     def test_denies_same_project_from_another_checkout(self):
         self.containers["mongo"][1] = "/another/checkout"
         with self.assertRaisesRegex(Refused, "another checkout"):
+            self.verify()
+
+    def test_denies_identity_started_with_extra_compose_overlay(self):
+        self.containers["preview-identity"][2] += f",{self.backend}/extra.yaml"
+        with self.assertRaisesRegex(Refused, "overlay set"):
             self.verify()
 
     def test_denies_changed_store_and_unrecognized_mongo_volume(self):

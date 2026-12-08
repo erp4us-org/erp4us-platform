@@ -114,18 +114,98 @@ lane does not qualify published artifacts, production trust or OIDC sign-in.
 ## Preview identity source and artifact checks
 
 [Backend #279](https://github.com/erp4us-org/erp4us/pull/279) separates the
-development recipe from the publisher inputs. The three OIDC source lanes
-(`material-allocation`, `reset-reseed`, `operator-entry`) use the Backend
-Preview Compose overlay, which selects `infrastructure/preview-identity-dev/Dockerfile`
-with `infrastructure/preview-identity` as its build context. The first lane
-builds the overlay directly; the other two use `scripts/demo-start.sh`.
-The development recipe retains bounded Maven download retries, an archive
-fallback on transport failure and SHA-512 verification before extraction.
+development recipe from the publisher inputs. Hosted `material-allocation`
+and `reset-reseed` verify the publisher input blobs using the exact Backend
+checkout's `identity-image-pin.py`, then anonymously pull its qualified
+Linux amd64 digest from [the Backend publisher][keycloak-publisher]. Material
+allocation uses a Compose override to remove the identity build and run the
+digest with `pull_policy: never`. Reset/reseed gives the pulled image the
+pinned Compose service's local tag on its dedicated runner. A temporary copy
+of `demo-start.sh` starts identity without building or pulling, preserving the
+exact Compose file list in the container's ownership labels. Both cycles
+check the running identity image ID against the pulled digest's local image
+ID and run the byte-pinned ownership preflight and upstream reset command.
+An input mismatch, failed pull or wrong platform fails the job.
 
-The existing Backend artifact gate still selects the recorded registry digest
-only when the publisher inputs match the recorded source. It verifies
-attestation and scans the exact image; the development recipe does not share
-that attestation. These Platform source lanes do not replace the artifact gate.
+`operator-entry` keeps the ordinary cold source launcher because it measures
+that operator journey, including build and seed. Local material allocation
+also defaults to the development recipe. This preserves source evidence for
+that recipe, including its bounded Maven transport fallback and checksum
+verification. Backend's separate provenance and scan gates still qualify the
+published bytes. The theme rehearsal still builds its own changed theme inputs.
+On launcher failure, operator entry reports the recognized failure stage and
+whether an HTTP 429 was observed in the last 32 KiB of output, using fixed
+labels. Raw output is discarded. An observed status alone does not establish
+why the launcher exited.
+
+## Build reuse and baseline
+
+The PR workflow builds locked `erpctl` once for `rehearsal` and `alpha-bundle`.
+Both test the same GitHub merge commit and download by artifact ID from the
+successful producer in their own workflow run. Actions checks the artifact
+digest; consumers check the recorded source against their checkout and the
+tested SHA before execution. A missing or failed producer fails the required
+`rehearsal` check. The seven-day artifact is disposable test evidence. Local
+`runtime.sh` still builds its own CLI by default.
+
+The successful [#111 baseline][baseline] used the same Backend and UI pins.
+Job durations omit time before runner start:
+
+| Job | Baseline | Build work |
+| --- | ---: | --- |
+| `rehearsal` | 26:35 | Seven default owner images; reused Master Data for signed install; built `erpctl` |
+| `material-allocation` | 26:05 | Keycloak and six owner images; Inventory, Sales and Manufacturing have proof-only build args |
+| `reset-reseed` | 26:24 | Default owner and identity builds on a separate runner; 1,491 s first cycle, 58 s second cycle including warm build |
+| `operator-entry` | 20:12 | Default owner and identity builds on a separate runner; cold launcher build and seed took 1,121.6 s |
+| `alpha-bundle` | 11:23 | `erpctl` build step took 22 s; separate Registry owner build and intentionally distinct signed OCI fixtures |
+
+This removes two independent cold Keycloak builds and one `erpctl` build per
+PR. The baseline [allocation log][allocation-baseline] spent 229.5 s from
+BuildKit start to Keycloak image completion, including 188.2 s in its Maven
+build step. The [rehearsal log][runtime-baseline] reported 11.86 s in Cargo for
+its separate CLI build. These are measurements of work removed, before pull,
+artifact transfer and runner scheduling overhead; they are not a measured
+change in PR wall time. Compare the candidate jobs on the same pins and sum
+job durations separately from elapsed time. The pull helper reports its own
+duration, including the architecture check.
+
+In the [#112 candidate run][candidate], material allocation took 19:32
+(6:33 less) and reset/reseed took 22:23 (4:01 less), with both reset cycles
+passing. Alpha bundle took 10:59, the shared CLI producer took 0:32, and
+rehearsal took 31:33. The sum for these successful jobs fell from 90:27 to
+84:59 (5:28 less in this sample). Operator entry failed during its cold
+source launch, so the comparison excludes that job and does not establish
+an end-to-end speedup or a saving attributable to sharing the CLI alone.
+
+Owner images still build from the exact selected source. Alpha.2's Backend
+candidate uses a different revision; the material-allocation proof builds
+also have a different feature set from the default services. The same default
+owner builds repeat across runners. Sharing those large outputs would put
+image production and transfer ahead of the parallel assertions; this change
+does not add that dependency or a cross-PR cache. The existing per-runner
+BuildKit cache still serves the second reset/reseed cycle.
+
+To roll back, revert the #112 commits together to restore the three identity
+source builds and independent CLI builds. The source and release pins remain
+unchanged.
+
+### WP5 reference flow
+
+Extend `runtime.sh` after the existing Sales-to-Inventory proof, using its
+isolated ports, issuer and owner stack. Add the public-API scenario in
+`tests/integration/` and register its actual stages in `scenario-v1.json`
+when the pinned owner contracts support quotation, partial shipment,
+backorder and cancellation. Run the same flow with distinct synthetic
+tenant/organization grants for NovaMotion and the non-NovaMotion company,
+and verify owner readback and cross-company denial. The current assertions
+do not establish WP5 acceptance ([erp4us#345][wp5]).
+
+[keycloak-publisher]: https://github.com/erp4us-org/erp4us/actions/runs/47141478750
+[baseline]: https://github.com/erp4us-org/erp4us-platform/actions/runs/48056364106
+[allocation-baseline]: https://github.com/erp4us-org/erp4us-platform/actions/runs/48056364106/job/147442950313
+[runtime-baseline]: https://github.com/erp4us-org/erp4us-platform/actions/runs/48056364106/job/147442950417
+[candidate]: https://github.com/erp4us-org/erp4us-platform/actions/runs/48084165299
+[wp5]: https://github.com/erp4us-org/erp4us/issues/345
 
 ## Current material allocation source rehearsal
 
