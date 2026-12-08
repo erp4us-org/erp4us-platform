@@ -275,6 +275,9 @@ On a disposable Linux host with local Docker, Buildx, Compose v2, Node
 python3 scripts/rehearsal/material_allocation.py
 ```
 
+The script uses a fresh project name unless `COMPOSE_PROJECT_NAME` is set;
+an explicitly selected project must have no existing resources.
+
 The `material-allocation` job in the existing **Pinned runtime rehearsal**
 workflow runs the opt-in WP1 profile on a separate GitHub-hosted runner.
 Without that flag the script shares the Backend and UI pins with the

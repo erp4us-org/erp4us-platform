@@ -136,13 +136,16 @@ def execution_environment(work, backend, execution, stock_credentials, stock_use
     env = {name: value for name, value in os.environ.items()
            if not name.startswith(("DEV_", "COMPOSE_", "ERP4US_", "DOCKER_", "BUILDX_"))}
     project = os.environ.get("COMPOSE_PROJECT_NAME") or f"erp4us-allocation-{uuid4().hex[:12]}"
+    docker_host = os.environ.get("DOCKER_HOST") or "unix:///var/run/docker.sock"
+    if not docker_host.startswith("unix:///"):
+        raise RuntimeError("The rehearsal needs a disposable daemon on a local Unix socket")
     identity = work / "identity"
     env.update(execution.PORTS)
     env.update(
         CI="1",
         COMPOSE_PROJECT_NAME=project,
         COMPOSE_PARALLEL_LIMIT="1",
-        DOCKER_HOST=os.environ.get("DOCKER_HOST", "unix:///var/run/docker.sock"),
+        DOCKER_HOST=docker_host,
         DOCKER_CONFIG=str(work / "docker"),
         NPM_CONFIG_CACHE=str(work / "npm-cache"),
         NPM_CONFIG_USERCONFIG=os.devnull,
@@ -231,6 +234,22 @@ def rehearse_supplier_quote(backend, ui, execution, compose, preview):
     )
 
 
+def require_unused_project(backend, env):
+    # Cleanup removes the project's volumes and local source images.
+    project = env["COMPOSE_PROJECT_NAME"]
+    label = f"label=com.docker.compose.project={project}"
+    listings = (
+        ("container", "ls", "--all", "--filter", label),
+        ("network", "ls", "--filter", label),
+        ("volume", "ls", "--filter", label),
+        ("image", "ls", "--filter", f"reference={project}-*"),
+    )
+    for listing in listings:
+        if subprocess.check_output(["docker", *listing, "--quiet"], cwd=backend,
+                                   env=env, text=True, timeout=30).strip():
+            raise RuntimeError(f"Compose project {project} already has {listing[0]} resources")
+
+
 def rehearse(work, backend, ui, check_config, use_qualified_identity, supplier_quote):
     sys.path.insert(0, str(backend / "tests/integration"))
     import execution_browser as execution
@@ -276,6 +295,7 @@ def rehearse(work, backend, ui, check_config, use_qualified_identity, supplier_q
         execution.run([*quote_compose, "config", "--quiet"], preview, timeout=30)
     if check_config:
         return
+    require_unused_project(backend, env)
 
     def npm(*args, timeout):
         subprocess.run(["npm", *args], cwd=ui, env=env, check=True, timeout=timeout)
