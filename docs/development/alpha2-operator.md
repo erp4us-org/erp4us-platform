@@ -50,11 +50,16 @@ Expected output for the merged candidate, independently
 [verified on #105](https://github.com/erp4us-org/erp4us-platform/issues/105#issuecomment-7518618675)
 at `07d771f673fc7f6eccd2c2478db603074c4ac114`:
 
-```text
+Run the comparison in the packet directory before using it as the reference:
+
+```bash
+(cd "$WORK/candidate" && sha256sum -c <<'HASHES'
 71fafb1321b2831f5ab44ec7981f7aa4e0ee26666c629ca329eca8afeebbed74  compose.json
 d730c550630513fed8eb59a2b5a3ad79e4b969d65d02b10fe7ba5023e97b4a3f  inventory.json
 c0dd59f206b707ff0bbd74cbbf052a25d000d0b769188b0f5d1f604bbcb55e65  demo-oidc.json
 dd6cb4eb3a340e838f45147d02e1d66f4275fe5bf8554fbdea8cf23afc07c1d9  edge.conf
+HASHES
+)
 ```
 
 `inventory.json` has the full image and config digests and static input
@@ -152,7 +157,9 @@ the operator's trusted channel.
 2. **Install:** Verify the manifest hash matches the independently
    approved hash and follow
    [private install and status](domain-alpha.md#private-install-status-stop-and-start)
-   with the same project/daemon throughout. Provide TLS files covering
+   with the same project/daemon throughout. On the VPS `WORK` is a new
+   absolute path for the installation, distinct from the staged bundle
+   and the review workstation's `WORK`. Provide TLS files covering
    `demo.erp4us.cloud` and `auth.erp4us.cloud`; preserve the new work
    directory on protected storage. The existing installer verifies
    scope, trust, and evidence before startup, pulls by digest and checks
