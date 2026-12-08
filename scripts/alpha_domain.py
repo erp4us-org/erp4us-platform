@@ -60,7 +60,7 @@ def configure_model(model, domain):
 def public_workspace_locations():
     return r"""        location = /v1/articles:register {
             if ($request_method != POST) { return 405; }
-            if ($http_content_type !~* "^application/json(\s*;|$)") { return 415; }
+            if ($http_content_type !~* "^application/json([ ]*;|$)") { return 415; }
             client_max_body_size 8k;
             limit_req zone=public_requests burst=30 nodelay;
             limit_req zone=public_article_writes burst=1 nodelay;
@@ -106,6 +106,7 @@ def edge_config(domain, *, public_synthetic=False):
     limit_req_status 429;
     limit_conn_status 429;
     client_max_body_size 16k;
+    client_body_buffer_size 16k;
     client_header_timeout 10s;
     client_body_timeout 10s;
     send_timeout 15s;
@@ -123,6 +124,9 @@ def edge_config(domain, *, public_synthetic=False):
         proxy_set_header X-Forwarded-Port "";
         proxy_set_header X-Forwarded-Proto "";
         proxy_set_header X-Real-IP "";
+        proxy_set_header X-HTTP-Method-Override "";
+        proxy_set_header X-Method-Override "";
+        proxy_set_header X-HTTP-Method "";
 """
         workspace_locations = (f"        proxy_set_header Host {workspace};\n"
                                "        set $ui http://workspace-ui:8080;\n"

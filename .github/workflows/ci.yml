@@ -65,6 +65,11 @@ jobs:
           python3 -B -m unittest discover -s tests/integration -p test_restricted_alpha_planner.py
           bash -n scripts/restricted-alpha-host.sh
           node --check scripts/domain-alpha-browser.cjs
+      - name: Rehearse public demo edge, limits and retained fixture data
+        env:
+          TMPDIR: ${{ runner.temp }}
+          COMPOSE_PROJECT_NAME: public-demo-${{ github.run_id }}-${{ github.run_attempt }}
+        run: bash tests/integration/public_demo_fixture.sh
       - name: Validate isolated MongoDB candidate fixture syntax
         env:
           MONGO_CANDIDATE_IMAGE: mongo-candidate:syntax
