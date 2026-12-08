@@ -1,10 +1,19 @@
-# Alpha.2 HTTPS Workspace candidate — operator handoff
+# Alpha.2 HTTPS Workspace candidate — restricted VPS operator handoff
 
 Platform [#110](https://github.com/erp4us-org/erp4us-platform/issues/110) assembles the
 pull-only Linux amd64 candidate for `https://demo.erp4us.cloud` and
 `https://auth.erp4us.cloud`. This is a clean-install, synthetic-only review
 packet. Keep external routers disabled pending the separate public-exposure
-decision in the [Alpha stage policy](https://github.com/erp4us-org/erp4us/blob/ebc07d9095b8dfde573f9ab65d3f741ec10cb0a3/docs/engineering/release-stages.md).
+decision in the [Alpha stage policy](https://github.com/erp4us-org/erp4us/blob/7e7a9087/docs/engineering/release-stages.md).
+
+For [#114](https://github.com/erp4us-org/erp4us-platform/issues/114), use
+the existing `domain-alpha-private` profile on an operator-approved,
+dedicated Linux amd64 VPS. Keep both public routers disabled and admit
+only authorized testers through authenticated private access. The actual
+VPS can supply restricted acceptance evidence; an additional KVM
+rehearsal needs a concrete risk that the actual host and existing
+evidence do not cover. The standalone isolated rehearsal retains its own
+isolation requirements.
 
 ## What to review
 
@@ -35,6 +44,17 @@ WORK=$(mktemp -d "$TMPDIR/alpha2.XXXXXXXX")
 git rev-parse HEAD
 python3 -B scripts/assemble-alpha2-candidate.py --out "$WORK/candidate"
 (cd "$WORK/candidate" && sha256sum compose.json inventory.json demo-oidc.json edge.conf)
+```
+
+Expected output for the merged candidate, independently
+[verified on #105](https://github.com/erp4us-org/erp4us-platform/issues/105)
+at `07d771f673fc7f6eccd2c2478db603074c4ac114`:
+
+```text
+71fafb1321b2831f5ab44ec7981f7aa4e0ee26666c629ca329eca8afeebbed74  compose.json
+d730c550630513fed8eb59a2b5a3ad79e4b969d65d02b10fe7ba5023e97b4a3f  inventory.json
+c0dd59f206b707ff0bbd74cbbf052a25d000d0b769188b0f5d1f604bbcb55e65  demo-oidc.json
+dd6cb4eb3a340e838f45147d02e1d66f4275fe5bf8554fbdea8cf23afc07c1d9  edge.conf
 ```
 
 `inventory.json` has the full image and config digests and static input
