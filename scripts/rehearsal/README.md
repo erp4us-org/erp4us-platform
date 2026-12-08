@@ -135,7 +135,10 @@ verification. Backend's separate provenance and scan gates still qualify the
 published bytes. The theme rehearsal still builds its own changed theme inputs.
 On launcher failure, operator entry reports the recognized failure stage and
 whether an HTTP 429 was observed in the last 32 KiB of output, using fixed
-labels. Raw output is discarded. An observed status alone does not establish
+labels. Raw output is discarded. An early build failure with HTTP 429 permits
+one retry within the original startup budget, only before public OIDC metadata
+exists and after verifying the fixture is still empty. The cold-start timing
+includes both attempts if retried. An observed status alone does not establish
 why the launcher exited.
 
 ## Build reuse and baseline

@@ -30,6 +30,10 @@ class LauncherExit(RuntimeError):
     """The pinned launcher ran and exited with a nonzero status."""
 
 
+class LauncherBuildRateLimited(LauncherExit):
+    """The launcher reported both a build failure and HTTP 429."""
+
+
 def require(condition, message):
     if not condition:
         raise RuntimeError(message)
@@ -75,17 +79,20 @@ def launcher_diagnostic(output):
     end = output.seek(0, os.SEEK_END)
     output.seek(max(0, end - 32 * 1024))
     tail = output.read(32 * 1024).lower()
-    if b"target preview-identity: failed to solve" in tail:
+    identity_build_failed = b"target preview-identity: failed to solve" in tail
+    build_failed = identity_build_failed or b"failed to solve:" in tail
+    if identity_build_failed:
         stage = "Preview identity image build failed"
-    elif b"failed to solve:" in tail:
+    elif build_failed:
         stage = "Compose image build failed (target unavailable)"
     elif b"local preview identity provider did not become ready" in tail:
         stage = "Preview identity readiness failed"
     else:
         stage = "no recognized terminal diagnostic"
-    if re.search(rb"(?:returned error:|status code:?) 429\b", tail):
+    rate_limited = re.search(rb"(?:returned error:|status code:?) 429\b", tail) is not None
+    if rate_limited:
         stage += "; HTTP 429 observed in launcher output"
-    return stage
+    return stage, build_failed and rate_limited
 
 
 def run_launcher(backend, env, action, *args, timeout, launcher=None, diagnose=False):
@@ -112,7 +119,10 @@ def run_launcher(backend, env, action, *args, timeout, launcher=None, diagnose=F
             if result.returncode > 0:
                 error = LauncherExit
         if diagnose:
-            diagnostic = f"; {launcher_diagnostic(output)}"
+            stage, build_rate_limit = launcher_diagnostic(output)
+            diagnostic = f"; {stage}"
+            if error is LauncherExit and build_rate_limit:
+                error = LauncherBuildRateLimited
     message = f"Pinned {Path(launcher).name} failed ({outcome}){diagnostic}; {launcher_checkpoint(backend, env)}"
     print(message, flush=True)
     raise error(message)
@@ -154,12 +164,13 @@ def require_empty(inventory):
             "The Preview project already has a network")
 
 
-def start_preview(backend, env, inventory, *, cold, launcher=None):
+def start_preview(backend, env, inventory, *, cold, launcher=None, diagnose=False):
     started = time.monotonic()
     try:
-        run_launcher(backend, env, "start", timeout=START_TIMEOUT, launcher=launcher)
-    except LauncherExit:
-        if (not cold or time.monotonic() - started > EARLY_START_WINDOW
+        run_launcher(backend, env, "start", timeout=START_TIMEOUT, launcher=launcher, diagnose=diagnose)
+    except LauncherExit as failure:
+        if (not cold or (diagnose and not isinstance(failure, LauncherBuildRateLimited))
+                or time.monotonic() - started > EARLY_START_WINDOW
                 or (backend / "ui/public/demo-oidc.json").exists()):
             raise
         # A cold source build can fail before Compose creates any resources.
@@ -168,7 +179,7 @@ def start_preview(backend, env, inventory, *, cold, launcher=None):
         require_empty(inventory)
         print("Retrying cold Preview start once on the verified empty fixture", flush=True)
         remaining = int(START_TIMEOUT - (time.monotonic() - started))
-        run_launcher(backend, env, "start", timeout=remaining, launcher=launcher)
+        run_launcher(backend, env, "start", timeout=remaining, launcher=launcher, diagnose=diagnose)
 
 
 def prepare_qualified_launcher(backend):
