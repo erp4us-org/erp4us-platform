@@ -1,0 +1,60 @@
+x-fixture: &fixture
+  image: docker.io/library/python:3.13-slim-bookworm@sha256:1284ed9f6807edb3fb05db99bce501971395b964ea445bc6d19d4eb5712ffeb6
+  platform: linux/amd64
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  stop_grace_period: 1s
+
+services:
+  stage:
+    <<: *fixture
+    profiles: [stage]
+    network_mode: none
+    command: ["tar", "--no-same-owner", "-xf", "-", "-C", "/"]
+    volumes:
+      - fixtures:/fixture
+      - tls:/etc/erp4us/edge
+  probe:
+    <<: *fixture
+    command: ["sleep", "180"]
+    volumes:
+      - fixtures:/fixture:ro
+  workspace-ui:
+    <<: *fixture
+    command: ["python", "/fixture/public_demo_probe.py", "workspace"]
+    volumes:
+      - fixtures:/fixture:ro
+      - article-data:/data
+  preview-identity:
+    <<: *fixture
+    command: ["python", "/fixture/public_demo_probe.py", "identity"]
+    volumes:
+      - fixtures:/fixture:ro
+      - tls:/etc/erp4us/edge:ro
+  domain-edge:
+    # Test the generated configuration before the Workspace runtime pin lands.
+    image: docker.io/library/nginx@sha256:0616b208d25086f7a903e993626c56193787307fec4423bf7d3ce77194d2b1c5
+    platform: linux/amd64
+    user: "101:101"
+    entrypoint: ["nginx"]
+    command: ["-g", "daemon off;", "-c", "/etc/erp4us/edge/nginx.conf"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 1s
+    tmpfs: ["/tmp:uid=101,gid=101,mode=0700,size=1m"]
+    volumes:
+      - tls:/etc/erp4us/edge:ro
+    networks:
+      default:
+        aliases: [workspace.example.test, identity.example.test]
+
+networks:
+  default:
+    internal: true
+
+volumes:
+  fixtures:
+  tls:
+  article-data:

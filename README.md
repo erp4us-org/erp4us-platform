@@ -26,6 +26,7 @@ The [signed rehearsal merged in PR #10](https://github.com/erp4us-org/erp4us-pla
 
 See the [pull-only development alpha qualification](docs/development/pull-only-alpha.md) for producer handoffs, the candidate contract and the clean-host and upgrade acceptance checks.
 See the [configurable domain alpha](docs/development/domain-alpha.md) for the draft HTTPS installation, the Workspace `demo-oidc.json` contract and the separate isolated and private review scopes.
+The [public synthetic demo preparation](docs/development/public-synthetic-demo.md) provides the bounded ingress candidate, isolated checks and operator acceptance contract.
 
 The [Platform #11 runtime rehearsal](https://github.com/erp4us-org/erp4us-platform/actions/runs/47418376464) passed at `d12c726eaa52a227258f5f5d4cefbfff2a7a656e`, against backend `1c05ca999d63525412cbae7235f829e21c14c5ac` and UI `ca21e197a13809173344dc2e898d57275990e5b6`. It exercises the opt-in observer, scoped diagnostic API and live browser grant/redaction checks with synthetic data. Platform main [CI](https://github.com/erp4us-org/erp4us-platform/actions/runs/47428135135) passed after the merge; the runtime rehearsal remains PR-only. See the [cutover checklist](docs/migration/cutover-checklist.md) for the owner handoff and retained paths.
 

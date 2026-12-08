@@ -1,7 +1,9 @@
 // Standalone probe, run as the unprivileged user in the disconnected probe namespace.
 const { readFileSync, writeFileSync } = require('node:fs');
 const { randomUUID } = require('node:crypto');
-const [playwright, workspace, identity, credentials, record, mode] = process.argv.slice(2);
+const { isIPv4 } = require('node:net');
+const [playwright, workspace, identity, credentials, record, mode, publicFixtureAddress] =
+  process.argv.slice(2);
 const { chromium, expect } = require(playwright);
 
 const issuer = `${identity}/realms/erp4us-preview`;
@@ -21,8 +23,13 @@ const actors = {
 
 let step = 'browser startup and TLS';
 async function probe() {
+  const names = [workspace, identity].map((origin) => new URL(origin).hostname);
+  if (publicFixtureAddress !== undefined &&
+      (!isIPv4(publicFixtureAddress) || !names.every((name) => name.endsWith('.test')))) {
+    throw new Error('Public ingress probe requires an isolated IPv4 front door and .test origins');
+  }
   const passwords = JSON.parse(readFileSync(credentials, 'utf8'));
-  const hosts = [workspace, identity].map((origin) => `MAP ${new URL(origin).hostname} 127.0.0.1`);
+  const hosts = names.map((name) => `MAP ${name} ${publicFixtureAddress || '127.0.0.1'}`);
   const browser = await chromium.launch({
     args: ['--no-proxy-server', `--host-resolver-rules=${hosts.join(',')}`],
   });
@@ -131,6 +138,12 @@ async function probe() {
     const article = detail.replace('/products/', '/v1/articles/');
     expect(await readStatus(article, production, nova)).toBe(200);
     expect(await readStatus('/v1/manufacturing/products', production, nova)).toBe(200);
+    if (publicFixtureAddress) {
+      expect(await readStatus(article, 'Bearer invalid-fixture-token', nova)).toBe(401);
+      expect(await readStatus(article, production, {
+        ...nova, 'x-erp4us-organization': foreign['x-erp4us-organization'],
+      })).toBe(403);
+    }
     await page.goto(`${workspace}${detail}`);
     await expect(page.getByRole('definition').filter({ hasText: sku })).toBeVisible();
     if (mode === 'write') {
@@ -160,7 +173,8 @@ async function probe() {
       const auditor = await signIn('auditor');
       expect(await readStatus(article, auditor, foreign)).toBe(404);
       expect(await readStatus(article, auditor, nova)).toBe(403);
-      expect(await readStatus('/v1/admin/application-health', auditor, {})).toBe(403);
+      expect(await readStatus('/v1/admin/application-health', auditor, {}))
+        .toBe(publicFixtureAddress ? 404 : 403);
       expect(await readStatus('/v1/admin/restart', auditor, {})).toBe(404);
       expect(unexpected).toBe(0);
       writeFileSync(record, JSON.stringify({ sku, detail }), { flag: 'wx', mode: 0o600 });

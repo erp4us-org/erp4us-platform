@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts/rehearsal"))
 from reset_preflight import FILES, LABEL, PROJECT, Refused, preflight, verify
-from reset_reseed_ci import run_launcher
+from reset_reseed_ci import LauncherExit, run_launcher, start_preview
 
 
 class LauncherDiagnosticsTests(unittest.TestCase):
@@ -21,9 +21,9 @@ class LauncherDiagnosticsTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.backend = Path(directory.name)
 
-    def assert_failure_summary(self, expected, action="start"):
+    def assert_failure_summary(self, expected, action="start", failure_type=LauncherExit):
         output = StringIO()
-        with redirect_stdout(output), self.assertRaises(RuntimeError) as failure:
+        with redirect_stdout(output), self.assertRaises(failure_type) as failure:
             run_launcher(self.backend, {}, action, timeout=10)
         self.assertEqual(str(failure.exception), expected)
         self.assertEqual(output.getvalue(), expected + "\n")
@@ -84,7 +84,7 @@ class LauncherDiagnosticsTests(unittest.TestCase):
                 snapshot.side_effect = error
                 self.assert_failure_summary(
                     "Pinned demo-reset.sh failed (timeout after 10s); public OIDC metadata=absent; "
-                    "project states unavailable", action="reset",
+                    "project states unavailable", action="reset", failure_type=RuntimeError,
                 )
 
     @patch("reset_reseed_ci.subprocess.check_output")
@@ -93,6 +93,68 @@ class LauncherDiagnosticsTests(unittest.TestCase):
         run.return_value.returncode = 0
         run_launcher(self.backend, {}, "start", timeout=10)
         snapshot.assert_not_called()
+
+    @patch("reset_reseed_ci.time.monotonic", side_effect=[100, 220, 221])
+    @patch("reset_reseed_ci.run_launcher", side_effect=[LauncherExit("early exit"), None])
+    def test_cold_start_retries_once_on_empty_fixture_with_remaining_budget(self, launch, _clock):
+        inventory = Mock()
+        inventory.docker.return_value = ""
+        output = StringIO()
+        with redirect_stdout(output):
+            start_preview(self.backend, {}, inventory, cold=True)
+        self.assertIn("Retrying cold Preview start once", output.getvalue())
+        self.assertEqual([attempt.kwargs["timeout"] for attempt in launch.call_args_list], [2400, 2279])
+        self.assertEqual(inventory.docker.call_count, 3)
+
+    @patch("reset_reseed_ci.time.monotonic", return_value=100)
+    @patch("reset_reseed_ci.run_launcher")
+    def test_start_does_not_retry_with_an_existing_volume_or_after_reseed(self, launch, _clock):
+        inventory = Mock()
+        inventory.docker.side_effect = ["", "synthetic-store-id\n"]
+        launch.side_effect = LauncherExit("early exit")
+        with self.assertRaisesRegex(RuntimeError, "disposable daemon has volumes"):
+            start_preview(self.backend, {}, inventory, cold=True)
+        launch.assert_called_once()
+
+        inventory.reset_mock()
+        launch.reset_mock()
+        with self.assertRaises(LauncherExit):
+            start_preview(self.backend, {}, inventory, cold=False)
+        launch.assert_called_once()
+        inventory.docker.assert_not_called()
+
+    @patch("reset_reseed_ci.time.monotonic", return_value=100)
+    @patch("reset_reseed_ci.run_launcher")
+    def test_start_does_not_retry_a_timeout_or_a_second_failure(self, launch, _clock):
+        inventory = Mock()
+        inventory.docker.return_value = ""
+        launch.side_effect = RuntimeError("timeout")
+        with self.assertRaisesRegex(RuntimeError, "timeout"):
+            start_preview(self.backend, {}, inventory, cold=True)
+        launch.assert_called_once()
+        inventory.docker.assert_not_called()
+
+        launch.reset_mock(side_effect=True)
+        launch.side_effect = [LauncherExit("first exit"), LauncherExit("second exit")]
+        with redirect_stdout(StringIO()), self.assertRaisesRegex(LauncherExit, "second exit"):
+            start_preview(self.backend, {}, inventory, cold=True)
+        self.assertEqual(launch.call_count, 2)
+
+    @patch("reset_reseed_ci.run_launcher", side_effect=LauncherExit("start failed"))
+    def test_start_does_not_retry_after_the_early_window_or_with_public_metadata(self, launch):
+        inventory = Mock()
+        with patch("reset_reseed_ci.time.monotonic", side_effect=[100, 401]), self.assertRaises(LauncherExit):
+            start_preview(self.backend, {}, inventory, cold=True)
+        launch.assert_called_once()
+
+        launch.reset_mock()
+        metadata = self.backend / "ui/public/demo-oidc.json"
+        metadata.parent.mkdir(parents=True)
+        metadata.touch()
+        with self.assertRaises(LauncherExit):
+            start_preview(self.backend, {}, inventory, cold=True)
+        launch.assert_called_once()
+        inventory.docker.assert_not_called()
 
 
 class ResetPreflightTests(unittest.TestCase):
