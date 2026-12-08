@@ -12,6 +12,34 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts/rehearsal"
 
 import operator_preflight as operator
 import operator_resources as resources
+from reset_reseed_ci import LauncherExit, launcher_diagnostic, run_launcher
+
+
+class OperatorLauncherTest(unittest.TestCase):
+    @patch("reset_reseed_ci.launcher_checkpoint", return_value="no containers")
+    def test_failed_launcher_reports_fixed_labels_only(self, _checkpoint):
+        with TemporaryDirectory() as directory:
+            backend = Path(directory)
+            (backend / "fixture.sh").write_text(
+                "printf '%s\\n' 'curl: (22) The requested URL returned error: 429' >&2\n"
+                "printf '%s\\n' 'target preview-identity: failed to solve: synthetic-private-marker'\n"
+                "exit 1\n",
+                encoding="utf-8",
+            )
+            with patch.object(sys, "stdout", new_callable=io.StringIO) as stdout:
+                with self.assertRaises(LauncherExit) as failure:
+                    run_launcher(backend, {}, "start", timeout=5, launcher="fixture.sh", diagnose=True)
+            message = (
+                "Pinned fixture.sh failed (exit 1); Preview identity image build failed; "
+                "HTTP 429 observed in launcher output; no containers"
+            )
+            self.assertEqual(str(failure.exception), message)
+            self.assertEqual(stdout.getvalue(), message + "\n")
+
+    def test_diagnostic_ignores_earlier_output_and_does_not_echo_unknown_errors(self):
+        output = io.BytesIO(b"target preview-identity: failed to solve: " + b"x" * (32 * 1024)
+                            + b"\nunknown error: synthetic-private-marker")
+        self.assertEqual(launcher_diagnostic(output), "no recognized terminal diagnostic")
 
 
 class OperatorPreflightTest(unittest.TestCase):

@@ -133,6 +133,10 @@ also defaults to the development recipe. This preserves source evidence for
 that recipe, including its bounded Maven transport fallback and checksum
 verification. Backend's separate provenance and scan gates still qualify the
 published bytes. The theme rehearsal still builds its own changed theme inputs.
+On launcher failure, operator entry reports the recognized failure stage and
+whether an HTTP 429 was observed in the last 32 KiB of output, using fixed
+labels. Raw output is discarded. An observed status alone does not establish
+why the launcher exited.
 
 ## Build reuse and baseline
 
@@ -165,6 +169,14 @@ change in PR wall time. Compare the candidate jobs on the same pins and sum
 job durations separately from elapsed time. The pull helper reports its own
 duration, including the architecture check.
 
+In the [#112 candidate run][candidate], material allocation took 19:32
+(6:33 less) and reset/reseed took 22:23 (4:01 less), with both reset cycles
+passing. Alpha bundle took 10:59, the shared CLI producer took 0:32, and
+rehearsal took 31:33. The sum for these successful jobs fell from 90:27 to
+84:59 (5:28 less in this sample). Operator entry failed during its cold
+source launch, so the comparison excludes that job and does not establish
+an end-to-end speedup or a saving attributable to sharing the CLI alone.
+
 Owner images still build from the exact selected source. Alpha.2's Backend
 candidate uses a different revision; the material-allocation proof builds
 also have a different feature set from the default services. The same default
@@ -192,6 +204,7 @@ do not establish WP5 acceptance ([erp4us#345][wp5]).
 [baseline]: https://github.com/erp4us-org/erp4us-platform/actions/runs/48056364106
 [allocation-baseline]: https://github.com/erp4us-org/erp4us-platform/actions/runs/48056364106/job/147442950313
 [runtime-baseline]: https://github.com/erp4us-org/erp4us-platform/actions/runs/48056364106/job/147442950417
+[candidate]: https://github.com/erp4us-org/erp4us-platform/actions/runs/48084165299
 [wp5]: https://github.com/erp4us-org/erp4us/issues/345
 
 ## Current material allocation source rehearsal

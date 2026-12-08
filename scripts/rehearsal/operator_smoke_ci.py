@@ -268,7 +268,7 @@ def rehearse(work, ssh_directory, env):
     verify_ssh_fixture(work, env, ssh_commands)
     try:
         with measure_phase("cold-launcher-build-and-seed", work, docker_root):
-            run_launcher(backend, env, "start", timeout=2400)
+            run_launcher(backend, env, "start", timeout=2400, diagnose=True)
         smoke_ui(work, backend, ui, env, docker_root, inventory, ssh_commands)
     finally:
         if (backend / ".erp4us-preview/compose.env").is_file():

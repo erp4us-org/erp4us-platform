@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Rehearse the upstream destructive reset on its own disposable hosted runner."""
 
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
 import time
 
 from material_allocation import checkout
@@ -68,26 +69,50 @@ def launcher_checkpoint(backend, env):
     return f"public OIDC metadata={oidc}; {summary}"
 
 
-def run_launcher(backend, env, action, *args, timeout, launcher=None):
-    # Launcher diagnostics may contain private fixture values.
+def launcher_diagnostic(output):
+    # Inspect only the terminal output, and emit fixed labels rather than
+    # copying any substrings (including URLs and command arguments) to CI.
+    end = output.seek(0, os.SEEK_END)
+    output.seek(max(0, end - 32 * 1024))
+    tail = output.read(32 * 1024).lower()
+    if b"target preview-identity: failed to solve" in tail:
+        stage = "Preview identity image build failed"
+    elif b"failed to solve:" in tail:
+        stage = "Compose image build failed (target unavailable)"
+    elif b"local preview identity provider did not become ready" in tail:
+        stage = "Preview identity readiness failed"
+    else:
+        stage = "no recognized terminal diagnostic"
+    if re.search(rb"(?:returned error:|status code:?) 429\b", tail):
+        stage += "; HTTP 429 observed in launcher output"
+    return stage
+
+
+def run_launcher(backend, env, action, *args, timeout, launcher=None, diagnose=False):
     launcher = launcher or f"scripts/demo-{action}.sh"
     error = RuntimeError
-    try:
-        result = subprocess.run(
-            ["sh", launcher, *args], cwd=backend, env=env, timeout=timeout,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
-    except subprocess.TimeoutExpired:
-        outcome = f"timeout after {timeout}s"
-    except OSError:
-        outcome = "could not launch shell"
-    else:
-        if result.returncode == 0:
-            return
-        outcome = f"exit {result.returncode}"
-        if result.returncode > 0:
-            error = LauncherExit
-    message = f"Pinned {Path(launcher).name} failed ({outcome}); {launcher_checkpoint(backend, env)}"
+    diagnostic = ""
+    # The operator run can inspect a private temporary stream. Never keep
+    # raw output as a named log or artifact; other callers still discard it.
+    with (TemporaryFile() if diagnose else nullcontext(subprocess.DEVNULL)) as output:
+        try:
+            result = subprocess.run(
+                ["sh", launcher, *args], cwd=backend, env=env, timeout=timeout,
+                stdout=output, stderr=subprocess.STDOUT,
+            )
+        except subprocess.TimeoutExpired:
+            outcome = f"timeout after {timeout}s"
+        except OSError:
+            outcome = "could not launch shell"
+        else:
+            if result.returncode == 0:
+                return
+            outcome = f"exit {result.returncode}"
+            if result.returncode > 0:
+                error = LauncherExit
+        if diagnose:
+            diagnostic = f"; {launcher_diagnostic(output)}"
+    message = f"Pinned {Path(launcher).name} failed ({outcome}){diagnostic}; {launcher_checkpoint(backend, env)}"
     print(message, flush=True)
     raise error(message)
 
