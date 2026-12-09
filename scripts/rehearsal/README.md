@@ -104,7 +104,7 @@ existing `material-allocation` job logs for the measured values at the tested
 Platform revision. The v1 execution proof stays bound to its original
 organization, warehouse and EA quantities and remains ship-complete only.
 
-### Six-company v2 catalog and Workspace search
+### Six-company v2 catalog, Workspace browsing and saved quote sample
 
 On a disposable Linux amd64 host with Docker bind mounts and the same toolchain
 as the v1 run, opt in to a fresh catalog-only project:
@@ -114,44 +114,64 @@ python3 scripts/rehearsal/material_allocation.py --qualified-identity --company-
 python3 scripts/rehearsal/material_allocation.py --qualified-identity --company-catalogs 10000
 ```
 
-The bounded default is **120 v2 Articles** (20 per company). The second
-command requests **10,000 v2 Articles** (1,667 in each of the first four
-companies, 1,666 in each of the last two). Both request six companies and one
-customer, supplier and unit per company. `--check-config` in place of
-`--qualified-identity` renders the v2 Compose model without starting services.
-Use the assigned `COMPOSE_PROJECT_NAME` if provided; it must start empty, and
-ports 4200, 9443 and 18180 must be free on loopback.
+The default is **120 v2 Articles** (20 per company). The CI command requests
+**10,000 v2 Articles** (1,667 in each of the first four companies, 1,666 in
+each of the last two). Both commands request **500 customers** and **250
+suppliers** across six companies using [the owner's seed options][seed-v2-owner].
+The owner quote driver seeds **20 supplier bindings and 20 saved configured-unit
+drafts** (four per goods company; fewer if the request has under 24 Articles).
+`--check-config` in place of `--qualified-identity` validates both identity
+phases' Compose models without starting services. Use the assigned
+`COMPOSE_PROJECT_NAME` if provided; it must start empty, and ports 4200, 9443,
+18180 and 18194 must be free on loopback.
 
-The existing `material-allocation` job runs the 10,000-Article command in its
-own disposable project after the v1 reference execution. The source pair is
-[Backend #397][seed-v2-owner] (`bc2ac1b3de7bfdf72723c217b0b48067428696ed`)
-and [UI #155][seed-v2-ui] (`76b6b8b25530edd8262d595d8adb797b4ecbaf4c`).
-The local Master Data image supplies both the API and the owner seed binary.
-The runner grants the disposable Keycloak production subject catalog reads in
-the six manifest organizations. The pinned UI displays `tenant prefix /
+The existing `material-allocation` job runs the scale command in its own
+disposable project after the v1 reference execution. The source pair is pinned
+in [`novamotion_v2.py`](novamotion_v2.py). The local Master Data image supplies
+both the API and the catalog seed binary. The pinned Backend quote driver
+imports supplier bindings and previews, saves and reads the sample through
+Master Data and Procurement under temporary synthetic write grants. It checks
+the expected keys are absent initially, then compares per-company quote and
+binding counts and receipt digests on replay in the same store. These counts
+cover the sampled keys; there is no general quote-draft list for this path.
+
+Both owners are then recreated with the real local Keycloak issuer and the same
+Mongo volume. The disposable Keycloak production subject receives catalog
+reads in all six manifest organizations and quote-draft reads in goods
+companies. The pinned UI displays `tenant prefix /
 organization prefix` for these memberships; the [scope label implementation][scope-label]
 only names the legacy NovaMotion scope. The test maps names to those verified
 choices using the pinned owner manifest, without changing UI runtime code.
 
 The browser uses real OIDC and paginates Master Data in all six verified
 scopes. The test compares catalog contents and IDs after a same-store replay,
-then searches each company using its last seeded SKU and opens the returned
-detail. It checks cross-company no-leak behavior even when the owner reports
-an incomplete search, rejects foreign tenant and ungranted organization
-selectors at both owners, and clears previously rendered evidence on scope
-switch. NovaMotion Services uses the seeded `H` unit, has no stock-unit roles
-on its sampled Article, and searches with no Inventory or warehouse service
-running. Registry serves model-off search through the reviewed HTTP loopback
-Workspace origin; Keycloak still uses local HTTPS.
+then exercises the existing Article search and opens the last seeded SKU in
+each company. Workspace's **Browse customers** and **Browse suppliers** actions
+send owner role and cursor parameters; the browser filters the current page by
+code, advances to the matching page, and opens a scope-bound partner profile.
+A known partner ID returns `404` in another granted company. The OIDC bearer
+also reads one saved draft per goods company from Procurement, with `404` in
+another granted goods company and `403` in Services. These are owner reads;
+the browser's partner filter does not provide catalog-wide lookup
+([Backend #40][partner-search]).
+
+The Article checks still cover cross-company isolation, foreign tenant and
+ungranted organization denial, and clearing old results on scope change.
+NovaMotion Services uses the seeded `H` unit and has no stock-unit roles on
+its sampled Article. No Inventory, warehouse, broker or worker runs. Registry
+serves model-off Article search through the HTTP loopback Workspace origin;
+Keycloak uses local HTTPS. The runner tears down the project and volumes.
 
 Job logs record the exact input pins, observed per-company counts and catalog
-digests, seed and replay Compose wall time, browser search-to-render samples
-and best-effort running-container CPU/memory. An executed 10,000-Article
-result is joined evidence only when that step passes; the v1 15-Article
-proof and [Backend's native 10,000-Article run][seed-v2] are separate evidence.
-These are source-rehearsal measurements, without load or peak memory claims.
-The v2 seed covers catalogs and partners. Multi-company stock, terms and
-transaction history remain outside this proof ([erp4us#152][owner-scale]).
+and quote receipt digests, measured seed/replay timings, Article search-to-render
+samples and best-effort running-container CPU/memory. The expanded result is
+joined evidence only when the exact Platform rehearsal passes. The previous
+[Platform Article-only scale lane][previous-scale], the [Backend native
+10,000-Article run][seed-v2], the [Backend expanded partner and quote
+proof][seed-v2-owner], the [UI partner proof][seed-v2-ui] and the v1 reference
+execution establish separate scopes. The sample does not cover bulk quotes,
+issued documents, stock or multi-company transaction history
+([erp4us#152][owner-scale]).
 
 [scale]: https://github.com/erp4us-org/erp4us-platform/issues/132
 [profile-pr]: https://github.com/erp4us-org/erp4us-platform/pull/133
@@ -161,9 +181,11 @@ transaction history remain outside this proof ([erp4us#152][owner-scale]).
 [search-owner]: https://github.com/erp4us-org/erp4us/pull/395
 [search-ui]: https://github.com/erp4us-org/erp4us-ui/pull/154
 [seed-v2]: https://github.com/erp4us-org/erp4us/issues/396
-[seed-v2-owner]: https://github.com/erp4us-org/erp4us/pull/397
-[seed-v2-ui]: https://github.com/erp4us-org/erp4us-ui/pull/155
-[scope-label]: https://github.com/erp4us-org/erp4us-ui/blob/76b6b8b25530edd8262d595d8adb797b4ecbaf4c/src/article-api.ts#L250-L255
+[seed-v2-owner]: https://github.com/erp4us-org/erp4us/pull/399
+[seed-v2-ui]: https://github.com/erp4us-org/erp4us-ui/pull/158
+[previous-scale]: https://github.com/erp4us-org/erp4us-platform/pull/137
+[scope-label]: https://github.com/erp4us-org/erp4us-ui/blob/3ab59827e028290dc971cafc67523889e771ad36/src/article-api.ts#L250-L255
+[partner-search]: https://github.com/erp4us-org/erp4us/issues/40
 
 ## Base runtime coverage
 

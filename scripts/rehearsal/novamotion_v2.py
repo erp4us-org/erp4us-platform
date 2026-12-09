@@ -1,12 +1,18 @@
 """Inputs for the isolated NovaMotion company catalog rehearsal."""
 
 import json
+import subprocess
+from time import monotonic
+from uuid import UUID, uuid5
 
 
-BACKEND = "bc2ac1b3de7bfdf72723c217b0b48067428696ed"
-UI = "76b6b8b25530edd8262d595d8adb797b4ecbaf4c"
+BACKEND = "4c9283a01aa524033c1d9921e34f185bf7234318"
+UI = "3ab59827e028290dc971cafc67523889e771ad36"
 DEFAULT_ARTICLES = 120
 MAX_ARTICLES = 10_000
+CUSTOMERS = 500
+SUPPLIERS = 250
+QUOTES_PER_COMPANY = 4
 PERMISSIONS = [
     "master-data.article.read",
     "master-data.article-unit-roles.read",
@@ -26,7 +32,42 @@ def seed_command(compose, total):
     return [*compose, "run", "--rm", "-T", "--no-deps",
             "-e", "ERP4US_NOVAMOTION_PROFILE=v2",
             "-e", f"ERP4US_NOVAMOTION_ARTICLES={total}",
+            "-e", f"ERP4US_NOVAMOTION_CUSTOMERS={CUSTOMERS}",
+            "-e", f"ERP4US_NOVAMOTION_SUPPLIERS={SUPPLIERS}",
             "master-data-catalog-seed"]
+
+
+def seed_supplier_quotes(backend, manifest, env, per_company):
+    # Keep the owner fixture's write grants in the synthetic issuer phase.
+    # Verify the same exact keys and owner receipts after a same-store replay.
+    command = ["python3", "tests/integration/novamotion_supplier_quotes.py",
+               "--per-company", str(per_company)]
+    options = dict(cwd=backend, env=env, text=True, timeout=180, check=True)
+    subprocess.run([*command, "--empty"], **options)
+    started = monotonic()
+    initial = json.loads(subprocess.check_output([*command, "--seed"], **options))
+    print(f"NovaMotion v2 quote sample seed and verification: {monotonic() - started:.2f}s",
+          flush=True)
+    repeated = json.loads(subprocess.check_output([*command, "--seed"], **options))
+    if repeated != initial:
+        raise RuntimeError("NovaMotion v2 quote or supplier binding receipts changed on replay")
+    companies = json.loads(manifest.read_text(encoding="utf-8"))["companies"]
+    goods = [company for company in companies if company["catalog"] == "goods"]
+    expected = len(goods) * per_company
+    if (len(goods) != 5 or initial["quote_drafts"] != expected
+            or initial["supplier_mappings"] != expected
+            or [row["organization"] for row in initial["companies"]]
+            != [company["organization"] for company in goods]
+            or any(row["quote_drafts"] != per_company or row["supplier_mappings"] != per_company
+                   for row in initial["companies"])):
+        raise RuntimeError("Unexpected NovaMotion v2 supplier quote sample counts")
+    print(f"NovaMotion v2 supplier quote replay verified: {json.dumps(initial)}", flush=True)
+    # The owner driver derives the first draft ID from this stable reference
+    # in the company's UUID namespace. Carry just that read key into OIDC.
+    return {
+        company["organization"]: str(uuid5(UUID(company["organization"]), f"{company['prefix']}-Q-00001"))
+        for company in goods
+    }
 
 
 def prepare_memberships(backend, identity, issuer):
@@ -38,7 +79,7 @@ def prepare_memberships(backend, identity, issuer):
         raise RuntimeError("Company catalogs require the disposable Preview issuer")
 
     # Bind only the existing Keycloak production subject, by its unique
-    # pinned Preview grant. Replace execution grants with catalog-only reads.
+    # pinned Preview grant. Replace execution grants with narrowly scoped reads.
     [production] = [
         entry for entry in policy["principals"].values()
         if any("master-data.article.register" in grant["permissions"] for grant in entry["grants"])
@@ -50,7 +91,9 @@ def prepare_memberships(backend, identity, issuer):
         {
             "tenant_id": manifest["tenant"],
             "organization_id": company["organization"],
-            "permissions": PERMISSIONS,
+            "permissions": PERMISSIONS + (
+                ["procurement.supplier-quote-draft.read"] if company["catalog"] == "goods" else []
+            ),
         }
         for company in companies
     ]

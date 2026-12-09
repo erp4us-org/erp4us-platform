@@ -16,13 +16,23 @@ const articleQuery = (text: string) => ({ text, mode: 'article_search_v1', allow
 type Company = {
   name: string; organization: string; slot: number; prefix: string;
   unit: string; catalog: string; families: string[]; customer: string; supplier: string;
+  market: { country: string; currency: string; language: string };
 };
 type Article = { id: string; sku: string; name: string; revision: number };
-type Partner = { id: string; code: string; name: string; tenant_id: string; organization_id: string };
+const partnerRoles = ['customer', 'supplier'] as const;
+type PartnerRole = typeof partnerRoles[number];
+type Partner = {
+  id: string; code: string; name: string; tenant_id: string; organization_id: string;
+  roles: PartnerRole[]; revision: number;
+};
 type Match = Pick<Article, 'id' | 'sku' | 'name'>;
 type Listing<T> = { items: T[]; next_after: string | null };
 type Command = [string, ...string[]];
-type Run = { manifest: string; backend: string; compose: Command; total: number; seed: Command };
+type Run = {
+  manifest: string; backend: string; compose: Command; total: number; seed: Command;
+  customers: number; suppliers: number;
+  procurement: string; quoteSamples: Record<string, string>;
+};
 
 test.use({ ignoreHTTPSErrors: true }); // The disposable Preview certificate only.
 
@@ -63,6 +73,8 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
   });
   const selector = page.getByLabel('Company and organization');
   const label = (company: Company) => `${tenant.slice(0, 8)} / ${company.organization.slice(0, 8)}`;
+  const companyCount = (total: number, index: number) =>
+    Math.floor(total / companies.length) + Number(index < total % companies.length);
   expect((await selector.locator('option').allTextContents()).map(text => text.trim()).sort())
     .toEqual(companies.map(label).sort());
 
@@ -104,9 +116,8 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
   async function snapshot() {
     const ids = new Set<string>();
     const observed = [];
-    const split = Math.floor(run.total / companies.length);
     for (const [index, company] of companies.entries()) {
-      const count = split + Number(index < run.total % companies.length);
+      const count = companyCount(run.total, index);
       const rows = await list<Article>(articles, company, row => row.sku, count <= 20 ? 7 : 50);
       expect(rows).toHaveLength(count);
       expect(rows.map(({ sku, name, revision }) => ({ sku, name, revision }))).toEqual(
@@ -117,14 +128,26 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
           revision: 1,
         })),
       );
-      const directory = await list<Partner>(partners, company, row => row.code, 1);
+      const directory = await list<Partner>(partners, company, row => row.code, 25);
       const ownScope = { tenant_id: tenant, organization_id: company.organization };
-      expect(directory).toHaveLength(2);
-      for (const [i, role] of (['customer', 'supplier'] as const).entries()) {
-        expect(directory[i]).toMatchObject({
-          ...ownScope, code: `${company.prefix}-${role.toUpperCase()}`,
-          name: company[role], roles: [role], revision: 1,
-        });
+      const counts = { customer: companyCount(run.customers, index), supplier: companyCount(run.suppliers, index) };
+      expect(directory).toHaveLength(counts.customer + counts.supplier);
+      let offset = 0;
+      for (const role of partnerRoles) {
+        const code = `${company.prefix}-${role.toUpperCase()}`;
+        for (const [ordinal, partner] of directory.slice(offset, offset + counts[role]).entries()) {
+          expect(partner).toMatchObject({
+            ...ownScope, roles: [role], revision: 1,
+            ...(ordinal === 0 ? { code, name: company[role] } : {
+              code: `${code}-${String(ordinal + 1).padStart(3, '0')}`,
+              profile: {
+                currency: company.market.currency, language: company.market.language,
+                address: { country: company.market.country },
+              },
+            }),
+          });
+        }
+        offset += counts[role];
       }
       const unitId = `7d57b066-f12b-8200-9000-${company.slot.toString(16).padStart(2, '0')}0200000001`;
       const unit = await read<{ id: string }>(`/v1/units/${unitId}`, company);
@@ -140,10 +163,11 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
       }
       for (const { id } of [...rows, ...directory, unit]) ids.add(id);
       const digest = createHash('sha256').update(JSON.stringify([rows, directory, unit, roles])).digest('hex');
-      observed.push({ company: company.name, articles: rows.length, customers: 1, suppliers: 1,
-                      unit: company.unit, digest, sample: rows[0], last: rows.at(-1)! });
+      observed.push({ company: company.name, articles: rows.length, customers: counts.customer,
+                      suppliers: counts.supplier, unit: company.unit, digest,
+                      sample: rows[0], last: rows.at(-1)!, directory });
     }
-    expect(ids.size).toBe(run.total + 3 * companies.length);
+    expect(ids.size).toBe(run.total + run.customers + run.suppliers + companies.length);
     return observed;
   }
 
@@ -156,9 +180,10 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
     } catch {
       throw new Error('NovaMotion v2 owner seed replay failed');
     }
-    console.log(`NovaMotion v2 replay (${run.total} Articles): ${Math.round(performance.now() - started)} ms Compose wall time`);
+    console.log(`NovaMotion v2 catalog replay (${run.total} Articles, ${run.customers} customers, ${
+      run.suppliers} suppliers): ${Math.round(performance.now() - started)} ms Compose wall time`);
     expect(await snapshot()).toEqual(initial);
-    console.log(`NovaMotion v2 verified: ${JSON.stringify(initial)}`);
+    console.log(`NovaMotion v2 verified: ${JSON.stringify(initial.map(({ directory, ...summary }) => summary))}`);
   });
 
   const input = page.getByRole('textbox', { name: 'What do you want to do?' });
@@ -174,9 +199,10 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
     await expect(input, `Workspace input reset for ${company.name}`).toHaveValue('');
   }
 
-  const observe = (method: string, path: string) => page.waitForResponse(response => {
+  const observe = (method: string, path: string, query?: URLSearchParams) => page.waitForResponse(response => {
     const url = new URL(response.url());
-    return url.origin === origin && url.pathname === path && response.request().method() === method;
+    return url.origin === origin && url.pathname === path && response.request().method() === method
+      && (!query || url.searchParams.toString() === query.toString());
   }, { timeout: 15_000 }).catch(error => {
     throw new Error(`Workspace did not observe ${method} ${path}`, { cause: error });
   });
@@ -285,12 +311,98 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
       expect((await call(goal, access, articleQuery(sku))).status()).toBe(403);
       expect((await call(ownerSearch, access, { query: sku })).status()).toBe(403);
       expect((await call(`${articles}/${id}`, access)).status()).toBe(403);
+      expect((await call(`${partners}?role=customer&limit=25`, access)).status()).toBe(403);
+      expect((await call(`${partners}/${initial[0].directory[0].id}`, access)).status()).toBe(403);
+    }
+  });
+
+  await test.step('Browse real customers and suppliers from Workspace and open scoped detail', async () => {
+    const pageSize = 25;
+    const roleSelect = page.getByLabel('Role', { exact: true });
+    const filter = page.getByRole('searchbox', { name: 'Filter this page by code or name' });
+    const partnerLinks = page.getByRole('table').getByRole('link');
+    for (const [index, role] of partnerRoles.entries()) {
+      const company = companies[index];
+      await selectCompany(company);
+      const rows = initial[index].directory.filter(row => row.roles.includes(role));
+      const query = new URLSearchParams({ limit: String(pageSize), role });
+      await input.fill(`Browse ${role}s`);
+      const [first] = await Promise.all([observe('GET', partners, query), submit.click()]);
+      expect(first.status()).toBe(200);
+      await expectScope(first, company);
+      const firstPage: Listing<Partner> = await first.json();
+      expect(firstPage).toEqual({ items: rows.slice(0, pageSize), next_after: rows[pageSize - 1].code });
+      await expect(page).toHaveURL(`${origin}/partners`);
+      await expect(roleSelect).toHaveValue(role);
+      await expect(partnerLinks).toHaveText(firstPage.items.map(row => row.code));
+
+      const target = rows[pageSize];
+      await filter.fill(target.code);
+      await expect(page.getByText('No matching code or name on this page.')).toBeVisible();
+      query.set('after', rows[pageSize - 1].code);
+      const [next] = await Promise.all([
+        observe('GET', partners, query),
+        page.getByRole('button', { name: 'Next page' }).click(),
+      ]);
+      expect(next.status()).toBe(200);
+      await expectScope(next, company);
+      const secondPage: Listing<Partner> = await next.json();
+      const expected = rows.slice(pageSize, 2 * pageSize);
+      expect(secondPage).toEqual({
+        items: expected, next_after: rows.length > 2 * pageSize ? expected.at(-1)!.code : null,
+      });
+      await expect(partnerLinks).toHaveText([target.code]);
+
+      const scopeQuery = new URLSearchParams({ tenant, organization: company.organization });
+      const detailPath = `${partners}/${target.id}`;
+      const href = `${detailPath}?${scopeQuery}`;
+      await expect(partnerLinks.first()).toHaveAttribute('href', href);
+      const [detail] = await Promise.all([observe('GET', detailPath), partnerLinks.first().click()]);
+      expect(detail.status()).toBe(200);
+      await expectScope(detail, company);
+      expect(await detail.json()).toEqual(target);
+      await expect(page).toHaveURL(`${origin}${href}`);
+      await expect(page.getByRole('heading', { name: target.name, exact: true })).toBeVisible();
+      await expect(page.locator('dd').filter({ hasText: new RegExp(`^${company.market.currency}$`) })).toBeVisible();
+      // The subject is allowed in both companies. The same row ID under the
+      // other granted scope must still be invisible at the owner.
+      expect((await call(detailPath, headers(companies[1 - index]))).status()).toBe(404);
+      await page.locator('header a.brand').click();
+      await expect(page).toHaveURL(`${origin}/`);
+    }
+  });
+
+  await test.step('Read the saved quote sample with real OIDC only in the owning goods company', async () => {
+    const goods = companies.filter(company => company.catalog === 'goods');
+    const services = companies.find(company => company.catalog === 'service');
+    if (!services) throw new Error('Missing service-only company in owner manifest');
+    expect(Object.keys(run.quoteSamples).sort()).toEqual(goods.map(company => company.organization).sort());
+    for (const [index, company] of goods.entries()) {
+      const id = run.quoteSamples[company.organization];
+      const path = `${run.procurement}/v1/procurement/supplier-quote-drafts/${id}/configured-units`;
+      const response = await call(path, headers(company));
+      expect(response.status()).toBe(200);
+      const catalog = initial[companies.indexOf(company)];
+      const supplier = catalog.directory.find(row => row.code === `${company.prefix}-SUPPLIER`)!;
+      expect(await response.json()).toMatchObject({
+        draft_id: id, status: 'draft',
+        calculation: {
+          terms: {
+            quote_reference: `${company.prefix}-Q-00001`,
+            article_id: catalog.sample.id, supplier_id: supplier.id,
+          },
+          supplier: { id: supplier.id, code: supplier.code, name: supplier.name },
+        },
+      });
+      await response.dispose();
+      expect((await call(path, headers(goods[(index + 1) % goods.length]))).status()).toBe(404);
+      expect((await call(path, headers(services))).status()).toBe(403);
     }
   });
 
   const options = { cwd: run.backend, timeout: 15_000 };
   const { stdout: services } = await exec(docker, [...compose, 'ps', '--services', '--status', 'running'], options);
-  expect(services.trim().split('\n').sort()).toEqual(['master-data', 'mongo', 'preview-identity']);
+  expect(services.trim().split('\n').sort()).toEqual(['master-data', 'mongo', 'preview-identity', 'procurement']);
   try {
     const { stdout } = await exec(docker, [...compose, 'ps', '-q', '--status', 'running'], options);
     const ids = stdout.trim().split('\n');
