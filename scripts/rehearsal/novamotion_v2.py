@@ -14,6 +14,13 @@ MAX_ARTICLES = 10_000
 CUSTOMERS = 500
 SUPPLIERS = 250
 QUOTES_PER_COMPANY = 4
+REFERENCE_COMPANY = "NM2-AUT"
+REFERENCE_PERMISSIONS = [
+    "manufacturing.bom-revision.create",
+    "manufacturing.plan.read",
+    "sales.order.draft.create",
+    "sales.order.read",
+]
 PERMISSIONS = [
     "master-data.article.read",
     "master-data.article-unit-roles.read",
@@ -71,7 +78,7 @@ def seed_supplier_quotes(backend, manifest, env, per_company):
     }
 
 
-def prepare_memberships(backend, identity, issuer):
+def prepare_memberships(backend, identity, issuer, company_reference=False):
     manifest_path = backend / "services/master-data/src/novamotion-companies-v2.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     policy_path = identity / "identity-policy.json"
@@ -80,7 +87,7 @@ def prepare_memberships(backend, identity, issuer):
         raise RuntimeError("Company catalogs require the disposable Preview issuer")
 
     # Bind only the existing Keycloak production subject, by its unique
-    # pinned Preview grant. Replace execution grants with narrowly scoped reads.
+    # pinned Preview grant. Add reference command grants only in Automation.
     [production] = [
         entry for entry in policy["principals"].values()
         if any("master-data.article.register" in grant["permissions"] for grant in entry["grants"])
@@ -94,6 +101,9 @@ def prepare_memberships(backend, identity, issuer):
             "organization_id": company["organization"],
             "permissions": PERMISSIONS + (
                 ["procurement.supplier-quote-draft.read"] if company["catalog"] == "goods" else []
+            ) + (
+                REFERENCE_PERMISSIONS
+                if company_reference and company["prefix"] == REFERENCE_COMPANY else []
             ),
         }
         for company in companies

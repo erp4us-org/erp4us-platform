@@ -125,8 +125,8 @@ phases' Compose models without starting services. Use the assigned
 `COMPOSE_PROJECT_NAME` if provided; it must start empty, and ports 4200, 9443,
 18180 and 18194 must be free on loopback.
 
-The existing `material-allocation` job runs the scale command in its own
-disposable project after the v1 reference execution. The source pair is pinned
+The existing `material-allocation` job runs the scale command with
+`--company-reference` in its own disposable project after the v1 reference execution. The source pair is pinned
 in [`novamotion_v2.py`](novamotion_v2.py): [Backend #404 main CI][partner-backend-ci]
 and [UI #166][partner-links-ui] with [main UI CI][partner-ui-ci] and
 [main pinned backend compatibility][partner-ui-compatibility]. The local Master Data image supplies
@@ -187,6 +187,44 @@ proof][seed-v2-owner], the [UI partner proof][seed-v2-ui] and the v1 reference
 execution establish separate scopes. The sample does not cover bulk quotes,
 issued documents, stock or multi-company transaction history
 ([erp4us#152][owner-scale]).
+
+### Automation v2 reference: authored BOM and Sales admission
+
+```sh
+python3 scripts/rehearsal/material_allocation.py --qualified-identity --company-catalogs --company-reference
+```
+
+This opt-in extends the same v2 seed, replay and OIDC checks. It requires at
+least seven Articles (two in Automation) and two additional free loopback ports,
+18190 and 18192. It starts Manufacturing and Sales after the transition to
+Keycloak. The disposable `production` account receives BOM create, planning
+read and Sales draft create/read grants only in **NovaMotion Automation**.
+
+The test uses the seeded EA Article `NM2-AUT-00002` as output and the seeded EA
+Article `NM2-AUT-00001` as a component. The earlier Procurement read checks
+that the saved sample `NM2-AUT-Q-00001` links that component to the seeded
+supplier `NM2-AUT-SUPPLIER`. The Sales probe uses `NM2-AUT-CUSTOMER-002`,
+which has a seeded EUR customer profile. No BOM is seeded for v2. The test
+authors revision `A` through `POST /v1/manufacturing/bom-revisions`, checks
+that a repeated create conflicts and the stored revision is unchanged, and
+verifies that three lifts require six actuators through
+`POST /v1/manufacturing/requirements:preview`. The same bearer has catalog
+access in Timber but is denied the reference commands there.
+
+The first order-to-delivery gap is the scoped **priced product** contract.
+Sales `POST /v1/sales/orders` resolves the customer through Master Data and
+requires the exact output SKU/revision and EUR price from Manufacturing's
+`GET /v1/manufacturing/products`. BOM authoring writes a recipe, not an entry
+in that list. The probe asserts that the list is empty, the draft returns
+`422`, and the draft ID returns `404` in Automation. Nothing is posted to stock.
+
+The v2 path therefore stops before creating an order: confirmation and
+reservation/shortage, purchase approval and issuance, partial and remaining
+receipt, production posting and delivery remain unverified in v2. The existing
+v1 reference still exercises these stages for its legacy organization,
+warehouse and ship-complete `NM-1000/A` line; its seed and execution gates do
+not make those records available in Automation. This rehearsal does not
+activate the internal exact-contract fixtures or change either pin.
 
 [scale]: https://github.com/erp4us-org/erp4us-platform/issues/132
 [profile-pr]: https://github.com/erp4us-org/erp4us-platform/pull/133
