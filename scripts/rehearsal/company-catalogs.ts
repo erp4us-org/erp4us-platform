@@ -548,7 +548,9 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
     const target = rows[pageSize];
     const detailHref = partnerHref(company, role, target.id);
     const heading = page.getByRole('heading', { name: target.name, exact: true });
-    const signedOut = status.filter({ hasText: /^Sign in to browse business partners in your organization\.$/ });
+    const signedOut = status.and(page.getByText('Sign in to browse business partners in your organization.', {
+      exact: true,
+    }));
     for (const navigate of [() => page.goto(`${origin}${detailHref}`), () => page.reload()]) {
       const start = partnerRequests.length;
       bearer = await reopenWithSso(page, detailHref, navigate, signedOut);
