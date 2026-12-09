@@ -26,8 +26,8 @@ BACKEND = SCENARIO["backend"]["revision"]
 UI = SCENARIO["ui"]["revision"]
 QUOTE_BACKEND = "8c466f3b1dd9404a335325d3f212e1ebe513dfea"
 QUOTE_UI = "2400f9af2b03256aeb2bac742e7f7e31d181c2a2"
-CONFIGURED_UNITS_BACKEND = "58e301dfca007695fffb9bdbe111b713d25c1765"
-CONFIGURED_UNITS_UI = "64acec8fa78f9298cc82662057d6b37f3d14ec84"
+CONFIGURED_UNITS_BACKEND = "8f5d836706a5e6142587720154f8870320a10c98"
+CONFIGURED_UNITS_UI = "86c368bac538f2bc5294ecbae3eda4c4b5de8cad"
 EXECUTION_OVERLAY = "tests/integration/compose.execution-proof.yaml"
 PREVIEW_ISSUER = "https://127.0.0.1:9443/realms/erp4us-preview"
 
@@ -138,7 +138,18 @@ for (const quote of [
 """
         shutil.copyfile(HERE / "supplier-quote.ts", tests / "platform-supplier-quote.ts")
         proxy = ui / "proxy.cjs"
-        proxy.write_text(proxy.read_text() + """
+        proxy_source = proxy.read_text(encoding="utf-8")
+        if configured_units:
+            anchor = "!allowedSupplierQuoteRequest.test(`${request.method} ${raw}`)"
+            if proxy_source.count(anchor) != 1:
+                raise RuntimeError("The pinned proxy no longer has the expected quote allowlist")
+            proxy_source = proxy_source.replace(anchor, anchor + """ &&
+        !(process.env.ERP4US_PREVIEW_CONFIGURED_UNITS_PROOF === '1' &&
+          new RegExp(
+            `^(?:(?:GET|POST) /v1/procurement/supplier-quote-drafts/${uuid}/configured-units|` +
+            `POST /v1/procurement/supplier-quote-drafts/${uuid}/configured-units/preview)$`,
+          ).test(`${request.method} ${raw}`))""")
+        proxy.write_text(proxy_source + """
 module.exports = { ...require('./platform-quote-model-proxy.cjs'), ...module.exports };
 """, encoding="utf-8")
         shutil.copyfile(HERE / "quote-model-proxy.cjs", ui / "platform-quote-model-proxy.cjs")
@@ -347,7 +358,9 @@ def rehearse_supplier_quote(work, backend, ui, execution, compose, review_compos
     if configured_units:
         # Register EA/CASE in the new phase while the unit codes are still
         # absent, so the browser can look up the assigned unit record IDs.
-        browser_config.write_text(json.dumps(config | {"articleUnitRoles": True}), encoding="utf-8")
+        browser_config.write_text(json.dumps(config | {
+            "articleUnitRoles": True, "supplierQuoteConfiguredUnits": True,
+        }), encoding="utf-8")
         execution.run([*review_compose, "up", "--no-build", "--no-deps", "--force-recreate",
                        "-d", "master-data", "procurement"], preview, timeout=180)
         run_quote_test("Article browser configuration and configured quote owner API", preview | {
