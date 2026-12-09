@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { promisify } from 'node:util';
-import { expect, test, type Page, type Response } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Response } from '@playwright/test';
 import { fillKeycloakLogin, novaMotion } from './support/preview-browser';
 
 const exec = promisify(execFile);
@@ -213,6 +213,23 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
     expect(await request.headerValue('x-erp4us-organization')).toBe(company.organization);
     expect((await request.headerValue('authorization')) === bearer).toBe(true);
   }
+
+  async function openPartner(link: Locator, target: Partner, company: Company) {
+    const scopeQuery = new URLSearchParams({ tenant, organization: company.organization });
+    const href = `/partners/${target.id}?${scopeQuery}`;
+    await expect(link).toHaveAttribute('href', href);
+    const [detail] = await Promise.all([
+      observe('GET', `${partners}/${target.id}`),
+      link.click(),
+    ]);
+    expect(detail.status()).toBe(200);
+    await expectScope(detail, company);
+    expect(await detail.json()).toEqual(target);
+    await expect(page).toHaveURL(`${origin}${href}`);
+    await expect(page.getByRole('heading', { name: target.name, exact: true })).toBeVisible();
+    await expect(page.locator('dd').filter({ hasText: new RegExp(`^${company.market.currency}$`) })).toBeVisible();
+  }
+
   async function search(text: string, company: Company) {
     await input.fill(text);
     const started = performance.now();
@@ -355,20 +372,10 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
       });
       await expect(partnerLinks).toHaveText([target.code]);
 
-      const scopeQuery = new URLSearchParams({ tenant, organization: company.organization });
-      const detailPath = `${partners}/${target.id}`;
-      const href = `/partners/${target.id}?${scopeQuery}`;
-      await expect(partnerLinks.first()).toHaveAttribute('href', href);
-      const [detail] = await Promise.all([observe('GET', detailPath), partnerLinks.first().click()]);
-      expect(detail.status()).toBe(200);
-      await expectScope(detail, company);
-      expect(await detail.json()).toEqual(target);
-      await expect(page).toHaveURL(`${origin}${href}`);
-      await expect(page.getByRole('heading', { name: target.name, exact: true })).toBeVisible();
-      await expect(page.locator('dd').filter({ hasText: new RegExp(`^${company.market.currency}$`) })).toBeVisible();
+      await openPartner(partnerLinks.first(), target, company);
       // The subject is allowed in both companies. The same row ID under the
       // other granted scope must still be invisible at the owner.
-      expect((await call(detailPath, headers(companies[1 - index]))).status()).toBe(404);
+      expect((await call(`${partners}/${target.id}`, headers(companies[1 - index]))).status()).toBe(404);
       await page.locator('header a.brand').click();
       await expect(page).toHaveURL(`${origin}/`);
     }
