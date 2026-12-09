@@ -583,7 +583,8 @@ def install_browser(ui, env):
         subprocess.run(["npm", *args], cwd=ui, env=env, check=True, timeout=timeout)
 
 
-def rehearse_company_catalogs(work, backend, check_config, use_qualified_identity, total):
+def rehearse_company_catalogs(work, backend, check_config, use_qualified_identity, total,
+                              company_reference):
     sys.path.insert(0, str(backend / "tests/integration"))
     import execution_browser as execution
 
@@ -593,7 +594,7 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
     execution.run(["sh", "scripts/init-dev.sh"], env, timeout=30)
     execution.run(["python3", "scripts/preview-identity.py", "prepare"], env, timeout=30)
     manifest = novamotion_v2.prepare_memberships(
-        backend, Path(env["ERP4US_IDENTITY_DIR"]), PREVIEW_ISSUER,
+        backend, Path(env["ERP4US_IDENTITY_DIR"]), PREVIEW_ISSUER, company_reference,
     )
     synthetic_identity = work / "catalog-seed-identity"
     seed_env = env | {
@@ -605,8 +606,16 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
     compose = ["docker", "compose"] if shutil.which("docker") else ["docker-compose"]
     compose += ["--env-file", env["ERP4US_ENV_FILE"], "-f", "compose.yaml",
                 "-f", "compose.delivery.yaml", "-f", "compose.manufacturing.yaml",
-                "-f", "compose.procurement.yaml", "-f", "compose.preview-identity.yaml",
-                "-f", "tests/integration/compose.novamotion-v2.yaml"]
+                 "-f", "compose.procurement.yaml", "-f", "compose.preview-identity.yaml",
+                 "-f", "tests/integration/compose.novamotion-v2.yaml"]
+    reference = None
+    if company_reference:
+        compose += ["-f", "compose.sales.yaml"]
+        reference = {
+            "prefix": novamotion_v2.REFERENCE_COMPANY,
+            "manufacturing": f"http://127.0.0.1:{env['ERP4US_MANUFACTURING_PORT']}",
+            "sales": f"http://127.0.0.1:{env['ERP4US_SALES_PORT']}",
+        }
     override = work / "identity-image.yaml"
     if not use_qualified_identity:
         override.write_text(
@@ -619,7 +628,10 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
         execution.run([*compose, "config", "--quiet"], seed_env, timeout=30)
         return
     require_unused_project(backend, env)
-    for port in (4200, 9443, int(env["ERP4US_PORT"]), int(env["ERP4US_PROCUREMENT_PORT"])):
+    ports = [4200, 9443, int(env["ERP4US_PORT"]), int(env["ERP4US_PROCUREMENT_PORT"])]
+    if reference:
+        ports += [int(env["ERP4US_MANUFACTURING_PORT"]), int(env["ERP4US_SALES_PORT"])]
+    for port in ports:
         with socket.socket() as probe:
             probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             probe.bind(("127.0.0.1", port))
@@ -654,10 +666,13 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
             backend, manifest, seed_env, min(novamotion_v2.QUOTES_PER_COMPANY, total // 6),
         )
         # Replace the write-capable synthetic issuer, retaining the same Mongo
-        # volume. The browser phase has catalog and scoped draft reads only.
+        # volume. Reference commands, when requested, use only real Keycloak.
         start_quote_identity(backend, execution, compose, env)
         execution.run([*compose, "up", "--no-build", "--wait", "--wait-timeout", "90",
                        "master-data", "procurement"], env, timeout=180)
+        if reference:
+            execution.run([*compose, "up", "--build", "--wait", "--wait-timeout", "90",
+                           "manufacturing", "sales"], env, timeout=1200)
         config = json.loads((backend / "ui/public/demo-oidc.json").read_text(encoding="utf-8"))
         (ui / "public/demo-oidc.json").write_text(json.dumps(config | {
             "workspaceArticleSearch": True,
@@ -674,8 +689,9 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
                         "manifest": str(manifest), "backend": str(backend), "compose": compose,
                          "total": total, "seed": seed,
                          "customers": novamotion_v2.CUSTOMERS, "suppliers": novamotion_v2.SUPPLIERS,
-                         "procurement": f"http://127.0.0.1:{env['ERP4US_PROCUREMENT_PORT']}",
-                         "quoteSamples": quote_samples,
+                          "procurement": f"http://127.0.0.1:{env['ERP4US_PROCUREMENT_PORT']}",
+                          "quoteSamples": quote_samples,
+                          "reference": reference,
                     }),
                 }, check=True, timeout=960,
             )
@@ -821,12 +837,16 @@ def main():
     parser.add_argument("--company-catalogs", nargs="?", const=novamotion_v2.DEFAULT_ARTICLES,
                         type=novamotion_v2.article_count, metavar="6..10000",
                         help="run the standalone v2 catalog and quote proof (default: 120 Articles)")
+    parser.add_argument("--company-reference", action="store_true",
+                        help="also author one v2 BOM and verify the Sales priced-product boundary")
     args = parser.parse_args()
     if args.company_catalogs is not None and any((
         args.supplier_quote, args.configured_units, args.saved_offers, args.identity_transition_only,
         args.seed_profile, args.article_search,
     )):
         parser.error("--company-catalogs runs separately from the v1 execution/quote profiles")
+    if args.company_reference and (args.company_catalogs is None or args.company_catalogs < 7):
+        parser.error("--company-reference requires --company-catalogs with at least 7 Articles")
     if args.identity_transition_only and not (args.supplier_quote and args.qualified_identity):
         parser.error("--identity-transition-only requires --supplier-quote and --qualified-identity")
     if args.configured_units and not args.supplier_quote:
@@ -849,7 +869,7 @@ def main():
         if args.company_catalogs is not None:
             backend = checkout(work, "erp4us", novamotion_v2.BACKEND)
             rehearse_company_catalogs(work, backend, args.check_config, args.qualified_identity,
-                                      args.company_catalogs)
+                                      args.company_catalogs, args.company_reference)
             return
         backend_pin, ui_pin = BACKEND, UI
         if args.article_search:

@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { promisify } from 'node:util';
 import { expect, test, type Locator, type Page, type Response } from '@playwright/test';
@@ -25,6 +25,7 @@ type PartnerRole = typeof partnerRoles[number];
 type Partner = {
   id: string; code: string; name: string; tenant_id: string; organization_id: string;
   roles: PartnerRole[]; revision: number;
+  profile?: { currency: string };
 };
 type Match = Pick<Article, 'id' | 'sku' | 'name'>;
 type PartnerMatch = Pick<Partner, 'id' | 'code' | 'name' | 'roles'>;
@@ -36,6 +37,7 @@ type Run = {
   manifest: string; backend: string; compose: Command; total: number; seed: Command;
   customers: number; suppliers: number;
   procurement: string; quoteSamples: Record<string, string>;
+  reference: { prefix: string; manufacturing: string; sales: string } | null;
 };
 
 test.use({ ignoreHTTPSErrors: true }); // The disposable Preview certificate only.
@@ -170,8 +172,8 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
       for (const { id } of [...rows, ...directory, unit]) ids.add(id);
       const digest = createHash('sha256').update(JSON.stringify([rows, directory, unit, roles])).digest('hex');
       observed.push({ company: company.name, articles: rows.length, customers: counts.customer,
-                      suppliers: counts.supplier, unit: company.unit, digest,
-                      sample: rows[0], last: rows.at(-1)!, directory });
+                       suppliers: counts.supplier, unit: company.unit, digest,
+                      sample: rows[0], referenceProduct: rows[1], last: rows.at(-1)!, directory });
     }
     expect(ids.size).toBe(run.total + run.customers + run.suppliers + companies.length);
     return observed;
@@ -594,9 +596,83 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
     }
   });
 
+  if (run.reference) {
+    const { prefix, manufacturing, sales } = run.reference;
+    await test.step('Author an Automation BOM and verify the Sales priced-product boundary', async () => {
+      const index = companies.findIndex(company => company.prefix === prefix);
+      const company = companies[index];
+      const other = companies.find(company => company.prefix === 'NM2-TIM');
+      const catalog = initial[index];
+      const product = catalog?.referenceProduct;
+      const component = catalog?.sample; // Also used by the verified Procurement quote sample.
+      const customer = catalog?.directory.find(row => row.code === `${prefix}-CUSTOMER-002`);
+      if (!company || company.catalog !== 'goods' || !other || !product || !component || !customer) {
+        throw new Error('Missing seeded Automation reference inputs');
+      }
+      expect(company.unit).toBe('EA');
+      expect(customer).toMatchObject({ roles: ['customer'], profile: { currency: 'EUR' } });
+      expect(await read(`${articles}/${product.id}/unit-roles`, company))
+        .toMatchObject({ stock: { unit: 'EA', increment: '1' } });
+
+      for (const owner of [manufacturing, sales]) {
+        await expect.poll(async () => {
+          try {
+            const response = await page.request.get(`${owner}/health/ready`, {
+              timeout: 2_000, maxRedirects: 0,
+            });
+            const status = response.status();
+            await response.dispose();
+            return status;
+          } catch {
+            return 0;
+          }
+        }, { message: `Owner readiness: ${owner}`, timeout: 30_000 }).toBe(204);
+      }
+
+      const access = headers(company);
+      const foreign = headers(other);
+      const boms = `${manufacturing}/v1/manufacturing/bom-revisions`;
+      const revision = 'A';
+      const pin = { sku: component.sku, pieces: 2 };
+      const bom = { sku: product.sku, revision, components: [pin] };
+      const detail = `${boms}/${product.sku}/${revision}`;
+      expect((await call(boms, foreign, bom)).status()).toBe(403);
+      const created = await call(boms, access, bom);
+      expect(created.status()).toBe(201);
+      const expected = {
+        ...bom, article_id: product.id, name: product.name,
+        components: [{ ...pin, revision: null, article_id: component.id, name: component.name }],
+      };
+      expect(await created.json()).toEqual(expected);
+      expect((await call(boms, access, bom)).status()).toBe(409);
+      expect(await read(detail, company)).toEqual(expected);
+      expect((await call(detail, foreign)).status()).toBe(403);
+
+      const requirements = await call(`${manufacturing}/v1/manufacturing/requirements:preview`, access, {
+        sku: product.sku, revision, pieces: '3',
+      });
+      expect(requirements.status()).toBe(200);
+      expect(await requirements.json()).toMatchObject({
+        materials: [{ sku: component.sku, name: component.name, pieces: '6', unit: 'EA' }],
+      });
+      // The authored BOM supplies requirements but never adds a priced Sales product.
+      expect(await read(`${manufacturing}/v1/manufacturing/products`, company)).toEqual([]);
+      const orders = `${sales}/v1/sales/orders`;
+      const draft = { id: randomUUID(), customer_id: customer.id, sku: product.sku,
+                      product_revision: revision, pieces: '3' };
+      expect((await call(orders, foreign, draft)).status()).toBe(403);
+      expect((await call(orders, access, draft)).status()).toBe(422);
+      expect((await call(`${orders}/${draft.id}`, access)).status()).toBe(404);
+      console.log(`NovaMotion v2 ${prefix}: ${product.sku}/${revision} × 3 requires 6 EA of ${
+        component.sku}; no priced product, no Sales order`);
+    });
+  }
+
   const options = { cwd: run.backend, timeout: 15_000 };
   const { stdout: services } = await exec(docker, [...compose, 'ps', '--services', '--status', 'running'], options);
-  expect(services.trim().split('\n').sort()).toEqual(['master-data', 'mongo', 'preview-identity', 'procurement']);
+  const expectedServices = ['master-data', 'mongo', 'preview-identity', 'procurement'];
+  if (run.reference) expectedServices.push('manufacturing', 'sales');
+  expect(services.trim().split('\n').sort()).toEqual(expectedServices.sort());
   try {
     const { stdout } = await exec(docker, [...compose, 'ps', '-q', '--status', 'running'], options);
     const ids = stdout.trim().split('\n');
