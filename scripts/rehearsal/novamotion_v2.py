@@ -6,15 +6,17 @@ from time import monotonic
 from uuid import UUID, uuid5
 
 
-# Exact main CI: Backend 48325138821; UI 48374752327 and 48374752410.
-BACKEND = "3209652cbfbbbcc7ec560da83f0fae2a3aee682e"
-UI = "bbbacd15da999de7cae6ebbd2a3ca076c82b2c2d"
+# Exact main CI: Backend 48409812084; UI 48420589496 and 48420589651.
+BACKEND = "6aa1fdfe4fdb1cd5608896b4fd23eef504223178"
+UI = "963a155f5c9ea0eaeddd3d4a728c614fa3de15c9"
+WORKSPACE_ORIGIN = "https://127.0.0.1:4200"
 DEFAULT_ARTICLES = 120
 MAX_ARTICLES = 10_000
 CUSTOMERS = 500
 SUPPLIERS = 250
 QUOTES_PER_COMPANY = 4
 REFERENCE_COMPANY = "NM2-AUT"
+MANUAL_DRAFT_COMPANY = "NM2-TRD"
 REFERENCE_PERMISSIONS = [
     "manufacturing.bom-revision.create",
     "manufacturing.plan.read",
@@ -101,6 +103,9 @@ def prepare_memberships(backend, identity, issuer, company_reference=False):
             "organization_id": company["organization"],
             "permissions": PERMISSIONS + (
                 ["procurement.supplier-quote-draft.read"] if company["catalog"] == "goods" else []
+            ) + (
+                ["procurement.manual-draft.read", "procurement.manual-draft.write"]
+                if company["prefix"] == MANUAL_DRAFT_COMPANY else []
             ) + (
                 REFERENCE_PERMISSIONS
                 if company_reference and company["prefix"] == REFERENCE_COMPANY else []

@@ -592,7 +592,12 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
         "ERP4US_IDENTITY_DIR": str(backend / ".erp4us-preview"),
     }
     execution.run(["sh", "scripts/init-dev.sh"], env, timeout=30)
-    execution.run(["python3", "scripts/preview-identity.py", "prepare"], env, timeout=30)
+    # Use the pinned Preview fixture with an exact HTTPS callback for this lane.
+    execution.run(["python3", "-c",
+                   "import os, runpy, sys; os.umask(0o077); "
+                   "prepare = runpy.run_path('scripts/preview-identity.py')['prepare']; "
+                   "prepare.__globals__['ORIGIN'] = sys.argv[1]; prepare()",
+                   novamotion_v2.WORKSPACE_ORIGIN], env, timeout=30)
     manifest = novamotion_v2.prepare_memberships(
         backend, Path(env["ERP4US_IDENTITY_DIR"]), PREVIEW_ISSUER, company_reference,
     )
@@ -639,6 +644,7 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
 
     ui = checkout(work, "erp4us-ui", novamotion_v2.UI)
     shutil.copyfile(HERE / "company-catalogs.ts", ui / "tests/platform-company-catalogs.spec.ts")
+    shutil.copyfile(HERE / "company-catalogs.playwright.ts", ui / "platform-catalogs.playwright.ts")
     shutil.copyfile(HERE / "quote-model-proxy.cjs", ui / "platform-quote-model-proxy.cjs")
     proxy = ui / "proxy.cjs"
     with proxy.open("a", encoding="utf-8") as output:
@@ -675,13 +681,15 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
                            "manufacturing", "sales"], env, timeout=1200)
         config = json.loads((backend / "ui/public/demo-oidc.json").read_text(encoding="utf-8"))
         (ui / "public/demo-oidc.json").write_text(json.dumps(config | {
+            "workspaceOrigin": novamotion_v2.WORKSPACE_ORIGIN,
             "workspaceArticleSearch": True,
             "workspaceIntentGateway": True,
         }), encoding="utf-8")
         executable = quote_model.build_registry(work, backend, env)
         with quote_model.registry(executable, work, env) as registry_port:
             subprocess.run(
-                ["npm", "run", "test:e2e", "--", "--workers=1", "--trace=off", "--grep",
+                ["npm", "run", "test:e2e", "--", "--config=platform-catalogs.playwright.ts",
+                 "--workers=1", "--trace=off", "--grep",
                  "NovaMotion v2 company catalogs", "tests/platform-company-catalogs.spec.ts"],
                 cwd=ui, env=env | {
                     "ERP4US_QUOTE_REGISTRY_PORT": registry_port,
@@ -690,7 +698,8 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
                          "total": total, "seed": seed,
                          "customers": novamotion_v2.CUSTOMERS, "suppliers": novamotion_v2.SUPPLIERS,
                           "procurement": f"http://127.0.0.1:{env['ERP4US_PROCUREMENT_PORT']}",
-                          "quoteSamples": quote_samples,
+                           "quoteSamples": quote_samples,
+                           "manualDraftCompany": novamotion_v2.MANUAL_DRAFT_COMPANY,
                           "reference": reference,
                     }),
                 }, check=True, timeout=960,
