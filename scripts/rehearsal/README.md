@@ -215,13 +215,9 @@ unchanged.
 
 The [material-allocation source rehearsal](#current-material-allocation-source-rehearsal)
 has a synthetic `--supplier-quote` profile for [WP1][work-packages]
-([step 01][step-01]). It selects Backend [#373][quote-backend]
-(`5ccf7b9dd5d452053f2d5f6f2e94e1bd11783cf0`) and UI [#138][quote-ui]
-(`aeac9636ba52bdc50a5565824fb8546bcc642a98`) for this lane only.
-The existing CI job runs `python3 scripts/rehearsal/material_allocation.py
---qualified-identity --supplier-quote`. Append `--supplier-quote` to the
-local live or model-only command below to opt in; the additional loopback
-ports are `4200` (Workspace) and `9443` (Keycloak).
+([step 01][step-01]). Append `--supplier-quote` to the local live or
+config-only command below to opt in. The additional loopback ports are `4200`
+(Workspace) and `9443` (Keycloak).
 
 After allocation, the same project, image builds and seeded stores serve the
 quote. Keycloak switches from the execution realm to the supported Preview
@@ -254,8 +250,8 @@ repeat those suites.
 The test takes the expected rounding policy, revision and amounts from the
 pinned owner/UI fixture: v1 half-even is historical evidence (EUR 0.108 exact
 and EUR 0.11 rounded). Select explicitly reviewed fixtures when qualifying
-a new policy; preserve the v1 proof. Model-assisted quote dispatch is outside
-this rehearsal.
+a new policy; preserve the v1 proof. The separate model-assisted phase is
+described below.
 
 #### Reviewed half-up save (Platform #120)
 
@@ -295,8 +291,6 @@ do not establish WP5 acceptance ([erp4us#345][work-packages]).
 [reuse-pr]: https://github.com/erp4us-org/erp4us-platform/pull/113
 [complete-candidate]: https://github.com/erp4us-org/erp4us-platform/actions/runs/48106978794
 [step-01]: https://github.com/erp4us-org/erp4us/issues/322
-[quote-backend]: https://github.com/erp4us-org/erp4us/pull/373
-[quote-ui]: https://github.com/erp4us-org/erp4us-ui/pull/138
 [work-packages]: https://github.com/erp4us-org/erp4us/issues/345
 
 ## Current material allocation source rehearsal
@@ -312,12 +306,12 @@ The script uses a fresh project name unless `COMPOSE_PROJECT_NAME` is set;
 an explicitly selected project must have no existing resources.
 
 The `material-allocation` job in the existing **Pinned runtime rehearsal**
-workflow runs the opt-in `--qualified-identity --supplier-quote` profile on a
+workflow runs `--qualified-identity --supplier-quote --configured-units` on a
 separate GitHub-hosted runner. Without `--supplier-quote` the script shares the
 Backend and UI pins with the `rehearsal`, `reset-reseed`, and `operator-entry`
 jobs.
 To render the Compose model, run `python3 scripts/rehearsal/material_allocation.py --check-config`
-(append `--supplier-quote` to validate the quote profile);
+(append `--supplier-quote --configured-units` to validate the CI quote profile);
 standalone Compose v2 or later works without a daemon for this check.
 
 The runner checks out public Backend `8a4e0c15dfb205e547fd6530769a40a1453aed0b`
@@ -374,7 +368,7 @@ published artifacts.
 
 ### Supplier quote phases
 
-The quote profile uses [Backend #374](https://github.com/erp4us-org/erp4us/pull/374)
+The standalone `--supplier-quote` profile uses [Backend #374](https://github.com/erp4us-org/erp4us/pull/374)
 and [UI #140](https://github.com/erp4us-org/erp4us-ui/pull/140) at the exact
 merge commits in `material_allocation.py`. It runs the legacy revision 1 and
 reviewed revision 2 OIDC paths before enabling assistance. The final phase
@@ -395,6 +389,37 @@ The same phase checks wrong-role/tenant/organization denials, rejects an
 out-of-contract model write instruction and accounts for every model request.
 The fixture exercises the real adapter against synthetic outputs;
 it provides no external model, published artifact, or deployment evidence.
+
+#### Article configuration and configured quote (Platform #124)
+
+`--configured-units` selects the exact source merges from
+[Backend #378](https://github.com/erp4us-org/erp4us/pull/378)
+(`58e301dfca007695fffb9bdbe111b713d25c1765`, [main CI](https://github.com/erp4us-org/erp4us/actions/runs/48205894201))
+and [UI #142](https://github.com/erp4us-org/erp4us-ui/pull/142)
+(`64acec8fa78f9298cc82662057d6b37f3d14ec84`, [main CI](https://github.com/erp4us-org/erp4us-ui/actions/runs/48205905727)
+and [compatibility](https://github.com/erp4us-org/erp4us-ui/actions/runs/48205905737)).
+This is a source-only override for the existing material-allocation job.
+
+The first Preview phase enables `articleUnitRoles` in the disposable Workspace
+and extends only the existing synthetic steward and buyer grants in the
+Preview identity policy. The steward uses the Article screen to save a
+fixed CASE pack pin and a KG configuration with inherited trade units. The
+buyer can read the pin in the browser, has no editor, and cannot write it
+through Master Data. Requests with foreign tenant and organization selectors
+are denied.
+
+Using the buyer's real OIDC session, the test sends review, save and read to
+Procurement's loopback **owner API**. It checks exact 2 CASE → 24 EA and
+0.125 KG, rejects a changed command and off-increment quantities, and denies
+wrong-role and wrong-scope access. Updating the current pack alone leaves the
+pin unchanged. Re-pinning invalidates the pending review; fresh review and
+save use the new ratio, while read and identical retry return the original
+saved snapshot. This phase proves Article browser behavior and configured
+quote owner behavior; combined configured-quote browser and model handoff
+proof follows [UI #143](https://github.com/erp4us-org/erp4us-ui/issues/143).
+The runner then restores the legacy UI flags and starts Procurement without
+the review key for the legacy phase. The reviewed and model-fixture phases
+follow as before. Omit `--configured-units` to use the previous pair and phases.
 
 The private temporary workspace and unique Compose project are discarded
 on exit, including project volumes and project-tagged images. This fixture
