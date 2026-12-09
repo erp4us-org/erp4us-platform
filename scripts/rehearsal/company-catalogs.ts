@@ -357,7 +357,7 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
 
       const scopeQuery = new URLSearchParams({ tenant, organization: company.organization });
       const detailPath = `${partners}/${target.id}`;
-      const href = `${detailPath}?${scopeQuery}`;
+      const href = `/partners/${target.id}?${scopeQuery}`;
       await expect(partnerLinks.first()).toHaveAttribute('href', href);
       const [detail] = await Promise.all([observe('GET', detailPath), partnerLinks.first().click()]);
       expect(detail.status()).toBe(200);
