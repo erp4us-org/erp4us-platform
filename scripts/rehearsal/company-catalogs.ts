@@ -218,13 +218,12 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
     expect((await request.headerValue('authorization')) === bearer).toBe(true);
   }
 
-  async function openPartner(link: Locator, target: Partner, company: Company) {
-    const scopeQuery = new URLSearchParams({ tenant, organization: company.organization });
-    const href = `/partners/${target.id}?${scopeQuery}`;
-    await expect(link).toHaveAttribute('href', href);
+  async function expectPartnerDetail(
+    target: Partner, company: Company, href: string, navigate: () => Promise<unknown>,
+  ) {
     const [detail] = await Promise.all([
       observe('GET', `${partners}/${target.id}`),
-      link.click(),
+      navigate(),
     ]);
     expect(detail.status()).toBe(200);
     await expectScope(detail, company);
@@ -232,6 +231,13 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
     await expect(page).toHaveURL(`${origin}${href}`);
     await expect(page.getByRole('heading', { name: target.name, exact: true })).toBeVisible();
     await expect(page.locator('dd').filter({ hasText: new RegExp(`^${company.market.currency}$`) })).toBeVisible();
+  }
+
+  async function openPartner(link: Locator, target: Partner, company: Company) {
+    const scopeQuery = new URLSearchParams({ tenant, organization: company.organization });
+    const href = `/partners/${target.id}?${scopeQuery}`;
+    await expect(link).toHaveAttribute('href', href);
+    await expectPartnerDetail(target, company, href, () => link.click());
   }
 
   async function search(text: string, company: Company) {
