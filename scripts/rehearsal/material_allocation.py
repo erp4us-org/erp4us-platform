@@ -402,11 +402,12 @@ def rehearse_supplier_quote(work, backend, ui, execution, compose, review_compos
             executable = quote_model.build_registry(work, backend, preview)
             browser_config.write_text(json.dumps(config | {
                 "plannedQuoteSelection": True,
+                "workspaceIntentGateway": True,
             }), encoding="utf-8")
             with quote_model.registry(executable, work, preview) as registry_port:
                 run_quote_test("saved offers in the classic browser and Registry", preview | {
                     "ERP4US_PREVIEW_CONFIGURED_UNITS_PROOF": "1",
-                    "ERP4US_SAVED_OFFERS_REGISTRY_PORT": registry_port,
+                    "ERP4US_QUOTE_REGISTRY_PORT": registry_port,
                 })
     browser_config.write_text(json.dumps(config), encoding="utf-8")
     # Switch only the two HTTP owners to the Preview issuer; keep the images,
