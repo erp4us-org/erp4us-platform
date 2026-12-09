@@ -390,36 +390,45 @@ out-of-contract model write instruction and accounts for every model request.
 The fixture exercises the real adapter against synthetic outputs;
 it provides no external model, published artifact, or deployment evidence.
 
-#### Article configuration and configured quote (Platform #124)
+#### Article configuration and configured quote browser (Platform #126)
 
 `--configured-units` selects the exact source merges from
-[Backend #378](https://github.com/erp4us-org/erp4us/pull/378)
-(`58e301dfca007695fffb9bdbe111b713d25c1765`, [main CI](https://github.com/erp4us-org/erp4us/actions/runs/48205894201))
-and [UI #142](https://github.com/erp4us-org/erp4us-ui/pull/142)
-(`64acec8fa78f9298cc82662057d6b37f3d14ec84`, [main CI](https://github.com/erp4us-org/erp4us-ui/actions/runs/48205905727)
-and [compatibility](https://github.com/erp4us-org/erp4us-ui/actions/runs/48205905737)).
+[Backend #380](https://github.com/erp4us-org/erp4us/pull/380)
+(`8f5d836706a5e6142587720154f8870320a10c98`, [main CI](https://github.com/erp4us-org/erp4us/actions/runs/48213173142))
+and [UI #144](https://github.com/erp4us-org/erp4us-ui/pull/144)
+(`86c368bac538f2bc5294ecbae3eda4c4b5de8cad`, [main CI](https://github.com/erp4us-org/erp4us-ui/actions/runs/48213190049)
+and [compatibility](https://github.com/erp4us-org/erp4us-ui/actions/runs/48213190061)).
 This is a source-only override for the existing material-allocation job.
 
-The first Preview phase enables `articleUnitRoles` in the disposable Workspace
-and extends only the existing synthetic steward and buyer grants in the
-Preview identity policy. The steward uses the Article screen to save a
-fixed CASE pack pin and a KG configuration with inherited trade units. The
-buyer can read the pin in the browser, has no editor, and cannot write it
-through Master Data. Requests with foreign tenant and organization selectors
-are denied.
+The first Preview phase enables `articleUnitRoles` and
+`supplierQuoteConfiguredUnits` in the disposable Workspace, keeping model
+assistance off. The temporary proxy allows only the configured review, save
+and read routes alongside the existing allowlist. The isolated steward and
+buyer retain the grants from [Platform #125](https://github.com/erp4us-org/erp4us-platform/pull/125).
+The steward uses the Article screen to pin CASE and configure inherited KG;
+the buyer can read the configuration but cannot edit it.
 
-Using the buyer's real OIDC session, the test sends review, save and read to
-Procurement's loopback **owner API**. It checks exact 2 CASE → 24 EA and
-0.125 KG, rejects a changed command and off-increment quantities, and denies
-wrong-role and wrong-scope access. Updating the current pack alone leaves the
-pin unchanged. Re-pinning invalidates the pending review; fresh review and
-save use the new ratio, while read and identical retry return the original
-saved snapshot. This phase proves Article browser behavior and configured
-quote owner behavior; combined configured-quote browser and model handoff
-proof follows [UI #143](https://github.com/erp4us-org/erp4us-ui/issues/143).
-The runner then restores the legacy UI flags and starts Procurement without
-the review key for the legacy phase. The reviewed and model-fixture phases
-follow as before. Omit `--configured-units` to use the previous pair and phases.
+The real OIDC buyer reviews, explicitly saves and reopens `2 CASE → 24 EA`
+and `0.125 KG` in Workspace. Procurement rejects off-increment terms, altered
+save commands and wrong-role or wrong-scope requests. Revising the current
+pack leaves the pin unchanged. Re-pinning makes the browser review stale; a
+fresh review uses `2 CASE → 20 EA` while the original saved draft still
+reopens with its prior pin. The KG test forwards the save to real Procurement,
+then drops the successful response at the browser boundary. Explicit retry
+uses the same draft ID and command and returns the committed snapshot.
+
+The legacy AI-off, reviewed half-up and legacy model-fixture phases still
+run with their original flags. The final phase reuses the real Registry and
+its deterministic loopback HTTP fixture: it suggests 12 EA per CASE against
+a real 10 EA pin. The buyer must enter the verified pack size and review
+again before Save is available; transfer and review create no draft. There
+is no external model provider. Omit `--configured-units` to use only the
+previous source pair and phases.
+
+Compatible selection and issuance on an actual planned line are covered by
+[Backend #380's owner Compose proof](https://github.com/erp4us-org/erp4us/actions/runs/48209920355).
+The [planned-line selection UI](https://github.com/erp4us-org/erp4us-ui/issues/145)
+has separate scope.
 
 The private temporary workspace and unique Compose project are discarded
 on exit, including project volumes and project-tagged images. This fixture

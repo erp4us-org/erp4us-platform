@@ -32,8 +32,8 @@ const origin = 'http://127.0.0.1:4200';
 const run = promisify(execFile);
 const goalPath = '/v1/workspace/goals';
 const bareQuote = 'Review supplier quote: 2 cases of 12, EUR .45 per 100';
-const explicitQuote = `${bareQuote} pieces`;
-const assistSend = 'Suggest quote terms with model assistance';
+export const explicitQuote = `${bareQuote} pieces`;
+export const assistSend = 'Suggest quote terms with model assistance';
 
 export async function signIn(page: Page, role: Role, login: Login) {
   const [session] = await Promise.all([
@@ -47,7 +47,7 @@ export async function signIn(page: Page, role: Role, login: Login) {
   return { ...novaMotion, authorization };
 }
 
-function observe(
+export function observe(
   page: Page,
   method: 'GET' | 'HEAD' | 'POST',
   path: string | RegExp,
@@ -62,7 +62,10 @@ function observe(
   );
 }
 
-async function expectBuyerRequest(response: Response, authorization: string) {
+export async function expectBuyerRequest(
+  response: Response,
+  authorization: string,
+) {
   const request = response.request();
   for (const [name, value] of Object.entries(novaMotion)) {
     expect(await request.headerValue(name)).toBe(value);
@@ -73,7 +76,7 @@ async function expectBuyerRequest(response: Response, authorization: string) {
   );
 }
 
-async function prepareQuote(
+export async function prepareQuote(
   page: Page,
   stewardPage: Page,
   login: Login,
@@ -131,6 +134,7 @@ async function prepareQuote(
   return {
     api,
     buyer,
+    steward,
     terms,
     supplier: { id: supplier.id, code: supplier.code, name: supplier.name },
     rule,
@@ -165,7 +169,7 @@ async function prepareQuote(
   };
 }
 
-function observeDraftPosts(page: Page) {
+export function observeDraftPosts(page: Page) {
   const posts: string[] = [];
   page.on('request', (request) => {
     const path = new URL(request.url()).pathname;
