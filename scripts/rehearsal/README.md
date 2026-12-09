@@ -312,10 +312,12 @@ The script uses a fresh project name unless `COMPOSE_PROJECT_NAME` is set;
 an explicitly selected project must have no existing resources.
 
 The `material-allocation` job in the existing **Pinned runtime rehearsal**
-workflow runs the opt-in WP1 profile on a separate GitHub-hosted runner.
-Without that flag the script shares the Backend and UI pins with the
-`rehearsal`, `reset-reseed`, and `operator-entry` jobs.
-For the model-only check, run `python3 scripts/rehearsal/material_allocation.py --check-config`;
+workflow runs the opt-in `--qualified-identity --supplier-quote` profile on a
+separate GitHub-hosted runner. Without `--supplier-quote` the script shares the
+Backend and UI pins with the `rehearsal`, `reset-reseed`, and `operator-entry`
+jobs.
+To render the Compose model, run `python3 scripts/rehearsal/material_allocation.py --check-config`
+(append `--supplier-quote` to validate the quote profile);
 standalone Compose v2 or later works without a daemon for this check.
 
 The runner checks out public Backend `8a4e0c15dfb205e547fd6530769a40a1453aed0b`
@@ -370,10 +372,36 @@ issued purchase is never evidence of held stock. The observation does not
 qualify expected supply, allocation after consumption, build readiness or
 published artifacts.
 
+### Supplier quote phases
+
+The quote profile uses [Backend #374](https://github.com/erp4us-org/erp4us/pull/374)
+and [UI #140](https://github.com/erp4us-org/erp4us-ui/pull/140) at the exact
+merge commits in `material_allocation.py`. It runs the legacy revision 1 and
+reviewed revision 2 OIDC paths before enabling assistance. The final phase
+builds the Registry binary with `cargo build --locked` from the same Backend
+checkout. Registry uses the disposable Preview issuer and the owners' existing
+loopback ports. Its observer store and lifecycle API are outside this scenario.
+
+Only the last browser phase adds the Workspace goal ingress: an exact-path
+contract probe followed by a POST to the real Registry. The deterministic
+OpenAI-compatible HTTP fixture listens on loopback and has no API key or
+upstream. The buyer receives suggested terms with unknown record IDs and
+explicitly transfers them. A missing unit for `per 100` blocks review, even
+after the buyer supplies exact IDs. With `per 100 pieces`, Procurement returns
+24 EA, EUR 0.108 exact and EUR 0.11 rounded in both the unbound and draft-specific
+reviews. Only the draft-specific review yields the evidence required for the
+buyer's explicit save. The buyer reopens the persisted draft from Procurement.
+The same phase checks wrong-role/tenant/organization denials, rejects an
+out-of-contract model write instruction and accounts for every model request.
+The fixture exercises the real adapter against synthetic outputs;
+it provides no external model, published artifact, or deployment evidence.
+
 The private temporary workspace and unique Compose project are discarded
 on exit, including project volumes and project-tagged images. This fixture
 uses the pinned identity/browser ports `19443`/`14200` and owner ports
-`18180`, `18190`–`18194` on loopback; a live run fails early if any is in use.
+`18180`, `18190`–`18194` on loopback. The quote phases also require
+`9443`/`4200` for Preview OIDC and Workspace; the Registry and model listeners
+use ephemeral loopback ports. A live run fails early if any fixed port is in use.
 
 [allocation-policy]: https://github.com/erp4us-org/erp4us/pull/258
 
