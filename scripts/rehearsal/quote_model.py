@@ -87,21 +87,23 @@ def build_registry(work, backend, env):
 
 
 @contextmanager
-def registry(executable, work, preview, model_port):
+def registry(executable, work, owner_env, model_port=None):
     config = work / "quote-model.json"
-    config.write_text(json.dumps({
-        "master_data": f"127.0.0.1:{preview['ERP4US_PORT']}",
-        "inventory": f"127.0.0.1:{preview['ERP4US_INVENTORY_PORT']}",
-        "procurement": f"127.0.0.1:{preview['ERP4US_PROCUREMENT_PORT']}",
-        "model": {
+    settings = {
+        "master_data": f"127.0.0.1:{owner_env['ERP4US_PORT']}",
+        "inventory": f"127.0.0.1:{owner_env['ERP4US_INVENTORY_PORT']}",
+        "procurement": f"127.0.0.1:{owner_env['ERP4US_PROCUREMENT_PORT']}",
+    }
+    if model_port is not None:
+        settings["model"] = {
             "scope": {"tenant": TENANT, "organization": ORGANIZATION},
             "egress": "loopback_no_upstream", "calls_per_minute": 8,
             "routes": {"fast": "fixture"},
             "profiles": {"fixture": {"capability": "text", "openai": {
                 "endpoint": f"127.0.0.1:{model_port}", "model": MODEL, "max_input_tokens": 1024,
             }}},
-        },
-    }), encoding="utf-8")
+        }
+    config.write_text(json.dumps(settings), encoding="utf-8")
     approval = work / "quote-registry-approval.json"
     approval.write_text(json.dumps({
         "publisherId": "synthetic:platform-quote-proof",
@@ -109,7 +111,7 @@ def registry(executable, work, preview, model_port):
         "tenantId": TENANT, "organizationId": ORGANIZATION,
         "operatorActorId": "fdcb4e0a-a62a-4db4-b6ef-4197747989a9",
     }), encoding="utf-8")
-    identity = Path(preview["ERP4US_IDENTITY_DIR"])
+    identity = Path(owner_env["ERP4US_IDENTITY_DIR"])
     # Goals neither read nor write the observer store. Reserve a closed
     # loopback endpoint for its mandatory URI, as in the owner image fixture.
     with socket.socket() as unused:

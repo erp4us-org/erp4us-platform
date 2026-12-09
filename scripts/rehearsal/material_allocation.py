@@ -28,6 +28,8 @@ QUOTE_BACKEND = "8c466f3b1dd9404a335325d3f212e1ebe513dfea"
 QUOTE_UI = "2400f9af2b03256aeb2bac742e7f7e31d181c2a2"
 CONFIGURED_UNITS_BACKEND = "8f5d836706a5e6142587720154f8870320a10c98"
 CONFIGURED_UNITS_UI = "86c368bac538f2bc5294ecbae3eda4c4b5de8cad"
+SAVED_OFFERS_BACKEND = "4a7eb325629614b10dfb9e29c8c8030b67da993a"
+SAVED_OFFERS_UI = "276b4f730e23cdeb1071aac0aa4e143de76ffa36"
 EXECUTION_OVERLAY = "tests/integration/compose.execution-proof.yaml"
 PREVIEW_ISSUER = "https://127.0.0.1:9443/realms/erp4us-preview"
 
@@ -50,7 +52,7 @@ def checkout(work, repo, revision):
     return dest
 
 
-def prepare_spec(ui, backend, supplier_quote, configured_units=False):
+def prepare_spec(ui, backend, supplier_quote, configured_units=False, saved_offers=False):
     tests = ui / "tests"
     # Keep upstream login, order, netting, approval and issuance assertions.
     # Insert the Platform checks only into a generated copy of the spec.
@@ -103,6 +105,25 @@ def prepare_spec(ui, backend, supplier_quote, configured_units=False):
          "    await verifyMaterialAllocation(browser, login, origin, id, line.id);\n"
          "    if (receiptProbe) {"),
     ]
+    if saved_offers:
+        spec = "import { verifySavedOffers } from './platform-saved-offers';\n" + spec
+        insertions += [
+            ("import { readFileSync } from 'node:fs';",
+             "import { readFileSync, writeFileSync } from 'node:fs';"),
+            ("    await verifyMaterialAllocation(browser, login, origin, id, line.id);",
+             "    await verifyMaterialAllocation(browser, login, origin, id, line.id);\n"
+             "    const selectionFile = process.env.ERP4US_SAVED_OFFERS_SELECTION;\n"
+             "    if (!selectionFile) throw new Error('Missing saved-offer fixture path');\n"
+             "    writeFileSync(selectionFile, JSON.stringify({ order: id, line: line.id,\n"
+             "      plan: buyerDate.expected.plan_id }));"),
+        ]
+        spec += """
+test('real OIDC: saved offers in the classic browser and Registry', async ({ browser, page }) => {
+  test.setTimeout(120000);
+  await verifySavedOffers(browser, page, login, origin);
+});
+"""
+        shutil.copyfile(HERE / "saved-offers.ts", tests / "platform-saved-offers.ts")
     if supplier_quote:
         for fixture_path in ("supplier-quote-draft-v1.json", "supplier-quote-reviewed-save.json"):
             owner_fixture = backend / "contracts/examples/procurement" / fixture_path
@@ -349,7 +370,7 @@ def start_quote_identity(backend, execution, compose, preview):
 
 
 def rehearse_supplier_quote(work, backend, ui, execution, compose, review_compose, preview,
-                           configured_units):
+                            configured_units, saved_offers):
     def run_quote_test(title, env):
         subprocess.run(
             ["npm", "run", "test:e2e", "--", "--workers=1", "--trace=off", "--grep",
@@ -361,6 +382,7 @@ def rehearse_supplier_quote(work, backend, ui, execution, compose, review_compos
     config = json.loads((backend / "ui/public/demo-oidc.json").read_text())
     config["supplierQuoteDrafts"] = True
     browser_config = ui / "public/demo-oidc.json"
+    executable = None
     if configured_units:
         # Register EA/CASE in the new phase while the unit codes are still
         # absent, so the browser can look up the assigned unit record IDs.
@@ -372,6 +394,20 @@ def rehearse_supplier_quote(work, backend, ui, execution, compose, review_compos
         run_quote_test("Article browser configuration and configured quote browser", preview | {
             "ERP4US_PREVIEW_CONFIGURED_UNITS_PROOF": "1",
         })
+        if saved_offers:
+            # The discovery route reopens the existing reservation with the
+            # Preview issuer. Keep the execution plan, terms and issued order.
+            execution.run([*compose, "up", "--no-build", "--no-deps", "--force-recreate",
+                           "-d", "sales", "inventory"], preview, timeout=180)
+            executable = quote_model.build_registry(work, backend, preview)
+            browser_config.write_text(json.dumps(config | {
+                "plannedQuoteSelection": True,
+            }), encoding="utf-8")
+            with quote_model.registry(executable, work, preview) as registry_port:
+                run_quote_test("saved offers in the classic browser and Registry", preview | {
+                    "ERP4US_PREVIEW_CONFIGURED_UNITS_PROOF": "1",
+                    "ERP4US_SAVED_OFFERS_REGISTRY_PORT": registry_port,
+                })
     browser_config.write_text(json.dumps(config), encoding="utf-8")
     # Switch only the two HTTP owners to the Preview issuer; keep the images,
     # initialized stores and supplier seed from the completed execution phase.
@@ -390,7 +426,8 @@ def rehearse_supplier_quote(work, backend, ui, execution, compose, review_compos
         "ERP4US_PREVIEW_QUOTE_COMPOSE": json.dumps(review_compose[1:]),
         "ERP4US_PREVIEW_QUOTE_BACKEND": str(backend),
     })
-    executable = quote_model.build_registry(work, backend, preview)
+    if executable is None:
+        executable = quote_model.build_registry(work, backend, preview)
     config.update(workspaceIntentGateway=True, supplierQuoteModelAssistance=True)
     browser_config.write_text(json.dumps(config), encoding="utf-8")
     with quote_model.provider() as (model_port, seen):
@@ -431,7 +468,7 @@ def require_unused_project(backend, env):
 
 
 def rehearse(work, backend, ui, check_config, use_qualified_identity, supplier_quote,
-             identity_transition_only, configured_units):
+             identity_transition_only, configured_units, saved_offers):
     sys.path.insert(0, str(backend / "tests/integration"))
     import execution_browser as execution
     from fixture_stock_broker import stock_credentials, stock_users
@@ -445,6 +482,8 @@ def rehearse(work, backend, ui, check_config, use_qualified_identity, supplier_q
                     probe.bind(("127.0.0.1", port))
                     probe.listen(1)
     env = execution_environment(work, backend, execution, stock_credentials, stock_users)
+    if saved_offers:
+        env["ERP4US_SAVED_OFFERS_SELECTION"] = str(work / "saved-offers-selection.json")
     base = ["docker", "compose"]
     if check_config and not shutil.which("docker"):
         base = ["docker-compose"]
@@ -528,7 +567,7 @@ def rehearse(work, backend, ui, check_config, use_qualified_identity, supplier_q
              "tests/platform-material-allocation.spec.ts", timeout=540)
         if supplier_quote:
             rehearse_supplier_quote(work, backend, ui, execution, quote_compose, review_compose,
-                                   preview, configured_units)
+                                    preview, configured_units, saved_offers)
     finally:
         try:
             execution.run([*compose, "down", "--volumes", "--remove-orphans"], env, timeout=180)
@@ -550,6 +589,8 @@ def main():
                         help="also prove the synthetic WP1 quote flow at its exact owner revisions")
     parser.add_argument("--configured-units", action="store_true",
                         help="also prove Article configuration and the configured quote browser")
+    parser.add_argument("--saved-offers", action="store_true",
+                        help="also compare planned-line discovery in the browser and Registry")
     parser.add_argument("--identity-transition-only", action="store_true",
                         help="exercise the two WP1 issuers without building owners or running the browser")
     args = parser.parse_args()
@@ -557,11 +598,15 @@ def main():
         parser.error("--identity-transition-only requires --supplier-quote and --qualified-identity")
     if args.configured_units and not args.supplier_quote:
         parser.error("--configured-units requires --supplier-quote")
+    if args.saved_offers and (not args.configured_units or args.identity_transition_only):
+        parser.error("--saved-offers requires --configured-units and the full browser rehearsal")
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     with TemporaryDirectory(prefix="erp4us-allocation-") as directory:
         work = Path(directory)
         backend_pin, ui_pin = BACKEND, UI
-        if args.configured_units:
+        if args.saved_offers:
+            backend_pin, ui_pin = SAVED_OFFERS_BACKEND, SAVED_OFFERS_UI
+        elif args.configured_units:
             backend_pin, ui_pin = CONFIGURED_UNITS_BACKEND, CONFIGURED_UNITS_UI
         elif args.supplier_quote:
             backend_pin, ui_pin = QUOTE_BACKEND, QUOTE_UI
@@ -569,9 +614,9 @@ def main():
         ui = None
         if not args.identity_transition_only:
             ui = checkout(work, "erp4us-ui", ui_pin)
-            prepare_spec(ui, backend, args.supplier_quote, args.configured_units)
+            prepare_spec(ui, backend, args.supplier_quote, args.configured_units, args.saved_offers)
         rehearse(work, backend, ui, args.check_config, args.qualified_identity, args.supplier_quote,
-                 args.identity_transition_only, args.configured_units)
+                 args.identity_transition_only, args.configured_units, args.saved_offers)
 
 
 if __name__ == "__main__":

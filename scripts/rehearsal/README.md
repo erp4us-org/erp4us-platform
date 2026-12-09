@@ -306,15 +306,15 @@ The script uses a fresh project name unless `COMPOSE_PROJECT_NAME` is set;
 an explicitly selected project must have no existing resources.
 
 The `material-allocation` job in the existing **Pinned runtime rehearsal**
-workflow runs `--qualified-identity --supplier-quote --configured-units` on a
+workflow runs `--qualified-identity --supplier-quote --configured-units --saved-offers` on a
 separate GitHub-hosted runner. Without `--supplier-quote` the script shares the
 Backend and UI pins with the `rehearsal`, `reset-reseed`, and `operator-entry`
 jobs.
 To render the Compose model, run `python3 scripts/rehearsal/material_allocation.py --check-config`
-(append `--supplier-quote --configured-units` to validate the CI quote profile);
+(append `--supplier-quote --configured-units --saved-offers` to validate the CI quote profile);
 standalone Compose v2 or later works without a daemon for this check.
 
-The runner checks out public Backend `8a4e0c15dfb205e547fd6530769a40a1453aed0b`
+The default profile checks out public Backend `8a4e0c15dfb205e547fd6530769a40a1453aed0b`
 and UI `6cf37585e9379ed1472c4e923084235a9bc130ed` by exact commit. The UI
 includes the [accessible frozen shortage paths](https://github.com/erp4us-org/erp4us-ui/pull/47).
 The allocation probe checks the quantities separately. It uses
@@ -429,6 +429,32 @@ Compatible selection and issuance on an actual planned line are covered by
 [Backend #380's owner Compose proof](https://github.com/erp4us-org/erp4us/actions/runs/48209920355).
 The [planned-line selection UI](https://github.com/erp4us-org/erp4us-ui/issues/145)
 has separate scope.
+
+#### Saved offers for an exact planned line (Platform #128)
+
+The existing material-allocation job enables `--saved-offers` on top of
+`--supplier-quote --configured-units`. It selects the source merges for
+[Backend #386](https://github.com/erp4us-org/erp4us/pull/386)
+(`4a7eb325629614b10dfb9e29c8c8030b67da993a`, [main CI](https://github.com/erp4us-org/erp4us/actions/runs/48236317921))
+and [UI #148](https://github.com/erp4us-org/erp4us-ui/pull/148)
+(`276b4f730e23cdeb1071aac0aa4e143de76ffa36`, [main CI](https://github.com/erp4us-org/erp4us-ui/actions/runs/48236337142),
+[compatibility](https://github.com/erp4us-org/erp4us-ui/actions/runs/48236337160)).
+Omit `--saved-offers` to use the earlier configured-units pins.
+
+The phase reopens the existing execution plan in the isolated Preview realm,
+after issuance. Two saved offers for the plan's end-plate line are compared
+between the classic Workspace browser flow and the deterministic Registry goal
+using the same verified buyer and scope. The Registry HTTP call supplies the
+selected plan, SKU and material revision explicitly; the central UI does not
+send that selection at these pins. The test checks a supplier filter, an empty
+match, a missing selection, an unknown planned line, and wrong tenant,
+organization and role with no model provider configured.
+
+Discovery must leave the entire terms snapshot unchanged. On the issued line the
+browser shows no confirmation action, and an explicit selection request still
+receives a conflict from Procurement. The existing Backend owner proof covers
+successful selection and replay while terms are still editable. This is
+development source-rehearsal evidence.
 
 The private temporary workspace and unique Compose project are discarded
 on exit, including project volumes and project-tagged images. This fixture
