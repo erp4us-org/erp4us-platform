@@ -6,6 +6,7 @@ import {
   type Browser,
   type Page,
   type Request,
+  type Response,
 } from '@playwright/test';
 import { shortageKey, type Terms } from '../src/procurement-terms-api';
 import type {
@@ -35,7 +36,7 @@ export async function verifySavedOffers(
   origin: string,
 ) {
   const file = process.env.ERP4US_SAVED_OFFERS_SELECTION;
-  const port = process.env.ERP4US_SAVED_OFFERS_REGISTRY_PORT;
+  const port = process.env.ERP4US_QUOTE_REGISTRY_PORT;
   if (!file || !port) throw new Error('Missing isolated saved-offer fixture');
   const { order, line, plan } = JSON.parse(readFileSync(file, 'utf8')) as {
     order: string;
@@ -166,20 +167,63 @@ export async function verifySavedOffers(
       ...(revision === null ? {} : { revision }),
       ...(supplier ? { supplier_id: supplier.id } : {}),
     });
-    const goalPath = `http://127.0.0.1:${port}/v1/workspace/goals`;
+    const question =
+      'Show saved supplier quotes for this planned purchase line';
+    const goalPath = '/v1/workspace/goals';
     const goal = (
       selection?: typeof context & { supplier_id?: string },
       headers = buyer,
     ) =>
-      call(goalPath, headers, {
-        text: 'Show saved supplier quotes for this planned purchase line',
+      call(`http://127.0.0.1:${port}${goalPath}`, headers, {
+        text: question,
         allow_model: true,
         planned_purchase_line: selection,
       });
 
+    async function expectRegistryAnswer(
+      answer: Pick<Response, 'status' | 'json'>,
+      direct: Offers,
+      supplier?: Supplier,
+    ) {
+      expect(answer.status()).toBe(200);
+      const { evidence, ...result } = await answer.json();
+      expect(result).toEqual({
+        kind: 'answer',
+        source: 'deterministic',
+        data: direct,
+      });
+      const url = new URL(evidence, origin);
+      expect(url.pathname).toBe(discoveryPath);
+      expect(Object.fromEntries(url.searchParams)).toEqual({
+        ...queryFor(supplier),
+        limit: '20',
+      });
+    }
+
+    const prompt = page.getByLabel('What do you want to do?');
+    const panel = page.getByRole('region', {
+      name: 'Configured quote on the planned purchase line',
+    });
+    const linePicker = panel.getByLabel('Exact planned purchase line');
+    const search = panel.getByRole('button', { name: 'Find saved offers' });
+    const table = panel.getByRole('table', { name: /Saved supplier offers/ });
+    async function expectOfferRows(items: readonly ConfiguredQuoteSummary[]) {
+      await expect(table.getByRole('row')).toHaveCount(items.length + 1);
+      for (const item of items) {
+        const row = table.getByRole('row', {
+          name: new RegExp(item.quote_reference),
+        });
+        await expect(row).toContainText(`${item.stock_quantity.value} EA`);
+        await expect(row).toContainText(`EUR ${item.rounded_net.amount}`);
+      }
+    }
+
     const writes: string[] = [];
+    const lookups: string[] = [];
     const record = (request: Request) => {
       const { pathname } = new URL(request.url());
+      if (pathname === discoveryPath || pathname === goalPath)
+        lookups.push(`${request.method()} ${pathname}`);
       if (
         /^\/v[12]\/procurement\//.test(pathname) &&
         request.method() !== 'GET'
@@ -188,8 +232,7 @@ export async function verifySavedOffers(
     };
     page.on('request', record);
     try {
-      await test.step('Compare the classic browser and the provider-off deterministic goal for the exact line', async () => {
-        const prompt = page.getByLabel('What do you want to do?');
+      const classic = await test.step('Classic comparison', async () => {
         await prompt.fill(
           `Explain material shortages ${order} ${line} ${plan}`,
         );
@@ -199,27 +242,15 @@ export async function verifySavedOffers(
             name: 'Open the reservation to find saved supplier offers',
           })
           .click();
-        const panel = page.getByRole('region', {
-          name: 'Configured quote on the planned purchase line',
-        });
-        await expect(
-          panel.getByRole('button', { name: 'Find saved offers' }),
-        ).toHaveCount(0);
-        await panel
-          .getByLabel('Exact planned purchase line')
-          .selectOption(shortageKey(chosen));
-        const table = panel.getByRole('table', {
-          name: /Saved supplier offers/,
-        });
+        await expect(search).toHaveCount(0);
+        await linePicker.selectOption(shortageKey(chosen));
 
         async function compare(
           items: readonly ConfiguredQuoteSummary[],
           supplier?: Supplier,
         ) {
           const pending = observe(page, 'GET', discoveryPath);
-          await panel
-            .getByRole('button', { name: 'Find saved offers' })
-            .press('Enter');
+          await search.press('Enter');
           const response = await pending;
           expect(response.status()).toBe(200);
           expect(response.headers()['cache-control']).toBe('no-store');
@@ -230,34 +261,16 @@ export async function verifySavedOffers(
           const direct: Offers = await response.json();
           expect(direct).toEqual({ items, truncated: false });
 
-          const answer = await goal({
-            ...context,
-            ...(supplier ? { supplier_id: supplier.id } : {}),
-          });
-          expect(answer.status()).toBe(200);
-          const { evidence, ...result } = await answer.json();
-          expect(result).toEqual({
-            kind: 'answer',
-            source: 'deterministic',
-            data: direct,
-          });
-          const url = new URL(evidence, origin);
-          expect(url.pathname).toBe(discoveryPath);
-          expect(Object.fromEntries(url.searchParams)).toEqual({
-            ...queryFor(supplier),
-            limit: '20',
-          });
+          await expectRegistryAnswer(
+            await goal({
+              ...context,
+              ...(supplier ? { supplier_id: supplier.id } : {}),
+            }),
+            direct,
+            supplier,
+          );
           if (items.length) {
-            await expect(table.getByRole('row')).toHaveCount(items.length + 1);
-            for (const item of items) {
-              const row = table.getByRole('row', {
-                name: new RegExp(item.quote_reference),
-              });
-              await expect(row).toContainText(
-                `${item.stock_quantity.value} EA`,
-              );
-              await expect(row).toContainText(`EUR ${item.rounded_net.amount}`);
-            }
+            await expectOfferRows(items);
           } else {
             await expect(
               panel.getByText(
@@ -266,9 +279,10 @@ export async function verifySavedOffers(
             ).toBeVisible();
             await expect(table).toHaveCount(0);
           }
+          return direct;
         }
 
-        await compare(expected);
+        const unfiltered = await compare(expected);
         await panel
           .getByText('Filter by supplier (optional)', { exact: true })
           .click();
@@ -292,6 +306,48 @@ export async function verifySavedOffers(
         await expect(
           page.getByRole('heading', { name: 'Issued purchase orders' }),
         ).toBeVisible();
+        return unfiltered;
+      });
+
+      await test.step('Send the global saved-offer question to live Registry only after selecting the line and searching', async () => {
+        lookups.length = 0;
+        await page
+          .getByRole('main')
+          .getByRole('link', { name: 'Sales orders', exact: true })
+          .click();
+        await expect(page).toHaveURL(`${origin}/sales/orders`);
+        await prompt.fill(question);
+        await prompt.press('Enter');
+        await expect(
+          page.getByText(
+            'To find saved supplier offers, open a confirmed order’s reservation',
+            { exact: false },
+          ),
+        ).toBeVisible();
+        const reservation = `/sales/orders/${order}/reservations/${line}`;
+        await page
+          .getByRole('link', { name: 'Check reservation', exact: true })
+          .and(page.locator(`[href="${reservation}"]`))
+          .click();
+        await expect(linePicker).toBeFocused();
+        await expect(linePicker).toHaveValue('');
+        await expect(search).toHaveCount(0);
+        await linePicker.selectOption(shortageKey(chosen));
+        await expect(search).toBeEnabled();
+        expect(lookups).toEqual([]);
+
+        const pending = observe(page, 'POST', goalPath);
+        await search.press('Enter');
+        const answer = await pending;
+        await expectBuyerRequest(answer, buyer.authorization);
+        expect(answer.request().postDataJSON()).toEqual({
+          text: question,
+          allow_model: false,
+          planned_purchase_line: { ...context, limit: 20 },
+        });
+        await expectRegistryAnswer(answer, classic);
+        await expectOfferRows(classic.items);
+        expect(lookups).toEqual([`HEAD ${goalPath}`, `POST ${goalPath}`]);
         await expect(
           panel.getByRole('button', { name: 'Confirm quote selection' }),
         ).toHaveCount(0);

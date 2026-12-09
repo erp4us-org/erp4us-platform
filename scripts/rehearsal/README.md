@@ -430,25 +430,29 @@ Compatible selection and issuance on an actual planned line are covered by
 The [planned-line selection UI](https://github.com/erp4us-org/erp4us-ui/issues/145)
 has separate scope.
 
-#### Saved offers for an exact planned line (Platform #128)
+#### Saved offers for an exact planned line (Platform #128 and #130)
 
 The existing material-allocation job enables `--saved-offers` on top of
 `--supplier-quote --configured-units`. It selects the source merges for
 [Backend #386](https://github.com/erp4us-org/erp4us/pull/386)
 (`4a7eb325629614b10dfb9e29c8c8030b67da993a`, [main CI](https://github.com/erp4us-org/erp4us/actions/runs/48236317921))
-and [UI #148](https://github.com/erp4us-org/erp4us-ui/pull/148)
-(`276b4f730e23cdeb1071aac0aa4e143de76ffa36`, [main CI](https://github.com/erp4us-org/erp4us-ui/actions/runs/48236337142),
-[compatibility](https://github.com/erp4us-org/erp4us-ui/actions/runs/48236337160)).
+and [UI #150](https://github.com/erp4us-org/erp4us-ui/pull/150)
+(`c4f841a433677f33aba4a400e8be2d37067f73e8`, [PR CI](https://github.com/erp4us-org/erp4us-ui/actions/runs/48238142907)).
 Omit `--saved-offers` to use the earlier configured-units pins.
 
 The phase reopens the existing execution plan in the isolated Preview realm,
 after issuance. Two saved offers for the plan's end-plate line are compared
 between the classic Workspace browser flow and the deterministic Registry goal
-using the same verified buyer and scope. The Registry HTTP call supplies the
-selected plan, SKU and material revision explicitly; the central UI does not
-send that selection at these pins. The test checks a supplier filter, an empty
-match, a missing selection, an unknown planned line, and wrong tenant,
-organization and role with no model provider configured.
+using the same verified buyer and scope. The existing proof checks a supplier
+filter, an empty match, a missing selection, an unknown planned line, and
+wrong tenant, organization and role with no model provider configured.
+
+The buyer also asks the supported English question in the global Workspace
+entry, opens the confirmed order's reservation, and selects the exact planned
+line. Only an explicit search sends the selected plan, SKU and material
+revision to live Registry through the same-origin rehearsal proxy. The
+deterministic answer and evidence match the classic Procurement comparison,
+and the browser renders the same frozen offers without a fallback GET.
 
 Discovery must leave the entire terms snapshot unchanged. On the issued line the
 browser shows no confirmation action, and an explicit selection request still

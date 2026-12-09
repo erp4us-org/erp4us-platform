@@ -29,7 +29,7 @@ QUOTE_UI = "2400f9af2b03256aeb2bac742e7f7e31d181c2a2"
 CONFIGURED_UNITS_BACKEND = "8f5d836706a5e6142587720154f8870320a10c98"
 CONFIGURED_UNITS_UI = "86c368bac538f2bc5294ecbae3eda4c4b5de8cad"
 SAVED_OFFERS_BACKEND = "4a7eb325629614b10dfb9e29c8c8030b67da993a"
-SAVED_OFFERS_UI = "276b4f730e23cdeb1071aac0aa4e143de76ffa36"
+SAVED_OFFERS_UI = "c4f841a433677f33aba4a400e8be2d37067f73e8"
 EXECUTION_OVERLAY = "tests/integration/compose.execution-proof.yaml"
 PREVIEW_ISSUER = "https://127.0.0.1:9443/realms/erp4us-preview"
 
@@ -402,11 +402,12 @@ def rehearse_supplier_quote(work, backend, ui, execution, compose, review_compos
             executable = quote_model.build_registry(work, backend, preview)
             browser_config.write_text(json.dumps(config | {
                 "plannedQuoteSelection": True,
+                "workspaceIntentGateway": True,
             }), encoding="utf-8")
             with quote_model.registry(executable, work, preview) as registry_port:
                 run_quote_test("saved offers in the classic browser and Registry", preview | {
                     "ERP4US_PREVIEW_CONFIGURED_UNITS_PROOF": "1",
-                    "ERP4US_SAVED_OFFERS_REGISTRY_PORT": registry_port,
+                    "ERP4US_QUOTE_REGISTRY_PORT": registry_port,
                 })
     browser_config.write_text(json.dumps(config), encoding="utf-8")
     # Switch only the two HTTP owners to the Preview issuer; keep the images,
