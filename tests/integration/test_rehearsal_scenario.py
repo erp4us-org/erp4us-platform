@@ -90,7 +90,7 @@ class RehearsalScenarioTests(unittest.TestCase):
             with self.subTest(changes=changes):
                 self.inventory.write_text(json.dumps(baseline | changes), encoding="utf-8")
                 result = subprocess.run(
-                    [sys.executable, str(REHEARSAL / "material_allocation.py"), "--check-config",
+                    [sys.executable, "-B", str(REHEARSAL / "material_allocation.py"), "--check-config",
                      "--supplier-quote", "--configured-units", "--saved-offers",
                      "--seed-profile", str(self.inventory)],
                     capture_output=True, text=True, check=False,
