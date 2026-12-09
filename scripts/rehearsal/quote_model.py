@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 from pathlib import Path
+import re
 import selectors
 import signal
 import socket
@@ -17,6 +18,7 @@ QUOTE = "Review supplier quote: 2 cases of 12, EUR .45 per 100"
 EXPLICIT = QUOTE + " pieces"
 WRITE = "Review supplier quote: 1 CASE, EUR 4 per 1 CASE"
 MODEL = "synthetic-quote-intent"
+RECORD_ID = re.compile(r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b", re.IGNORECASE)
 
 
 @contextmanager
@@ -37,7 +39,7 @@ def provider():
             prompt = request["messages"][0]["content"]
             question = json.loads(prompt.split("Question (JSON string): ", 1)[1])
             if (request["model"] != MODEL or request["stream"] is not False
-                    or any(value in prompt for value in (TENANT, ORGANIZATION, "Q-MODEL-REHEARSAL"))
+                    or RECORD_ID.search(prompt) or "Q-MODEL-REHEARSAL" in prompt
                     or question not in (QUOTE, EXPLICIT, WRITE)):
                 self.send_error(400)
                 return

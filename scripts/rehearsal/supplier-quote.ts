@@ -504,13 +504,6 @@ export async function verifyAssistedSupplierQuote(
   const posts = observeDraftPosts(page);
 
   await test.step('Registry refuses a write intent and denies model use outside the buyer grant and scope', async () => {
-    for (const headers of denied) {
-      expect(
-        (
-          await api.post(goalPath, { headers, data: request(explicitQuote) })
-        ).status(),
-      ).toBe(403);
-    }
     const invalid = await api.post(goalPath, {
       headers: buyer,
       data: request('Review supplier quote: 1 CASE, EUR 4 per 1 CASE'),
@@ -520,6 +513,13 @@ export async function verifyAssistedSupplierQuote(
       kind: 'clarification',
       reason: 'model_invalid',
     });
+    for (const headers of denied) {
+      expect(
+        (
+          await api.post(goalPath, { headers, data: request(explicitQuote) })
+        ).status(),
+      ).toBe(403);
+    }
     const ambiguous = await api.post(goalPath, {
       headers: buyer,
       data: request(

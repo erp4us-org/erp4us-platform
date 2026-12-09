@@ -16,8 +16,8 @@ from urllib.error import HTTPError, URLError
 from urllib.request import HTTPSHandler, ProxyHandler, build_opener
 from uuid import uuid4
 
-from qualified_identity import write_qualified_identity_override
 import quote_model
+from qualified_identity import write_qualified_identity_override
 
 
 HERE = Path(__file__).resolve().parent
