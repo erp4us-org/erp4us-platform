@@ -87,6 +87,7 @@ export async function verifyMaterialAllocation(
   origin: string,
   order: string,
   line: string,
+  receive?: (afterPartial: () => Promise<void>) => Promise<void>,
 ) {
   const reservation = `/v1/inventory/reservations/${order}/${line}`;
   const contexts: Awaited<ReturnType<Browser['newContext']>>[] = [];
@@ -286,13 +287,8 @@ export async function verifyMaterialAllocation(
       }
     });
 
-    await test.step('Post exactly six physical end plates as the receiver', async () => {
-      const receiver = await signIn('purchase-receiver');
-      await postSixPlates(receiver.page, order);
-    });
-
-    const after =
-      await test.step('Read changed allocation with unchanged frozen evidence', () =>
+    async function checkPartialReceipt() {
+      const after = await test.step('Read changed allocation with unchanged frozen evidence', () =>
         readEvidence('14', '6', async () => {
           const goal = page.getByLabel('What do you want to do?');
           await goal.fill(
@@ -300,7 +296,19 @@ export async function verifyMaterialAllocation(
           );
           await goal.press('Enter');
         }));
-    expect(after).toEqual(before);
+      expect(after).toEqual(before);
+    }
+
+    if (receive) {
+      await test.step('Receive all issued material, including partial receipt and lost-reply recovery', () =>
+        receive(checkPartialReceipt));
+    } else {
+      await test.step('Post exactly six physical end plates as the receiver', async () => {
+        const receiver = await signIn('purchase-receiver');
+        await postSixPlates(receiver.page, order);
+      });
+      await checkPartialReceipt();
+    }
     expect(reads).toEqual([
       `GET ${frozenPath}`,
       `GET ${livePath}`,

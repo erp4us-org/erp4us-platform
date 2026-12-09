@@ -83,8 +83,11 @@ jobs:
         with:
           node-version: '24.22.3'
           package-manager-cache: false
-      - name: Rehearse allocation, configured quotes and saved-offer discovery with real OIDC
-        run: python3 scripts/rehearsal/material_allocation.py --qualified-identity --supplier-quote --configured-units --saved-offers
+      - name: Rehearse NovaMotion seed and execution, allocation, configured quotes and saved-offer discovery with real OIDC
+        run: >-
+          python3 scripts/rehearsal/material_allocation.py --qualified-identity
+          --supplier-quote --configured-units --saved-offers
+          --seed-profile scripts/rehearsal/seed-profile-v1.json
   reset-reseed:
     runs-on: ubuntu-24.04
     timeout-minutes: 65
