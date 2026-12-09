@@ -17,6 +17,7 @@ import {
   policySavedRegion,
   previewButton,
   quoteDrafts,
+  quotePage,
   quotePreview,
   quoteTitle,
   reviewRegion,
@@ -29,6 +30,10 @@ type Login = (page: Page, role: Role) => Promise<void>;
 type Terms = typeof fixtureTerms;
 const origin = 'http://127.0.0.1:4200';
 const run = promisify(execFile);
+const goalPath = '/v1/workspace/goals';
+const bareQuote = 'Review supplier quote: 2 cases of 12, EUR .45 per 100';
+const explicitQuote = `${bareQuote} pieces`;
+const assistSend = 'Suggest quote terms with model assistance';
 
 async function signIn(page: Page, role: Role, login: Login) {
   const [session] = await Promise.all([
@@ -42,7 +47,11 @@ async function signIn(page: Page, role: Role, login: Login) {
   return { ...novaMotion, authorization };
 }
 
-function observe(page: Page, method: 'GET' | 'POST', path: string | RegExp) {
+function observe(
+  page: Page,
+  method: 'GET' | 'HEAD' | 'POST',
+  path: string | RegExp,
+) {
   return page.waitForResponse(
     (response) =>
       response.request().method() === method &&
@@ -119,7 +128,6 @@ async function prepareQuote(
   await page
     .getByLabel('Company and organization')
     .selectOption({ label: 'NovaMotion' });
-  await page.getByRole('link', { name: quoteTitle }).click();
   return {
     api,
     buyer,
@@ -175,6 +183,16 @@ export async function verifySupplierQuote(
 ) {
   const { api, buyer, terms, supplier, rule, denied, revisePack } =
     await prepareQuote(page, stewardPage, login, fixtureTerms);
+  const goal = page.getByLabel('What do you want to do?');
+  const modelRequests: string[] = [];
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === goalPath) {
+      modelRequests.push(request.method());
+    }
+  });
+  await goal.fill(explicitQuote);
+  await expect(page.getByRole('button', { name: assistSend })).toHaveCount(0);
+  await page.getByRole('link', { name: quoteTitle }).click();
   const historical = fixture.saved_draft.calculation;
   const calculation = {
     ...historical,
@@ -270,6 +288,7 @@ export async function verifySupplierQuote(
     await expect(saved).toContainText(
       `${historical.rounding.policy} · Revision ${historical.rounding.revision}`,
     );
+    expect(modelRequests).toEqual([]);
   });
 }
 
@@ -289,6 +308,7 @@ export async function verifyReviewedSupplierQuote(
   const expected = reviewedFixture.review_response.calculation;
   const { api, buyer, terms, supplier, rule, denied, revisePack } =
     await prepareQuote(page, stewardPage, login, expected.terms);
+  await page.getByRole('link', { name: quoteTitle }).click();
   const calculation = {
     ...expected,
     terms,
@@ -431,5 +451,257 @@ export async function verifyReviewedSupplierQuote(
     } finally {
       await manageMasterData('start');
     }
+  });
+}
+
+export async function verifyAssistedSupplierQuote(
+  page: Page,
+  stewardPage: Page,
+  login: Login,
+) {
+  const { api, buyer, terms, supplier, rule, denied } = await prepareQuote(
+    page,
+    stewardPage,
+    login,
+    { ...fixtureTerms, quote_reference: 'Q-MODEL-REHEARSAL' },
+  );
+  const ownerCalculation = {
+    ...fixture.saved_draft.calculation,
+    terms,
+    supplier,
+    pack_rule: rule,
+    rounding: reviewedFixture.review_response.calculation.rounding,
+  };
+  const selection = {
+    article_id: terms.article_id,
+    supplier_id: terms.supplier_id,
+    quote_reference: terms.quote_reference,
+  };
+  const unknown = {
+    article_id: null,
+    supplier_id: null,
+    quote_reference: null,
+  };
+  const proposal = (explicit: boolean) => ({
+    kind: 'supplier_quote_review',
+    source: 'model',
+    terms: {
+      ...terms,
+      ...unknown,
+      unit_price: {
+        ...terms.unit_price,
+        per: { value: '100', unit: explicit ? 'EA' : null },
+      },
+    },
+    reported_pack_size: '12',
+    missing: [
+      ...Object.keys(unknown),
+      ...(explicit ? [] : ['price_basis_unit']),
+    ],
+    preview: null,
+  });
+  const request = (text: string) => ({ text, allow_model: true });
+  const posts = observeDraftPosts(page);
+
+  await test.step('Registry refuses a write intent and denies model use outside the buyer grant and scope', async () => {
+    for (const headers of denied) {
+      expect(
+        (
+          await api.post(goalPath, { headers, data: request(explicitQuote) })
+        ).status(),
+      ).toBe(403);
+    }
+    const invalid = await api.post(goalPath, {
+      headers: buyer,
+      data: request('Review supplier quote: 1 CASE, EUR 4 per 1 CASE'),
+    });
+    expect(invalid.status()).toBe(200);
+    expect(await invalid.json()).toEqual({
+      kind: 'clarification',
+      reason: 'model_invalid',
+    });
+    const ambiguous = await api.post(goalPath, {
+      headers: buyer,
+      data: request(
+        'Review supplier quote: 2 cases of 12 or 24, EUR .45 per 100',
+      ),
+    });
+    expect(ambiguous.status()).toBe(200);
+    expect(await ambiguous.json()).toEqual({
+      kind: 'clarification',
+      reason: 'quote_terms',
+    });
+  });
+
+  const article = page.getByLabel('Article ID', { exact: true });
+  const supplierId = page.getByLabel('Supplier ID', { exact: true });
+  const reference = page.getByLabel('Supplier quote reference');
+  const review = page.getByRole('button', { name: halfUpPreviewButton });
+  const save = page.getByRole('button', {
+    name: halfUpSaveButton,
+    exact: true,
+  });
+  const chooseRecords = async () => {
+    await article.fill(terms.article_id);
+    await supplierId.fill(terms.supplier_id);
+    await reference.fill(terms.quote_reference);
+  };
+  const transferProposal = async (explicit: boolean) => {
+    const text = explicit ? explicitQuote : bareQuote;
+    await page.getByLabel('What do you want to do?').fill(text);
+    const probed = observe(page, 'HEAD', goalPath);
+    const answered = observe(page, 'POST', goalPath);
+    await page.getByRole('button', { name: assistSend }).press('Enter');
+    const probe = await probed;
+    expect(probe.status()).toBe(204);
+    expect(await probe.headerValue('x-erp4us-workspace-intent-contract')).toBe(
+      'read-v1',
+    );
+    for (const header of ['authorization', ...Object.keys(novaMotion)]) {
+      expect((await probe.request().headerValue(header)) === null).toBe(true);
+    }
+    const response = await answered;
+    expect(response.status()).toBe(200);
+    await expectBuyerRequest(response, buyer.authorization);
+    expect(response.request().postDataJSON()).toEqual(request(text));
+    expect(await response.json()).toEqual(proposal(explicit));
+    await expect(
+      page.getByText('Reported units per pack', { exact: true }),
+    ).toBeVisible();
+    if (!explicit) {
+      await expect(
+        page.getByRole('listitem').filter({ hasText: /^Price unit$/ }),
+      ).toBeVisible();
+    }
+    expect(posts).toEqual([]);
+    await expect(page).toHaveURL(`${origin}/`);
+    await page
+      .getByRole('button', { name: 'Use suggested terms in buyer review' })
+      .press('Enter');
+    await expect(page).toHaveURL(`${origin}${quotePage}`);
+    for (const field of [article, supplierId, reference]) {
+      await expect(field).toHaveValue('');
+    }
+    await expect(page.getByLabel('Quantity', { exact: true })).toHaveValue('2');
+    await expect(page.getByLabel('Quantity unit')).toHaveValue('CASE');
+    await expect(page.getByLabel('Price amount')).toHaveValue('0.45');
+    await expect(page.getByLabel('Price basis (per)')).toHaveValue('100');
+    await expect(page.getByLabel('Price unit', { exact: true })).toHaveValue(
+      explicit ? 'EA' : '',
+    );
+    expect(posts).toEqual([]);
+  };
+
+  await test.step('Missing price unit blocks both Registry preview and buyer review', async () => {
+    await transferProposal(false);
+    await chooseRecords();
+    await review.press('Enter');
+    await expect(page.getByText(/Check the scoped IDs/)).toBeVisible();
+    await expect(save).toHaveCount(0);
+    expect(posts).toEqual([]);
+    const partial = await api.post(goalPath, {
+      headers: buyer,
+      data: { ...request(bareQuote), quote_selection: selection },
+    });
+    expect(partial.status()).toBe(200);
+    const expected = proposal(false);
+    expect(await partial.json()).toEqual({
+      ...expected,
+      terms: { ...expected.terms, ...selection },
+      missing: ['price_basis_unit'],
+    });
+  });
+
+  await test.step('Explicit terms reach Procurement; only the buyer can review, save and reopen the draft', async () => {
+    await page.getByRole('link', { name: 'erp4us', exact: true }).click();
+    await transferProposal(true);
+    await chooseRecords();
+
+    // Registry can ask only for the unbound preview. That evidence does not
+    // authorize a save; Workspace requests a fresh draft-specific review.
+    const unbound = await api.post(goalPath, {
+      headers: buyer,
+      data: { ...request(explicitQuote), quote_selection: selection },
+    });
+    expect(unbound.status()).toBe(200);
+    expect(await unbound.json()).toEqual({
+      ...proposal(true),
+      terms,
+      missing: [],
+      preview: ownerCalculation,
+    });
+    const reviewed = observe(
+      page,
+      'POST',
+      new RegExp(`^${quoteDrafts}[0-9a-f-]{36}/policy-versioned/preview$`),
+    );
+    await review.press('Enter');
+    const response = await reviewed;
+    expect(response.status()).toBe(200);
+    await expectBuyerRequest(response, buyer.authorization);
+    expect(response.request().postDataJSON()).toEqual(terms);
+    const { calculation, review_token: token } = await response.json();
+    expect(calculation).toEqual(ownerCalculation);
+    expect(typeof token === 'string' && token.length > 0).toBe(true);
+    const reviewPath = new URL(response.url()).pathname;
+    const id = reviewPath.slice(quoteDrafts.length).split('/')[0];
+    const path = policyDraft(id);
+    const result = page.getByRole('region', { name: halfUpReviewRegion });
+    for (const value of ['24 EA', 'EUR 0.108', 'EUR 0.11']) {
+      await expect(result.getByText(value, { exact: true })).toBeVisible();
+    }
+    expect(posts).toEqual([reviewPath]);
+    expect((await api.get(path, { headers: buyer })).status()).toBe(404);
+    expect(
+      (await api.post(path, { headers: buyer, data: { terms } })).status(),
+    ).toBe(400);
+    for (const headers of denied) {
+      expect(
+        (await api.post(reviewPath, { headers, data: terms })).status(),
+      ).toBe(403);
+      expect(
+        (
+          await api.post(path, {
+            headers,
+            data: { terms, review_token: token },
+          })
+        ).status(),
+      ).toBe(403);
+      expect((await api.get(path, { headers })).status()).toBe(403);
+    }
+    expect((await api.get(path, { headers: buyer })).status()).toBe(404);
+
+    const saved = observe(page, 'POST', path);
+    await save.press('Enter');
+    const receipt = await saved;
+    expect(receipt.status()).toBe(201);
+    await expectBuyerRequest(receipt, buyer.authorization);
+    const sent = receipt.request().postDataJSON();
+    expect(sent.terms).toEqual(terms);
+    expect(sent.review_token === token).toBe(true);
+    expect(posts).toEqual([reviewPath, path]);
+    const snapshot = {
+      draft_id: id,
+      status: 'draft',
+      calculation: ownerCalculation,
+    };
+    expect(await receipt.json()).toEqual(snapshot);
+
+    await expect(
+      page.getByText('Procurement confirmed the non-binding draft.'),
+    ).toBeVisible();
+    await page.getByRole('link', { name: 'erp4us', exact: true }).click();
+    await page.getByRole('link', { name: quoteTitle }).click();
+    await page.getByLabel('Saved draft ID').fill(id);
+    const reopened = observe(page, 'GET', path);
+    await page.getByRole('button', { name: policyReadButton }).press('Enter');
+    const read = await reopened;
+    expect(read.status()).toBe(200);
+    await expectBuyerRequest(read, buyer.authorization);
+    expect(await read.json()).toEqual(snapshot);
+    await expect(
+      page.getByRole('region', { name: policySavedRegion }),
+    ).toContainText(id);
+    expect(posts).toEqual([reviewPath, path]);
   });
 }

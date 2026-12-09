@@ -17,6 +17,7 @@ from urllib.request import HTTPSHandler, ProxyHandler, build_opener
 from uuid import uuid4
 
 from qualified_identity import write_qualified_identity_override
+import quote_model
 
 
 HERE = Path(__file__).resolve().parent
@@ -106,7 +107,7 @@ def prepare_spec(ui, backend, supplier_quote):
             ui_fixture = tests / "fixtures" / fixture_path
             if json.loads(owner_fixture.read_text()) != json.loads(ui_fixture.read_text()):
                 raise RuntimeError(f"The pinned UI and Backend fixtures disagree: {fixture_path}")
-        spec = ("import { verifyReviewedSupplierQuote, verifySupplierQuote } "
+        spec = ("import { verifyAssistedSupplierQuote, verifyReviewedSupplierQuote, verifySupplierQuote } "
                 "from './platform-supplier-quote';\n" + spec)
         insertions += [
             ("    | 'platform-monitor'\n", "    | 'platform-monitor'\n    | 'catalog-steward'\n"),
@@ -117,6 +118,7 @@ def prepare_spec(ui, backend, supplier_quote):
 for (const quote of [
   { title: 'legacy supplier quote', verify: verifySupplierQuote },
   { title: 'reviewed half-up supplier quote', verify: verifyReviewedSupplierQuote },
+  { title: 'model-assisted supplier quote', verify: verifyAssistedSupplierQuote },
 ]) {
   test(`real OIDC: buyer saves and reopens a ${quote.title}`, async ({ browser, page }) => {
     if (process.env.ERP4US_PREVIEW_SUPPLIER_QUOTE_PROOF !== '1' || execution) {
@@ -133,6 +135,11 @@ for (const quote of [
 }
 """
         shutil.copyfile(HERE / "supplier-quote.ts", tests / "platform-supplier-quote.ts")
+        proxy = ui / "proxy.cjs"
+        proxy.write_text(proxy.read_text() + """
+module.exports = { ...require('./platform-quote-model-proxy.cjs'), ...module.exports };
+""", encoding="utf-8")
+        shutil.copyfile(HERE / "quote-model-proxy.cjs", ui / "platform-quote-model-proxy.cjs")
     for anchor, replacement in insertions:
         if spec.count(anchor) != 1:
             raise RuntimeError("The pinned browser fixture no longer has the expected insertion point")
@@ -284,7 +291,7 @@ def start_quote_identity(backend, execution, compose, preview):
         raise
 
 
-def rehearse_supplier_quote(backend, ui, execution, compose, review_compose, preview):
+def rehearse_supplier_quote(work, backend, ui, execution, compose, review_compose, preview):
     def run_quote_test(title, env):
         subprocess.run(
             ["npm", "run", "test:e2e", "--", "--workers=1", "--trace=off", "--grep",
@@ -313,6 +320,17 @@ def rehearse_supplier_quote(backend, ui, execution, compose, review_compose, pre
         "ERP4US_PREVIEW_QUOTE_COMPOSE": json.dumps(review_compose[1:]),
         "ERP4US_PREVIEW_QUOTE_BACKEND": str(backend),
     })
+    executable = quote_model.build_registry(work, backend, preview)
+    config.update(workspaceIntentGateway=True, supplierQuoteModelAssistance=True)
+    browser_config.write_text(json.dumps(config), encoding="utf-8")
+    with quote_model.provider() as (model_port, seen):
+        with quote_model.registry(executable, work, preview, model_port) as registry_port:
+            run_quote_test("model-assisted supplier quote", preview | {
+                "ERP4US_QUOTE_REGISTRY_PORT": registry_port,
+            })
+        if seen != [quote_model.WRITE, quote_model.QUOTE, quote_model.QUOTE,
+                    quote_model.EXPLICIT, quote_model.EXPLICIT]:
+            raise RuntimeError("The quote model received unexpected requests or missed an allowed request")
 
 
 def require_unused_project(backend, env):
@@ -428,7 +446,7 @@ def rehearse(work, backend, ui, check_config, use_qualified_identity, supplier_q
              "production user saves and confirms a priced order",
              "tests/platform-material-allocation.spec.ts", timeout=540)
         if supplier_quote:
-            rehearse_supplier_quote(backend, ui, execution, quote_compose, review_compose, preview)
+            rehearse_supplier_quote(work, backend, ui, execution, quote_compose, review_compose, preview)
     finally:
         try:
             execution.run([*compose, "down", "--volumes", "--remove-orphans"], env, timeout=180)
