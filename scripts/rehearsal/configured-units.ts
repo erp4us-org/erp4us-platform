@@ -256,6 +256,7 @@ export async function verifyConfiguredUnits(
     await stewardPage
       .getByRole('link', { name: 'erp4us', exact: true })
       .click();
+    await expect(stewardPage).toHaveURL(/\/$/);
     await expect(
       stewardPage.getByRole('link', { name: quoteTitle }),
     ).toHaveCount(0);
@@ -591,7 +592,9 @@ export async function verifyConfiguredModelHandoff(
   });
   const values = ['20 EA', '1 CASE = 10 EA', 'EUR 0.09'];
   for (const value of values) {
-    await expect(quote.review.getByText(value, { exact: true })).toBeVisible();
+    await expect(
+      quote.review.getByText(value, { exact: true }).first(),
+    ).toBeVisible();
   }
   expect(quote.posts).toEqual([`${mismatch.path}/preview`, `${path}/preview`]);
   expect((await api.get(path, { headers: buyer })).status()).toBe(404);
