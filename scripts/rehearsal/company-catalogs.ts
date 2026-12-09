@@ -402,11 +402,12 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
     async function reopenWithSso(href: string, navigate: () => Promise<unknown>) {
       await navigate();
       await expect(status).toHaveText('Sign in to browse business partners in your organization.');
-      await page.getByRole('banner').getByRole('link', { name: 'Workspace access' }).click();
       try {
+        await page.getByRole('banner').getByRole('link', { name: 'Local demo access', exact: true })
+          .click({ timeout: 15_000 });
         const [session] = await Promise.all([
           page.waitForRequest(`${origin}/v1/session`, { timeout: 15_000 }),
-          page.getByRole('button', { name: 'Sign in with Keycloak' }).click(),
+          page.getByRole('button', { name: 'Sign in with Keycloak' }).click({ timeout: 15_000 }),
         ]);
         const authorization = await session.headerValue('authorization');
         if (authorization?.startsWith('Bearer ')) {
