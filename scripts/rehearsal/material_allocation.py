@@ -32,6 +32,25 @@ SAVED_OFFERS_BACKEND = "4a7eb325629614b10dfb9e29c8c8030b67da993a"
 SAVED_OFFERS_UI = "c4f841a433677f33aba4a400e8be2d37067f73e8"
 EXECUTION_OVERLAY = "tests/integration/compose.execution-proof.yaml"
 PREVIEW_ISSUER = "https://127.0.0.1:9443/realms/erp4us-preview"
+SEED_SERVICES = ("manufacturing-seed", "master-data-seed", "inventory-seed")
+DATASET_COUNTS = ("companies", "customers", "suppliers", "articles", "products")
+
+
+def load_seed_profile(path):
+    profile = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(profile, dict) or set(profile) != {"schema_version", "profile", "expected_counts"}:
+        raise ValueError("expected schema_version, profile and expected_counts")
+    if type(profile["schema_version"]) is not int or profile["schema_version"] != 1:
+        raise ValueError("unsupported seed profile schema_version")
+    if profile["profile"] != "novamotion-v1":
+        raise ValueError("the pinned owners only support novamotion-v1")
+    counts = profile["expected_counts"]
+    if (not isinstance(counts, dict) or set(counts) != set(DATASET_COUNTS)
+            or any(type(counts[key]) is not int or not 1 <= counts[key] <= 50 for key in DATASET_COUNTS)):
+        raise ValueError("expected positive integer counts (at most 50) for " + ", ".join(DATASET_COUNTS))
+    if counts["companies"] != 1:
+        raise ValueError("novamotion-v1 seeds exactly one company")
+    return profile
 
 
 def checkout(work, repo, revision):
@@ -52,11 +71,24 @@ def checkout(work, repo, revision):
     return dest
 
 
-def prepare_spec(ui, backend, supplier_quote, configured_units=False, saved_offers=False):
+def prepare_spec(ui, backend, supplier_quote, configured_units=False, saved_offers=False, seed_profile=None):
     tests = ui / "tests"
     # Keep upstream login, order, netting, approval and issuance assertions.
     # Insert the Platform checks only into a generated copy of the spec.
     spec = (tests / "preview-signin.spec.ts").read_text()
+    allocation = "    await verifyMaterialAllocation(browser, login, origin, id, line.id);"
+    if seed_profile is not None:
+        allocation = """    const walkthrough = executionWalkthrough(browser, login, origin, id, line.id);
+    await verifyMaterialAllocation(browser, login, origin, id, line.id, (afterPartial) =>
+      verifyReceiptBrowser(browser, login, id, {
+        baseURL: origin, splitRails: true,
+        afterPartial: async () => {
+          await afterPartial();
+          await walkthrough.afterPartialReceipt();
+        },
+      }));
+    await test.step('Release and complete three exact runs through distinct actors', walkthrough.manufacture);
+    await test.step('Ship all ten and reopen the committed posting', walkthrough.dispatch);"""
     insertions = [
         ("test.use({ ignoreHTTPSErrors:", "import { verifyMaterialAllocation } from './platform-material-allocation';\n"
          "import { reopenRequestedDate, saveRequestedDate, verifyDeliveryDateReview } from './platform-delivery-date';\n\n"
@@ -102,20 +134,34 @@ def prepare_spec(ui, backend, supplier_quote, configured_units=False, saved_offe
          "  await expect(proposalRef).toHaveText(ref);"),
         ("    if (receiptProbe) {", "    if (!buyerDate) throw new Error('Missing saved buyer date evidence');\n"
           "    await verifyDeliveryDateReview(page, issued, response, buyerDate);\n"
-         "    await verifyMaterialAllocation(browser, login, origin, id, line.id);\n"
+          f"{allocation}\n"
          "    if (receiptProbe) {"),
     ]
+    if seed_profile is not None:
+        spec = "import { verifySeedDataset } from './platform-seed-dataset';\n" + spec
+        insertions += [
+            ("  await login(page, 'production');\n  await page.getByRole('link', { name: 'Sales orders' }).click();",
+             "  const seeded = await verifySeedDataset(page, login);\n"
+             "  await page.getByRole('link', { name: 'Sales orders' }).click();"),
+            ("  const { id, line } = await draft.json();",
+             "  const { id, line, customer } = await draft.json();\n"
+             "  expect(customer.id).toBe(seeded.customerId);"),
+            ("      purchaseOrderId = result.purchase_orders[0].purchase_order_id;",
+             "      expect(result.purchase_orders[0].supplier.id).toBe(seeded.supplierId);\n"
+             "      purchaseOrderId = result.purchase_orders[0].purchase_order_id;"),
+        ]
+        shutil.copyfile(HERE / "seed-dataset.ts", tests / "platform-seed-dataset.ts")
     if saved_offers:
         spec = "import { verifySavedOffers } from './platform-saved-offers';\n" + spec
         insertions += [
             ("import { readFileSync } from 'node:fs';",
              "import { readFileSync, writeFileSync } from 'node:fs';"),
-            ("    await verifyMaterialAllocation(browser, login, origin, id, line.id);",
-             "    await verifyMaterialAllocation(browser, login, origin, id, line.id);\n"
+            ("    if (receiptProbe) {",
              "    const selectionFile = process.env.ERP4US_SAVED_OFFERS_SELECTION;\n"
              "    if (!selectionFile) throw new Error('Missing saved-offer fixture path');\n"
              "    writeFileSync(selectionFile, JSON.stringify({ order: id, line: line.id,\n"
-             "      plan: buyerDate.expected.plan_id }));"),
+             "      plan: buyerDate.expected.plan_id }));\n"
+             "    if (receiptProbe) {"),
         ]
         spec += """
 test('real OIDC: saved offers in the classic browser and Registry', async ({ browser, page }) => {
@@ -469,7 +515,7 @@ def require_unused_project(backend, env):
 
 
 def rehearse(work, backend, ui, check_config, use_qualified_identity, supplier_quote,
-             identity_transition_only, configured_units, saved_offers):
+             identity_transition_only, configured_units, saved_offers, seed_profile=None):
     sys.path.insert(0, str(backend / "tests/integration"))
     import execution_browser as execution
     from fixture_stock_broker import stock_credentials, stock_users
@@ -529,6 +575,13 @@ def rehearse(work, backend, ui, check_config, use_qualified_identity, supplier_q
     if check_config:
         return
     require_unused_project(backend, env)
+    if seed_profile is not None:
+        env["ERP4US_SEED_DATASET"] = json.dumps({
+            "profile": seed_profile,
+            "backend": str(backend),
+            "compose": compose,
+            "seeds": [*SEED_SERVICES, "master-data-catalog-seed"],
+        })
 
     def npm(*args, timeout):
         subprocess.run(["npm", *args], cwd=ui, env=env, check=True, timeout=timeout)
@@ -552,8 +605,11 @@ def rehearse(work, backend, ui, check_config, use_qualified_identity, supplier_q
         execution.run([*compose, "up", "--build", "-d", "master-data", "manufacturing",
                        "sales", "sales-relay", "inventory", "procurement", "delivery-init"],
                       env, timeout=2400)
-        for seed in ("manufacturing-seed", "master-data-seed", "inventory-seed"):
-            execution.run([*compose, "run", "--rm", "-T", seed], env, timeout=120)
+        # With a dataset profile, the browser probe reads live owner state
+        # between the two seed passes before creating the first order.
+        if seed_profile is None:
+            for seed in SEED_SERVICES:
+                execution.run([*compose, "run", "--rm", "-T", seed], env, timeout=120)
         workers = ("inventory-worker", "inventory-plan-relay", "procurement-worker")
         worker_images = subprocess.check_output(
             [*compose, "config", "--images", *workers], cwd=backend, env=env, text=True, timeout=30,
@@ -563,9 +619,15 @@ def rehearse(work, backend, ui, check_config, use_qualified_identity, supplier_q
         execution.run(["docker", "image", "inspect", "--format", "{{.RepoTags}}", *local_images],
                       env, timeout=30)
         execution.run([*compose, "up", "--no-build", "-d", *workers], env, timeout=180)
+        if seed_profile is not None:
+            execution.run([*compose, "up", "--no-build", "-d", "manufacturing-completion-relay",
+                           "inventory-production-worker", "sales-dispatch-relay", "inventory-dispatch-worker",
+                           "inventory-dispatch-result-relay", "sales-dispatch-result-worker"], env, timeout=240)
         npm("run", "test:e2e", "--", "--workers=1", "--trace=off", "--grep",
              "production user saves and confirms a priced order",
              "tests/platform-material-allocation.spec.ts", timeout=540)
+        if seed_profile is not None:
+            execution.reconcile_inventory(compose, env)
         if supplier_quote:
             rehearse_supplier_quote(work, backend, ui, execution, quote_compose, review_compose,
                                     preview, configured_units, saved_offers)
@@ -594,6 +656,8 @@ def main():
                         help="also compare planned-line discovery in the browser and Registry")
     parser.add_argument("--identity-transition-only", action="store_true",
                         help="exercise the two WP1 issuers without building owners or running the browser")
+    parser.add_argument("--seed-profile", type=Path,
+                        help="rehearse a versioned owner seed and its expected counts in the saved-offers stack")
     args = parser.parse_args()
     if args.identity_transition_only and not (args.supplier_quote and args.qualified_identity):
         parser.error("--identity-transition-only requires --supplier-quote and --qualified-identity")
@@ -601,6 +665,14 @@ def main():
         parser.error("--configured-units requires --supplier-quote")
     if args.saved_offers and (not args.configured_units or args.identity_transition_only):
         parser.error("--saved-offers requires --configured-units and the full browser rehearsal")
+    seed_profile = None
+    if args.seed_profile is not None:
+        if not args.saved_offers:
+            parser.error("--seed-profile requires --saved-offers")
+        try:
+            seed_profile = load_seed_profile(args.seed_profile)
+        except (OSError, ValueError) as error:
+            parser.error(f"{args.seed_profile}: {error}")
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     with TemporaryDirectory(prefix="erp4us-allocation-") as directory:
         work = Path(directory)
@@ -615,9 +687,9 @@ def main():
         ui = None
         if not args.identity_transition_only:
             ui = checkout(work, "erp4us-ui", ui_pin)
-            prepare_spec(ui, backend, args.supplier_quote, args.configured_units, args.saved_offers)
+            prepare_spec(ui, backend, args.supplier_quote, args.configured_units, args.saved_offers, seed_profile)
         rehearse(work, backend, ui, args.check_config, args.qualified_identity, args.supplier_quote,
-                 args.identity_transition_only, args.configured_units, args.saved_offers)
+                 args.identity_transition_only, args.configured_units, args.saved_offers, seed_profile)
 
 
 if __name__ == "__main__":

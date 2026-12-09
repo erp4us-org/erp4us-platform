@@ -1,4 +1,4 @@
-"""Exercise the scenario validator CLI without Docker or external checkouts."""
+"""Exercise the scenario and seed-profile validation without Docker or external checkouts."""
 
 import json
 from pathlib import Path
@@ -77,3 +77,24 @@ class RehearsalScenarioTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 1)
                 self.assertEqual(result.stdout, "")
                 self.assertIn(f"missing or out-of-checkout source file: {path}", result.stderr)
+
+    def test_seed_profile_rejects_unsupported_inputs_before_checkout(self):
+        baseline = json.loads((REHEARSAL / "seed-profile-v1.json").read_text(encoding="utf-8"))
+        for changes, error in (
+            ({"schema_version": True}, "unsupported seed profile schema_version"),
+            ({"profile": "novamotion-group"}, "pinned owners only support novamotion-v1"),
+            ({"company_multiplier": 6}, "expected schema_version, profile and expected_counts"),
+            ({"expected_counts": baseline["expected_counts"] | {"companies": 6}}, "exactly one company"),
+            ({"expected_counts": baseline["expected_counts"] | {"articles": 10_000}}, "at most 50"),
+        ):
+            with self.subTest(changes=changes):
+                self.inventory.write_text(json.dumps(baseline | changes), encoding="utf-8")
+                result = subprocess.run(
+                    [sys.executable, "-B", str(REHEARSAL / "material_allocation.py"), "--check-config",
+                     "--supplier-quote", "--configured-units", "--saved-offers",
+                     "--seed-profile", str(self.inventory)],
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, "")
+                self.assertIn(error, result.stderr)
