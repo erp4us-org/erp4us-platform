@@ -162,12 +162,23 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
   });
 
   const input = page.getByRole('textbox', { name: 'What do you want to do?' });
+  const submit = page.locator('#workspace-goal-entry form')
+    .getByRole('button', { name: 'Continue', exact: true });
   const results = page.getByRole('region', { name: 'Search results' });
   const links = results.getByRole('link');
   const notice = page.locator('#workspace-goal-notice');
+
+  async function selectCompany(company: Company) {
+    await selector.selectOption({ label: label(company) });
+    // The pinned Workspace resets its form in a scope-change effect.
+    await expect(input, `Workspace input reset for ${company.name}`).toHaveValue('');
+  }
+
   const observe = (method: string, path: string) => page.waitForResponse(response => {
     const url = new URL(response.url());
     return url.origin === origin && url.pathname === path && response.request().method() === method;
+  }, { timeout: 15_000 }).catch(error => {
+    throw new Error(`Workspace did not observe ${method} ${path}`, { cause: error });
   });
   async function expectScope(response: Response, company: Company) {
     const request = response.request();
@@ -177,12 +188,13 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
     expect((await request.headerValue('authorization')) === bearer).toBe(true);
   }
   async function search(text: string, company: Company) {
-    const head = observe('HEAD', goal);
-    const post = observe('POST', goal);
-    const started = performance.now();
     await input.fill(text);
-    await input.press('Enter');
-    const [probe, response] = await Promise.all([head, post]);
+    const started = performance.now();
+    const [probe, response] = await Promise.all([
+      observe('HEAD', goal),
+      observe('POST', goal),
+      submit.click(),
+    ]);
     expect(probe.status()).toBe(204);
     expect(probe.headers()['x-erp4us-workspace-intent-contract']).toBe('read-v1');
     expect(await probe.request().headerValue('authorization') === null).toBe(true);
@@ -196,7 +208,7 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
     const samples = [];
     for (const [index, company] of companies.entries()) {
       const { id, sku, name } = initial[index].last;
-      await selector.selectOption({ label: label(company) });
+      await selectCompany(company);
       if (index > 0) {
         await expect(links).toHaveCount(0);
         const previous = initial[index - 1].last;
@@ -225,10 +237,8 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
       samples.push({ company: company.name, articles: initial[index].articles, sku,
                      ms: Math.round(performance.now() - started) });
       const path = `${articles}/${id}`;
-      const opened = observe('GET', path);
       await expect(links.first()).toHaveAttribute('href', `/products/${id}`);
-      await links.first().click();
-      const detail = await opened;
+      const [detail] = await Promise.all([observe('GET', path), links.first().click()]);
       expect(detail.status()).toBe(200);
       await expectScope(detail, company);
       expect(await detail.json()).toMatchObject({ id, sku, name, tenant_id: tenant,
@@ -243,7 +253,7 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
 
   await test.step('Exercise the bounded prefix and typo search against the real Automation catalog', async () => {
     const company = companies[0];
-    await selector.selectOption({ label: label(company) });
+    await selectCompany(company);
     for (const text of [company.prefix, 'washdown convyeors']) {
       const { body, started } = await search(text, company);
       expect(body).toMatchObject({ kind: 'answer', source: 'deterministic', evidence: ownerSearch });
@@ -261,8 +271,7 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
     }
     const services = companies.find(candidate => candidate.catalog === 'service');
     if (!services) throw new Error('Missing service-only company in owner manifest');
-    await selector.selectOption({ label: label(services) });
-    await expect(input).toHaveValue('');
+    await selectCompany(services);
     await expect(links).toHaveCount(0);
     await expect(notice).toContainText('Access changed. Search again in the current organization.');
   });
