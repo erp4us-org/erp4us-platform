@@ -26,7 +26,7 @@ import {
 } from './support/supplier-quote';
 
 type Role = 'production' | 'catalog-steward';
-type Login = (page: Page, role: Role) => Promise<void>;
+export type Login = (page: Page, role: Role) => Promise<void>;
 type Terms = typeof fixtureTerms;
 const origin = 'http://127.0.0.1:4200';
 const run = promisify(execFile);
@@ -35,7 +35,7 @@ const bareQuote = 'Review supplier quote: 2 cases of 12, EUR .45 per 100';
 const explicitQuote = `${bareQuote} pieces`;
 const assistSend = 'Suggest quote terms with model assistance';
 
-async function signIn(page: Page, role: Role, login: Login) {
+export async function signIn(page: Page, role: Role, login: Login) {
   const [session] = await Promise.all([
     page.waitForRequest(`${origin}/v1/session`),
     login(page, role),
