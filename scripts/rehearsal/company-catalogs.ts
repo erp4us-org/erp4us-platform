@@ -21,7 +21,8 @@ type Article = { id: string; sku: string; name: string; revision: number };
 type Partner = { id: string; code: string; name: string; tenant_id: string; organization_id: string };
 type Match = Pick<Article, 'id' | 'sku' | 'name'>;
 type Listing<T> = { items: T[]; next_after: string | null };
-type Run = { manifest: string; backend: string; compose: [string, ...string[]]; total: number };
+type Command = [string, ...string[]];
+type Run = { manifest: string; backend: string; compose: Command; total: number; seed: Command };
 
 test.use({ ignoreHTTPSErrors: true }); // The disposable Preview certificate only.
 
@@ -150,9 +151,8 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
   await test.step('Replay the owner seed and compare identities and catalog contents', async () => {
     const started = performance.now();
     try {
-      await exec(docker, [...compose, 'run', '--rm', '-T', '--no-deps',
-        '-e', 'ERP4US_NOVAMOTION_PROFILE=v2', '-e', `ERP4US_NOVAMOTION_ARTICLES=${run.total}`,
-        'master-data-catalog-seed'], { cwd: run.backend, timeout: 420_000 });
+      const [program, ...args] = run.seed;
+      await exec(program, args, { cwd: run.backend, timeout: 420_000 });
     } catch {
       throw new Error('NovaMotion v2 owner seed replay failed');
     }

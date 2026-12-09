@@ -22,6 +22,13 @@ def article_count(value):
     return total
 
 
+def seed_command(compose, total):
+    return [*compose, "run", "--rm", "-T", "--no-deps",
+            "-e", "ERP4US_NOVAMOTION_PROFILE=v2",
+            "-e", f"ERP4US_NOVAMOTION_ARTICLES={total}",
+            "master-data-catalog-seed"]
+
+
 def prepare_memberships(backend, identity, issuer):
     manifest_path = backend / "services/master-data/src/novamotion-companies-v2.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))

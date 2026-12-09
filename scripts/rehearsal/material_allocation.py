@@ -634,11 +634,9 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
         # Master Data image. No Inventory, warehouse or execution worker runs.
         execution.run([*compose, "up", "--build", "--wait", "--wait-timeout", "90",
                        "master-data"], env, timeout=1200)
+        seed = novamotion_v2.seed_command(compose, total)
         started = monotonic()
-        execution.run([*compose, "run", "--rm", "-T", "--no-deps",
-                       "-e", "ERP4US_NOVAMOTION_PROFILE=v2",
-                       "-e", f"ERP4US_NOVAMOTION_ARTICLES={total}",
-                       "master-data-catalog-seed"], env, timeout=420)
+        execution.run(seed, env, timeout=420)
         print(f"NovaMotion v2 initial seed ({total} Articles): {monotonic() - started:.2f}s Compose wall time",
               flush=True)
         config = json.loads((backend / "ui/public/demo-oidc.json").read_text(encoding="utf-8"))
@@ -655,7 +653,7 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
                     "ERP4US_QUOTE_REGISTRY_PORT": registry_port,
                     "ERP4US_COMPANY_CATALOGS": json.dumps({
                         "manifest": str(manifest), "backend": str(backend), "compose": compose,
-                        "total": total,
+                         "total": total, "seed": seed,
                     }),
                 }, check=True, timeout=960,
             )
