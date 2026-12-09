@@ -6,9 +6,9 @@ from time import monotonic
 from uuid import UUID, uuid5
 
 
-# Exact main CI: Backend 48325138821; UI 48362468456 and 48362468502.
+# Exact main CI: Backend 48325138821; UI 48374752327 and 48374752410.
 BACKEND = "3209652cbfbbbcc7ec560da83f0fae2a3aee682e"
-UI = "07b8b70a4d5eeff22ec2d7ed48c10b6985058c50"
+UI = "bbbacd15da999de7cae6ebbd2a3ca076c82b2c2d"
 DEFAULT_ARTICLES = 120
 MAX_ARTICLES = 10_000
 CUSTOMERS = 500

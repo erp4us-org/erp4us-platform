@@ -128,7 +128,7 @@ phases' Compose models without starting services. Use the assigned
 The existing `material-allocation` job runs the scale command in its own
 disposable project after the v1 reference execution. The source pair is pinned
 in [`novamotion_v2.py`](novamotion_v2.py): [Backend #404 main CI][partner-backend-ci]
-and UI #164 with [main UI CI][partner-ui-ci] and
+and [UI #166][partner-links-ui] with [main UI CI][partner-ui-ci] and
 [main pinned backend compatibility][partner-ui-compatibility]. The local Master Data image supplies
 both the API and the catalog seed binary. The pinned Backend quote driver
 imports supplier bindings and previews, saves and reads the sample through
@@ -154,6 +154,12 @@ a partner absent from the first browse page. Both **Find customer/supplier** in
 Workspace and **Search partners** in the classic catalog send the verified
 scope, role and bounded query to Master Data's `POST /v1/partners:search`.
 They return the same owner summary and open the same scope-bound profile.
+Catalog and profile links carry the tenant, organization and role. Browser
+Back and the profile breadcrumb restore the first browse page for that role
+without replaying the search or reusing its pagination cursor. The browser
+opens catalog and profile bookmarks directly and reloads the profile through
+Keycloak SSO. A link targeting a different granted scope issues no partner
+owner request until the operator explicitly selects that scope.
 The model-off Registry endpoint independently returns the same owner evidence.
 The test checks bounded prefix results, explicit no match for the wrong role,
 clearing the old query and results after a company switch, and no match on a
@@ -195,8 +201,9 @@ issued documents, stock or multi-company transaction history
 [previous-scale]: https://github.com/erp4us-org/erp4us-platform/pull/137
 [scope-label]: https://github.com/erp4us-org/erp4us-ui/blob/3ab59827e028290dc971cafc67523889e771ad36/src/article-api.ts#L250-L255
 [partner-backend-ci]: https://github.com/erp4us-org/erp4us/actions/runs/48325138821/attempts/1
-[partner-ui-ci]: https://github.com/erp4us-org/erp4us-ui/actions/runs/48362468456/attempts/1
-[partner-ui-compatibility]: https://github.com/erp4us-org/erp4us-ui/actions/runs/48362468502/attempts/1
+[partner-links-ui]: https://github.com/erp4us-org/erp4us-ui/pull/166
+[partner-ui-ci]: https://github.com/erp4us-org/erp4us-ui/actions/runs/48374752327/attempts/1
+[partner-ui-compatibility]: https://github.com/erp4us-org/erp4us-ui/actions/runs/48374752410/attempts/1
 
 ## Base runtime coverage
 
