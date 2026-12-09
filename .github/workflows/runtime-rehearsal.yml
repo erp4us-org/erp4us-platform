@@ -100,7 +100,7 @@ jobs:
           python3 scripts/rehearsal/material_allocation.py --qualified-identity
           --supplier-quote --configured-units --saved-offers
           --seed-profile scripts/rehearsal/seed-profile-v1.json --article-search
-      - name: Rehearse six NovaMotion v2 catalogs, quote drafts and the Automation reference with real OIDC
+      - name: Rehearse six NovaMotion v2 catalogs, saved drafts and the Automation reference with real OIDC
         env:
           TMPDIR: ${{ runner.temp }}
         run: >-

@@ -6,8 +6,8 @@ import { expect, test, type Locator, type Page, type Response } from '@playwrigh
 import { fillKeycloakLogin, novaMotion } from './support/preview-browser';
 
 const exec = promisify(execFile);
-const origin = 'https://127.0.0.1:4200';
-const issuer = 'https://127.0.0.1:9443/realms/erp4us-preview';
+const origin = process.env.ERP4US_CATALOG_WORKSPACE_ORIGIN ?? 'http://127.0.0.1:4200';
+const issuer = process.env.ERP4US_CATALOG_ISSUER ?? 'https://127.0.0.1:9443/realms/erp4us-preview';
 const articles = '/v1/articles';
 const partners = '/v1/partners';
 const goal = '/v1/workspace/goals';
@@ -37,7 +37,6 @@ type Run = {
   manifest: string; backend: string; compose: Command; total: number; seed: Command;
   customers: number; suppliers: number;
   procurement: string; quoteSamples: Record<string, string>;
-  manualDraftCompany: string;
   reference: { prefix: string; manufacturing: string; sales: string } | null;
 };
 
@@ -64,6 +63,37 @@ async function signIn(page: Page) {
   throw new Error('Missing verified browser bearer');
 }
 
+async function reopenWithSso(page: Page, href: string, navigate: () => Promise<unknown>, signedOut: Locator) {
+  await navigate();
+  await expect(signedOut).toBeVisible();
+  try {
+    const name = origin.startsWith('https:') ? 'Workspace access' : 'Local demo access';
+    await page.getByRole('banner').getByRole('link', { name, exact: true }).click({ timeout: 15_000 });
+    const [session] = await Promise.all([
+      page.waitForRequest(`${origin}/v1/session`, { timeout: 15_000 }),
+      page.getByRole('button', { name: 'Sign in with Keycloak' }).click({ timeout: 15_000 }),
+    ]);
+    const authorization = await session.headerValue('authorization');
+    if (authorization?.startsWith('Bearer ')) {
+      await expect(page).toHaveURL(`${origin}${href}`);
+      return authorization;
+    }
+  } catch {
+    throw new Error(`Disposable Keycloak sign-in failed to return to ${href}`);
+  }
+  throw new Error('Missing verified browser bearer after sign-in');
+}
+
+async function callOwner(page: Page, path: string, access: Record<string, string>, data?: object) {
+  try {
+    return await page.request.fetch(path, {
+      headers: access, method: data ? 'POST' : 'GET', data, maxRedirects: 0, timeout: 10_000,
+    });
+  } catch {
+    throw new Error(`Catalog owner request failed: ${path.split('?')[0]}`);
+  }
+}
+
 test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ page }) => {
   test.setTimeout(900_000);
   const raw = process.env.ERP4US_COMPANY_CATALOGS;
@@ -87,15 +117,8 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
   expect((await selector.locator('option').allTextContents()).map(text => text.trim()).sort())
     .toEqual(companies.map(label).sort());
 
-  async function call(path: string, access: Record<string, string>, data?: object) {
-    try {
-      return await page.request.fetch(path, {
-        headers: access, method: data ? 'POST' : 'GET', data, maxRedirects: 0, timeout: 10_000,
-      });
-    } catch {
-      throw new Error(`Catalog owner request failed: ${path.split('?')[0]}`);
-    }
-  }
+  const call = (path: string, access: Record<string, string>, data?: object) =>
+    callOwner(page, path, access, data);
 
   async function read<T>(path: string, company: Company): Promise<T> {
     const response = await call(path, headers(company));
@@ -221,28 +244,6 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
     expect(await request.headerValue('x-erp4us-tenant')).toBe(expected['x-erp4us-tenant']);
     expect(await request.headerValue('x-erp4us-organization')).toBe(company.organization);
     expect((await request.headerValue('authorization')) === bearer).toBe(true);
-  }
-
-  async function reopenWithSso(href: string, navigate: () => Promise<unknown>, signedOut: Locator) {
-    await navigate();
-    await expect(signedOut).toBeVisible();
-    try {
-      await page.getByRole('banner').getByRole('link', { name: 'Local demo access', exact: true })
-        .click({ timeout: 15_000 });
-      const [session] = await Promise.all([
-        page.waitForRequest(`${origin}/v1/session`, { timeout: 15_000 }),
-        page.getByRole('button', { name: 'Sign in with Keycloak' }).click({ timeout: 15_000 }),
-      ]);
-      const authorization = await session.headerValue('authorization');
-      if (authorization?.startsWith('Bearer ')) {
-        await expect(page).toHaveURL(`${origin}${href}`);
-        bearer = authorization;
-        return;
-      }
-    } catch {
-      throw new Error(`Disposable Keycloak sign-in failed to return to ${href}`);
-    }
-    throw new Error('Missing verified browser bearer after sign-in');
   }
 
   async function expectPartnerDetail(
@@ -547,10 +548,10 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
     const target = rows[pageSize];
     const detailHref = partnerHref(company, role, target.id);
     const heading = page.getByRole('heading', { name: target.name, exact: true });
-    const signedOut = status.getByText('Sign in to browse business partners in your organization.', { exact: true });
+    const signedOut = status.filter({ hasText: /^Sign in to browse business partners in your organization\.$/ });
     for (const navigate of [() => page.goto(`${origin}${detailHref}`), () => page.reload()]) {
       const start = partnerRequests.length;
-      await reopenWithSso(detailHref, navigate, signedOut);
+      bearer = await reopenWithSso(page, detailHref, navigate, signedOut);
       await expect(selector).toHaveValue(defaultScope);
       await expect(status).toHaveText(selectLinkedScope);
       await expect(heading).toHaveCount(0);
@@ -561,7 +562,7 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
 
     const start = partnerRequests.length;
     const catalogHref = partnerHref(company, role);
-    await reopenWithSso(catalogHref, () => page.goto(`${origin}${catalogHref}`), signedOut);
+    bearer = await reopenWithSso(page, catalogHref, () => page.goto(`${origin}${catalogHref}`), signedOut);
     await expect(selector).toHaveValue(defaultScope);
     await expect(status).toHaveText(selectLinkedScope);
     await expect(partnerLinks).toHaveCount(0);
@@ -596,82 +597,6 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
       expect((await call(path, headers(goods[(index + 1) % goods.length]))).status()).toBe(404);
       expect((await call(path, headers(services))).status()).toBe(403);
     }
-  });
-
-  await test.step('Reopen an owner-saved manual purchase draft over HTTPS with real OIDC', async () => {
-    const company = companies.find(candidate => candidate.prefix === run.manualDraftCompany);
-    const neighbor = companies.find(candidate => candidate.prefix === 'NM2-TIM');
-    if (!company || !neighbor) throw new Error('Missing manual draft rehearsal scopes');
-
-    // The configured-unit supplier quotes use a different owner route and store.
-    const id = randomUUID();
-    const path = `/v1/procurement/manual-drafts/${id}`;
-    const ownerPath = `${run.procurement}${path}`;
-    const description = 'NovaMotion Trading maintenance sockets';
-    const command = {
-      command_id: randomUUID(), expected_revision: 0,
-      line: { description, quantity: '20', unit: 'EA', supplier_id: null, price: null, source: null },
-    };
-    const created = await call(ownerPath, headers(company), command);
-    expect(created.status()).toBe(201);
-    const saved = await created.json();
-    await created.dispose();
-    expect(saved).toMatchObject({
-      draft_id: id, revision: 1, status: 'draft',
-      line: { description, quantity: '20', unit: 'EA', supplier: null, price: null, source: null },
-      missing_details: ['supplier', 'price'],
-    });
-
-    const main = page.getByRole('main');
-    const signedOut = main.getByText('Sign in to open this purchase draft.', { exact: true });
-    const selectLinkedScope = 'Select the company and organization from the link in the Workspace header to open this record.';
-    const line = main.getByText(description, { exact: true });
-    const href = (scope: Company) =>
-      `/purchase-drafts/${id}?${new URLSearchParams({ tenant, organization: scope.organization })}`;
-    const target = href(company);
-    const requests: string[] = [];
-    page.on('request', request => {
-      const url = new URL(request.url());
-      const method = request.method();
-      if (url.origin === origin && (/^\/v[12]\/procurement\//.test(url.pathname)
-        || (/^\/v[12]\//.test(url.pathname) && !['GET', 'HEAD', 'OPTIONS'].includes(method)))) {
-        requests.push(`${method} ${url.pathname}`);
-      }
-    });
-
-    for (const navigate of [() => page.goto(`${origin}${target}`), () => page.reload()]) {
-      const start = requests.length;
-      await reopenWithSso(target, navigate, signedOut);
-      await expect(selector).toHaveValue(defaultScope);
-      await expect(main).toContainText(selectLinkedScope);
-      await expect(line).toHaveCount(0);
-      expect(requests.slice(start)).toEqual([]);
-      const [response] = await Promise.all([
-        observe('GET', path),
-        selectCompany(company),
-      ]);
-      expect(response.status()).toBe(200);
-      await expectScope(response, company);
-      expect(await response.json()).toEqual(saved);
-      await expect(main.getByRole('status')).toHaveText('Draft opened.');
-      await expect(line).toBeVisible();
-      await expect(main).toContainText('20 EA');
-      expect(requests.slice(start)).toEqual([`GET ${path}`]);
-    }
-
-    await selectCompany(neighbor);
-    await expect(main).toContainText(selectLinkedScope);
-    await expect(line).toHaveCount(0);
-    const wrongTarget = href(neighbor);
-    await reopenWithSso(wrongTarget, () => page.goto(`${origin}${wrongTarget}`), signedOut);
-    await expect(main).toContainText('where you have permission to open this record');
-    await expect(line).toHaveCount(0);
-    expect(requests).toEqual([`GET ${path}`, `GET ${path}`]);
-
-    const denied = await call(ownerPath, headers(neighbor));
-    expect(denied.status()).toBe(403);
-    await denied.dispose();
-    expect(await read(ownerPath, company)).toEqual(saved);
   });
 
   if (run.reference) {
@@ -762,4 +687,105 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
   } catch {
     console.log('NovaMotion v2 resource snapshot unavailable (project process list or Docker stats failed)');
   }
+});
+
+test('real HTTPS OIDC: reopen the owner-saved manual purchase draft bookmark', async ({ page }) => {
+  test.setTimeout(120_000);
+  const raw = process.env.ERP4US_MANUAL_DRAFT_BOOKMARK;
+  if (!raw) throw new Error('Missing isolated manual draft rehearsal configuration');
+  const { manifest, procurement, prefix }: { manifest: string; procurement: string; prefix: string } =
+    JSON.parse(raw);
+  const { companies, tenant }: { companies: Company[]; tenant: string } =
+    JSON.parse(readFileSync(manifest, 'utf8'));
+  const company = companies.find(candidate => candidate.prefix === prefix);
+  const neighbor = companies.find(candidate => candidate.prefix === 'NM2-TIM');
+  if (!company || !neighbor) throw new Error('Missing manual draft rehearsal scopes');
+
+  let bearer = await signIn(page);
+  const headers = (scope: Company) => ({
+    authorization: bearer,
+    'x-erp4us-tenant': tenant,
+    'x-erp4us-organization': scope.organization,
+  });
+  const selector = page.getByLabel('Company and organization');
+  const defaultScope = await selector.inputValue();
+  const label = (scope: Company) => `${tenant.slice(0, 8)} / ${scope.organization.slice(0, 8)}`;
+  const selectCompany = (scope: Company) => selector.selectOption({ label: label(scope) });
+  expect((await selector.locator('option:checked').innerText()).trim()).not.toBe(label(company));
+
+  // The configured-unit supplier quotes use a different owner route and store.
+  const id = randomUUID();
+  const path = `/v1/procurement/manual-drafts/${id}`;
+  const ownerPath = `${procurement}${path}`;
+  const description = 'NovaMotion Trading maintenance sockets';
+  const command = {
+    command_id: randomUUID(), expected_revision: 0,
+    line: { description, quantity: '20', unit: 'EA', supplier_id: null, price: null, source: null },
+  };
+  const created = await callOwner(page, ownerPath, headers(company), command);
+  expect(created.status()).toBe(201);
+  const saved = await created.json();
+  await created.dispose();
+  expect(saved).toMatchObject({
+    draft_id: id, revision: 1, status: 'draft',
+    line: { description, quantity: '20', unit: 'EA', supplier: null, price: null, source: null },
+    missing_details: ['supplier', 'price'],
+  });
+
+  const main = page.getByRole('main');
+  const signedOut = main.getByText('Sign in to open this purchase draft.', { exact: true });
+  const selectLinkedScope = 'Select the company and organization from the link in the Workspace header to open this record.';
+  const line = main.getByText(description, { exact: true });
+  const href = (scope: Company) =>
+    `/purchase-drafts/${id}?${new URLSearchParams({ tenant, organization: scope.organization })}`;
+  const target = href(company);
+  const requests: string[] = [];
+  page.on('request', request => {
+    const url = new URL(request.url());
+    const method = request.method();
+    if (url.origin === origin && (/^\/v[12]\/procurement\//.test(url.pathname)
+      || (/^\/v[12]\//.test(url.pathname) && !['GET', 'HEAD', 'OPTIONS'].includes(method)))) {
+      requests.push(`${method} ${url.pathname}`);
+    }
+  });
+
+  for (const navigate of [() => page.goto(`${origin}${target}`), () => page.reload()]) {
+    const start = requests.length;
+    bearer = await reopenWithSso(page, target, navigate, signedOut);
+    await expect(selector).toHaveValue(defaultScope);
+    await expect(main).toContainText(selectLinkedScope);
+    await expect(line).toHaveCount(0);
+    expect(requests.slice(start)).toEqual([]);
+    const [response] = await Promise.all([
+      page.waitForResponse(response => response.url() === `${origin}${path}`
+        && response.request().method() === 'GET', { timeout: 15_000 }),
+      selectCompany(company),
+    ]);
+    expect(response.status()).toBe(200);
+    expect(await response.request().headerValue('x-erp4us-tenant')).toBe(tenant);
+    expect(await response.request().headerValue('x-erp4us-organization')).toBe(company.organization);
+    expect((await response.request().headerValue('authorization')) === bearer).toBe(true);
+    expect(await response.json()).toEqual(saved);
+    await expect(main.getByRole('status')).toHaveText('Draft opened.');
+    await expect(line).toBeVisible();
+    await expect(main).toContainText('20 EA');
+    expect(requests.slice(start)).toEqual([`GET ${path}`]);
+  }
+
+  await selectCompany(neighbor);
+  await expect(main).toContainText(selectLinkedScope);
+  await expect(line).toHaveCount(0);
+  const wrongTarget = href(neighbor);
+  bearer = await reopenWithSso(page, wrongTarget, () => page.goto(`${origin}${wrongTarget}`), signedOut);
+  await expect(main).toContainText('where you have permission to open this record');
+  await expect(line).toHaveCount(0);
+  expect(requests).toEqual([`GET ${path}`, `GET ${path}`]);
+
+  const denied = await callOwner(page, ownerPath, headers(neighbor));
+  expect(denied.status()).toBe(403);
+  await denied.dispose();
+  const unchanged = await callOwner(page, ownerPath, headers(company));
+  expect(unchanged.status()).toBe(200);
+  expect(await unchanged.json()).toEqual(saved);
+  await unchanged.dispose();
 });

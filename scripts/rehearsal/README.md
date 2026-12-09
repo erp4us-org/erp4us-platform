@@ -120,15 +120,15 @@ each of the last two). Both commands request **500 customers** and **250
 suppliers** across six companies using [the owner's seed options][seed-v2-owner].
 The owner quote driver seeds **20 supplier bindings and 20 saved configured-unit
 drafts** (four per goods company; fewer if the request has under 24 Articles).
-`--check-config` in place of `--qualified-identity` validates both identity
-phases' Compose models without starting services. Use the assigned
+`--check-config` in place of `--qualified-identity` validates the synthetic,
+loopback OIDC and HTTPS identity Compose models without starting services. Use the assigned
 `COMPOSE_PROJECT_NAME` if provided; it must start empty, and ports 4200, 9443,
 18180 and 18194 must be free on loopback.
 
 The existing `material-allocation` job runs the scale command with
 `--company-reference` in its own disposable project after the v1 reference execution. The source pair is pinned
-in [`novamotion_v2.py`](novamotion_v2.py): [Backend #404 main CI][partner-backend-ci]
-and [UI #166][partner-links-ui] with [main UI CI][partner-ui-ci] and
+in [`novamotion_v2.py`](novamotion_v2.py): [Backend #418 main CI][v2-backend-ci]
+and [UI #172][manual-bookmark-ui] with [main UI CI][partner-ui-ci] and
 [main pinned backend compatibility][partner-ui-compatibility]. The local Master Data image supplies
 both the API and the catalog seed binary. The pinned Backend quote driver
 imports supplier bindings and previews, saves and reads the sample through
@@ -173,7 +173,28 @@ ungranted organization denial, and clearing old results on scope change.
 NovaMotion Services uses the seeded `H` unit and has no stock-unit roles on
 its sampled Article. No Inventory, warehouse, broker or worker runs. Registry
 serves model-off Article search through the HTTP loopback Workspace origin;
-Keycloak uses local HTTPS. The runner tears down the project and volumes.
+Keycloak uses local HTTPS.
+
+The same project then runs the [manual draft bookmark proof][manual-bookmark].
+It retains the owner stores and uses a separate disposable Keycloak realm and
+an HTTPS Workspace at loopback-only `.localhost` names. This runs the UI's
+HTTPS OIDC profile with its exact callback, independently of the loopback-only
+search flags. The browser accepts the local fixture certificate; this is not
+production certificate or ingress qualification. The Trading buyer uses the
+supported Procurement command to save one manual draft at revision 1. The
+20 configured-unit supplier quote drafts use a different owner record type
+and cannot back `/purchase-drafts/:id`; their checks still run first.
+
+The browser opens the scoped URL directly and reloads it. Each navigation
+returns through Keycloak to the exact bookmark, stays in the default scope,
+and makes no Procurement request until Trading is selected. Each resulting
+GET returns the exact saved owner receipt and renders the draft. Selecting
+Timber clears the result; a Timber-scoped bookmark is rejected before a
+browser owner call, and a direct Procurement GET under that scope returns
+`403`. The browser request log allows only the two expected Procurement GETs
+and the final owner read confirms the revision and contents did not change.
+The runner tears down the project and volumes. The v1 rehearsal retains its
+own pins, identity, data and checks; exact workers remain a separate proof.
 
 Job logs record the exact input pins, observed per-company counts and catalog
 and quote receipt digests, measured seed/replay timings, Article and partner
@@ -238,10 +259,11 @@ activate the internal exact-contract fixtures or change either pin.
 [seed-v2-ui]: https://github.com/erp4us-org/erp4us-ui/pull/158
 [previous-scale]: https://github.com/erp4us-org/erp4us-platform/pull/137
 [scope-label]: https://github.com/erp4us-org/erp4us-ui/blob/3ab59827e028290dc971cafc67523889e771ad36/src/article-api.ts#L250-L255
-[partner-backend-ci]: https://github.com/erp4us-org/erp4us/actions/runs/48325138821/attempts/1
-[partner-links-ui]: https://github.com/erp4us-org/erp4us-ui/pull/166
-[partner-ui-ci]: https://github.com/erp4us-org/erp4us-ui/actions/runs/48374752327/attempts/1
-[partner-ui-compatibility]: https://github.com/erp4us-org/erp4us-ui/actions/runs/48374752410/attempts/1
+[v2-backend-ci]: https://github.com/erp4us-org/erp4us/actions/runs/48409812084
+[manual-bookmark]: https://github.com/erp4us-org/erp4us-platform/issues/148
+[manual-bookmark-ui]: https://github.com/erp4us-org/erp4us-ui/pull/172
+[partner-ui-ci]: https://github.com/erp4us-org/erp4us-ui/actions/runs/48420589496
+[partner-ui-compatibility]: https://github.com/erp4us-org/erp4us-ui/actions/runs/48420589651
 
 ## Base runtime coverage
 
