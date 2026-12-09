@@ -1,0 +1,305 @@
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { promisify } from 'node:util';
+import { expect, test, type Page, type Response } from '@playwright/test';
+import { fillKeycloakLogin, novaMotion } from './support/preview-browser';
+
+const exec = promisify(execFile);
+const origin = 'http://127.0.0.1:4200';
+const issuer = 'https://127.0.0.1:9443/realms/erp4us-preview';
+const articles = '/v1/articles';
+const partners = '/v1/partners';
+const goal = '/v1/workspace/goals';
+const ownerSearch = `${articles}:search`;
+const articleQuery = (text: string) => ({ text, mode: 'article_search_v1', allow_model: false });
+type Company = {
+  name: string; organization: string; slot: number; prefix: string;
+  unit: string; catalog: string; families: string[]; customer: string; supplier: string;
+};
+type Article = { id: string; sku: string; name: string; revision: number };
+type Partner = { id: string; code: string; name: string; tenant_id: string; organization_id: string };
+type Match = Pick<Article, 'id' | 'sku' | 'name'>;
+type Listing<T> = { items: T[]; next_after: string | null };
+type Run = { manifest: string; backend: string; compose: [string, ...string[]]; total: number };
+
+test.use({ ignoreHTTPSErrors: true }); // The disposable Preview certificate only.
+
+async function signIn(page: Page) {
+  const identity = process.env.ERP4US_IDENTITY_DIR;
+  if (!identity) throw new Error('Missing disposable Preview identity directory');
+  const passwords = JSON.parse(readFileSync(`${identity}/credentials.json`, 'utf8'));
+  try {
+    await page.goto('/local-access');
+    const [session] = await Promise.all([
+      page.waitForRequest(`${origin}/v1/session`),
+      fillKeycloakLogin(page, issuer, 'production', passwords.production),
+    ]);
+    await expect(page.getByLabel('Company and organization')).toBeVisible({ timeout: 20_000 });
+    await expect(page).toHaveURL(`${origin}/`);
+    const bearer = await session.headerValue('authorization');
+    if (bearer?.startsWith('Bearer ')) return bearer;
+  } catch {
+    // Login failure diagnostics must not display fixture credentials or OIDC callback URLs.
+    throw new Error('Disposable Keycloak catalog-reader login failed');
+  }
+  throw new Error('Missing verified browser bearer');
+}
+
+test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ page }) => {
+  test.setTimeout(900_000);
+  const raw = process.env.ERP4US_COMPANY_CATALOGS;
+  if (!raw) throw new Error('Missing isolated catalog rehearsal configuration');
+  const run: Run = JSON.parse(raw);
+  const { companies, tenant }: { companies: Company[]; tenant: string } =
+    JSON.parse(readFileSync(run.manifest, 'utf8'));
+  const [docker, ...compose] = run.compose;
+  const bearer = await signIn(page);
+  const headers = (company: Company) => ({
+    authorization: bearer,
+    'x-erp4us-tenant': tenant,
+    'x-erp4us-organization': company.organization,
+  });
+  const selector = page.getByLabel('Company and organization');
+  const label = (company: Company) => `${tenant.slice(0, 8)} / ${company.organization.slice(0, 8)}`;
+  expect((await selector.locator('option').allTextContents()).map(text => text.trim()).sort())
+    .toEqual(companies.map(label).sort());
+
+  async function call(path: string, access: Record<string, string>, data?: object) {
+    try {
+      return await page.request.fetch(path, {
+        headers: access, method: data ? 'POST' : 'GET', data, maxRedirects: 0, timeout: 10_000,
+      });
+    } catch {
+      throw new Error(`Catalog owner request failed: ${path.split('?')[0]}`);
+    }
+  }
+
+  async function read<T>(path: string, company: Company): Promise<T> {
+    const response = await call(path, headers(company));
+    expect(response.status(), path.split('?')[0]).toBe(200);
+    const body = await response.json();
+    await response.dispose();
+    return body;
+  }
+
+  async function list<T>(path: string, company: Company, key: (row: T) => string, limit: number) {
+    const rows: T[] = [];
+    let after: string | null = null;
+    for (let pageIndex = 0; pageIndex < 250; pageIndex++) {
+      const query = new URLSearchParams({ limit: String(limit) });
+      if (after !== null) query.set('after', after);
+      const result: Listing<T> = await read(`${path}?${query}`, company);
+      rows.push(...result.items);
+      if (result.next_after === null) return rows;
+      expect(result.items).toHaveLength(limit);
+      expect(result.next_after).toBe(key(result.items[limit - 1]));
+      expect(after === null || result.next_after > after, 'owner cursor must advance').toBe(true);
+      after = result.next_after;
+    }
+    throw new Error(`Too many catalog pages: ${path}`);
+  }
+
+  async function snapshot() {
+    const ids = new Set<string>();
+    const observed = [];
+    const split = Math.floor(run.total / companies.length);
+    for (const [index, company] of companies.entries()) {
+      const count = split + Number(index < run.total % companies.length);
+      const rows = await list<Article>(articles, company, row => row.sku, count <= 20 ? 7 : 50);
+      expect(rows).toHaveLength(count);
+      expect(rows.map(({ sku, name, revision }) => ({ sku, name, revision }))).toEqual(
+        Array.from({ length: count }, (_, ordinal) => ({
+          sku: `${company.prefix}-${String(ordinal + 1).padStart(5, '0')}`,
+          name: `${company.families[ordinal % company.families.length]} — Series ${
+            String(Math.floor(ordinal / company.families.length) + 1).padStart(3, '0')}`,
+          revision: 1,
+        })),
+      );
+      const directory = await list<Partner>(partners, company, row => row.code, 1);
+      const ownScope = { tenant_id: tenant, organization_id: company.organization };
+      expect(directory).toHaveLength(2);
+      for (const [i, role] of (['customer', 'supplier'] as const).entries()) {
+        expect(directory[i]).toMatchObject({
+          ...ownScope, code: `${company.prefix}-${role.toUpperCase()}`,
+          name: company[role], roles: [role], revision: 1,
+        });
+      }
+      const unitId = `7d57b066-f12b-8200-9000-${company.slot.toString(16).padStart(2, '0')}0200000001`;
+      const unit = await read<{ id: string }>(`/v1/units/${unitId}`, company);
+      expect(unit).toMatchObject({ ...ownScope, id: unitId, code: company.unit });
+      const rolesPath = `${articles}/${rows[0].id}/unit-roles`;
+      let roles = null;
+      if (company.catalog === 'service') {
+        expect(company.unit).toBe('H');
+        expect((await call(rolesPath, headers(company))).status()).toBe(404);
+      } else {
+        roles = await read(rolesPath, company);
+        expect(roles).toMatchObject({ ...ownScope, stock: { unit: company.unit, increment: '1' } });
+      }
+      for (const { id } of [...rows, ...directory, unit]) ids.add(id);
+      const digest = createHash('sha256').update(JSON.stringify([rows, directory, unit, roles])).digest('hex');
+      observed.push({ company: company.name, articles: rows.length, customers: 1, suppliers: 1,
+                      unit: company.unit, digest, sample: rows[0], last: rows.at(-1)! });
+    }
+    expect(ids.size).toBe(run.total + 3 * companies.length);
+    return observed;
+  }
+
+  const initial = await test.step('Count paginated owner catalogs in six verified scopes', snapshot);
+  await test.step('Replay the owner seed and compare identities and catalog contents', async () => {
+    const started = performance.now();
+    try {
+      await exec(docker, [...compose, 'run', '--rm', '-T', '--no-deps',
+        '-e', 'ERP4US_NOVAMOTION_PROFILE=v2', '-e', `ERP4US_NOVAMOTION_ARTICLES=${run.total}`,
+        'master-data-catalog-seed'], { cwd: run.backend, timeout: 420_000 });
+    } catch {
+      throw new Error('NovaMotion v2 owner seed replay failed');
+    }
+    console.log(`NovaMotion v2 replay (${run.total} Articles): ${Math.round(performance.now() - started)} ms Compose wall time`);
+    expect(await snapshot()).toEqual(initial);
+    console.log(`NovaMotion v2 verified: ${JSON.stringify(initial)}`);
+  });
+
+  const input = page.getByRole('textbox', { name: 'What do you want to do?' });
+  const submit = page.locator('#workspace-goal-entry form')
+    .getByRole('button', { name: 'Continue', exact: true });
+  const results = page.getByRole('region', { name: 'Search results' });
+  const links = results.getByRole('link');
+  const notice = page.locator('#workspace-goal-notice');
+
+  async function selectCompany(company: Company) {
+    await selector.selectOption({ label: label(company) });
+    // The pinned Workspace resets its form in a scope-change effect.
+    await expect(input, `Workspace input reset for ${company.name}`).toHaveValue('');
+  }
+
+  const observe = (method: string, path: string) => page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.origin === origin && url.pathname === path && response.request().method() === method;
+  }, { timeout: 15_000 }).catch(error => {
+    throw new Error(`Workspace did not observe ${method} ${path}`, { cause: error });
+  });
+  async function expectScope(response: Response, company: Company) {
+    const request = response.request();
+    const expected = headers(company);
+    expect(await request.headerValue('x-erp4us-tenant')).toBe(expected['x-erp4us-tenant']);
+    expect(await request.headerValue('x-erp4us-organization')).toBe(company.organization);
+    expect((await request.headerValue('authorization')) === bearer).toBe(true);
+  }
+  async function search(text: string, company: Company) {
+    await input.fill(text);
+    const started = performance.now();
+    const [probe, response] = await Promise.all([
+      observe('HEAD', goal),
+      observe('POST', goal),
+      submit.click(),
+    ]);
+    expect(probe.status()).toBe(204);
+    expect(probe.headers()['x-erp4us-workspace-intent-contract']).toBe('read-v1');
+    expect(await probe.request().headerValue('authorization') === null).toBe(true);
+    expect(response.status()).toBe(200);
+    expect(response.request().postDataJSON()).toEqual(articleQuery(text));
+    await expectScope(response, company);
+    return { body: await response.json(), started };
+  }
+
+  await test.step('Search and open owner rows through Workspace in every company', async () => {
+    const samples = [];
+    for (const [index, company] of companies.entries()) {
+      const { id, sku, name } = initial[index].last;
+      await selectCompany(company);
+      if (index > 0) {
+        await expect(links).toHaveCount(0);
+        const previous = initial[index - 1].last;
+        const { body } = await search(previous.sku, company);
+        expect(body).toMatchObject({ source: 'deterministic', evidence: ownerSearch });
+        if (body.kind === 'no_match') {
+          await expect(notice).toContainText('No matching Articles in this organization.');
+        } else {
+          // A common SKU token can exhaust an owner search lane at scale.
+          expect(body).toMatchObject({ kind: 'answer', data: { matches: [], truncated: true } });
+          await expect(notice).toContainText('Search results may be incomplete.');
+        }
+        await expect(links).toHaveCount(0);
+        expect((await call(`${articles}/${previous.id}`, headers(company))).status()).toBe(404);
+      }
+      const { body, started } = await search(sku, company);
+      expect(body).toMatchObject({
+        kind: 'answer', source: 'deterministic', evidence: ownerSearch,
+      });
+      const matches: Match[] = body.data.matches;
+      // Fuzzy SKU neighbors can also match; the binary exact hit must win.
+      expect(matches[0]).toMatchObject({ id, sku, name });
+      expect(matches.length).toBeLessThanOrEqual(10);
+      expect(matches.every(row => row.sku.startsWith(`${company.prefix}-`))).toBe(true);
+      await expect(links).toHaveText(matches.map(row => `${row.sku} — ${row.name}`));
+      samples.push({ company: company.name, articles: initial[index].articles, sku,
+                     ms: Math.round(performance.now() - started) });
+      const path = `${articles}/${id}`;
+      await expect(links.first()).toHaveAttribute('href', `/products/${id}`);
+      const [detail] = await Promise.all([observe('GET', path), links.first().click()]);
+      expect(detail.status()).toBe(200);
+      await expectScope(detail, company);
+      expect(await detail.json()).toMatchObject({ id, sku, name, tenant_id: tenant,
+                                                  organization_id: company.organization });
+      await expect(page).toHaveURL(`${origin}/products/${id}`);
+      await expect(page.locator('dl.entity-details').getByText(name, { exact: true })).toBeVisible();
+      await page.locator('header a.brand').click();
+      await expect(page).toHaveURL(`${origin}/`);
+    }
+    console.log(`Workspace v2 (${run.total} total Articles), submit to rendered result (ms): ${JSON.stringify(samples)}`);
+  });
+
+  await test.step('Exercise the bounded prefix and typo search against the real Automation catalog', async () => {
+    const company = companies[0];
+    await selectCompany(company);
+    for (const text of [company.prefix, 'washdown convyeors']) {
+      const { body, started } = await search(text, company);
+      expect(body).toMatchObject({ kind: 'answer', source: 'deterministic', evidence: ownerSearch });
+      const matches: Match[] = body.data.matches;
+      expect(matches.length).toBeGreaterThan(0);
+      expect(matches.length).toBeLessThanOrEqual(10);
+      expect(matches.every(row => row.sku.startsWith(`${company.prefix}-`))).toBe(true);
+      if (text === company.prefix && initial[0].articles > 10) {
+        expect(body.data.truncated).toBe(true);
+        expect(matches).toHaveLength(10);
+      }
+      await expect(links).toHaveText(matches.map(row => `${row.sku} — ${row.name}`));
+      console.log(`Workspace v2 query ${JSON.stringify(text)} (${run.total} total Articles): ${
+        Math.round(performance.now() - started)} ms submit to rendered results`);
+    }
+    const services = companies.find(candidate => candidate.catalog === 'service');
+    if (!services) throw new Error('Missing service-only company in owner manifest');
+    await selectCompany(services);
+    await expect(links).toHaveCount(0);
+    await expect(notice).toContainText('Access changed. Search again in the current organization.');
+  });
+
+  await test.step('Deny a foreign tenant and an ungranted organization at Registry and Master Data', async () => {
+    const { id, sku } = initial[0].sample;
+    for (const access of [
+      { ...headers(companies[0]), 'x-erp4us-tenant': 'a260610d-ebcf-4bb7-b871-9d221ace30a8' },
+      { ...headers(companies[0]), 'x-erp4us-organization': novaMotion['x-erp4us-organization'] },
+    ]) {
+      expect((await call(goal, access, articleQuery(sku))).status()).toBe(403);
+      expect((await call(ownerSearch, access, { query: sku })).status()).toBe(403);
+      expect((await call(`${articles}/${id}`, access)).status()).toBe(403);
+    }
+  });
+
+  const options = { cwd: run.backend, timeout: 15_000 };
+  const { stdout: services } = await exec(docker, [...compose, 'ps', '--services', '--status', 'running'], options);
+  expect(services.trim().split('\n').sort()).toEqual(['master-data', 'mongo', 'preview-identity']);
+  try {
+    const { stdout } = await exec(docker, [...compose, 'ps', '-q', '--status', 'running'], options);
+    const ids = stdout.trim().split('\n');
+    if (!ids.every(id => /^[a-f0-9]{12,64}$/.test(id))) throw new Error('Missing running catalog services');
+    const sample = await exec(docker, [
+      'stats', '--no-stream', '--format', '{{.Name}}: CPU {{.CPUPerc}}, memory {{.MemUsage}}', ...ids,
+    ], options);
+    console.log(`NovaMotion v2 running-container resource snapshot:\n${sample.stdout.trim()}`);
+  } catch {
+    console.log('NovaMotion v2 resource snapshot unavailable (project process list or Docker stats failed)');
+  }
+});

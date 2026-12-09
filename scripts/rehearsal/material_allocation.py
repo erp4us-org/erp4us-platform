@@ -12,10 +12,12 @@ import ssl
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from time import monotonic
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPSHandler, ProxyHandler, build_opener
 from uuid import uuid4
 
+import novamotion_v2
 import quote_model
 from qualified_identity import write_qualified_identity_override
 
@@ -269,15 +271,13 @@ for (const quote of [
     shutil.copyfile(HERE / "delivery-date.ts", tests / "platform-delivery-date.ts")
 
 
-def execution_environment(work, backend, execution, stock_credentials, stock_users):
+def disposable_environment(work):
     env = {name: value for name, value in os.environ.items()
            if not name.startswith(("DEV_", "COMPOSE_", "ERP4US_", "DOCKER_", "BUILDX_"))}
     project = os.environ.get("COMPOSE_PROJECT_NAME") or f"erp4us-allocation-{uuid4().hex[:12]}"
     docker_host = os.environ.get("DOCKER_HOST") or "unix:///var/run/docker.sock"
     if not docker_host.startswith("unix:///"):
         raise RuntimeError("The rehearsal needs a disposable daemon on a local Unix socket")
-    identity = work / "identity"
-    env.update(execution.PORTS)
     env.update(
         CI="1",
         COMPOSE_PROJECT_NAME=project,
@@ -288,11 +288,20 @@ def execution_environment(work, backend, execution, stock_credentials, stock_use
         NPM_CONFIG_USERCONFIG=os.devnull,
         NPM_CONFIG_GLOBALCONFIG=str(work / "npm-global.conf"),
         PLAYWRIGHT_BROWSERS_PATH=str(work / "browsers"),
-        ERP4US_IDENTITY_DIR=str(identity),
         ERP4US_ENV_FILE=str(work / "compose.env"),
         ERP4US_MASTER_DATA_IMAGE=f"{project}-master-data",
-        ERP4US_PROCUREMENT_BUDGET_POLICY_FILE=str(backend / "contracts/examples/procurement/budget-policy-v1.json"),
         ERP4US_REAL_OIDC_E2E="1",
+    )
+    return env
+
+
+def execution_environment(work, backend, execution, stock_credentials, stock_users):
+    env = disposable_environment(work)
+    identity = work / "identity"
+    env.update(execution.PORTS)
+    env.update(
+        ERP4US_IDENTITY_DIR=str(identity),
+        ERP4US_PROCUREMENT_BUDGET_POLICY_FILE=str(backend / "contracts/examples/procurement/budget-policy-v1.json"),
         ERP4US_EXECUTION_E2E="1",
         ERP4US_PURCHASE_TERMS_E2E="1",
         ERP4US_PREVIEW_BUDGET_APPROVALS="1",
@@ -551,6 +560,109 @@ def require_unused_project(backend, env):
             raise RuntimeError(f"Compose project {project} already has {listing[0]} resources")
 
 
+def clean_project(backend, execution, compose, env):
+    try:
+        execution.run([*compose, "down", "--volumes", "--remove-orphans"], env, timeout=180)
+    finally:
+        images = subprocess.check_output(
+            ["docker", "image", "ls", "--filter", f"reference={env['COMPOSE_PROJECT_NAME']}-*",
+             "--format", "{{.Repository}}:{{.Tag}}"], env=env, text=True, timeout=30,
+        ).splitlines()
+        if images:
+            execution.run(["docker", "image", "rm", *images], env, timeout=60)
+
+
+def install_browser(ui, env):
+    for args, timeout in (
+        (("ci",), 300),
+        (("run", "typecheck:tests"), 90),
+        # Give slow APT mirrors a separate budget from the browser download.
+        (("exec", "--", "playwright", "install-deps", "chromium"), 600),
+        (("exec", "--", "playwright", "install", "chromium"), 300),
+    ):
+        subprocess.run(["npm", *args], cwd=ui, env=env, check=True, timeout=timeout)
+
+
+def rehearse_company_catalogs(work, backend, check_config, use_qualified_identity, total):
+    sys.path.insert(0, str(backend / "tests/integration"))
+    import execution_browser as execution
+
+    env = disposable_environment(work) | execution.PORTS | {
+        "ERP4US_IDENTITY_DIR": str(backend / ".erp4us-preview"),
+    }
+    execution.run(["sh", "scripts/init-dev.sh"], env, timeout=30)
+    execution.run(["python3", "scripts/preview-identity.py", "prepare"], env, timeout=30)
+    manifest = novamotion_v2.prepare_memberships(
+        backend, Path(env["ERP4US_IDENTITY_DIR"]), PREVIEW_ISSUER,
+    )
+    compose = ["docker", "compose"] if shutil.which("docker") else ["docker-compose"]
+    compose += ["--env-file", env["ERP4US_ENV_FILE"], "-f", "compose.yaml",
+                "-f", "compose.manufacturing.yaml", "-f", "compose.preview-identity.yaml"]
+    override = work / "identity-image.yaml"
+    if not use_qualified_identity:
+        override.write_text(
+            "services:\n  preview-identity:\n    image: ${COMPOSE_PROJECT_NAME}-identity\n",
+            encoding="utf-8",
+        )
+        compose += ["-f", str(override)]
+    execution.run([*compose, "config", "--quiet"], env, timeout=30)
+    if check_config:
+        return
+    require_unused_project(backend, env)
+    for port in (4200, 9443, int(env["ERP4US_PORT"])):
+        with socket.socket() as probe:
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            probe.bind(("127.0.0.1", port))
+            probe.listen(1)
+
+    ui = checkout(work, "erp4us-ui", novamotion_v2.UI)
+    shutil.copyfile(HERE / "company-catalogs.ts", ui / "tests/platform-company-catalogs.spec.ts")
+    shutil.copyfile(HERE / "quote-model-proxy.cjs", ui / "platform-quote-model-proxy.cjs")
+    proxy = ui / "proxy.cjs"
+    with proxy.open("a", encoding="utf-8") as output:
+        output.write("\nmodule.exports = { ...require('./platform-quote-model-proxy.cjs'), ...module.exports };\n")
+
+    install_browser(ui, env)
+    if use_qualified_identity:
+        write_qualified_identity_override(backend, env, override)
+        compose += ["-f", str(override)]
+    try:
+        if not use_qualified_identity:
+            execution.run([*compose, "build", "preview-identity"], env, timeout=900)
+        start_quote_identity(backend, execution, compose, env)
+        # The catalog seed is a one-shot command from the very same local
+        # Master Data image. No Inventory, warehouse or execution worker runs.
+        execution.run([*compose, "up", "--build", "--wait", "--wait-timeout", "90",
+                       "master-data"], env, timeout=1200)
+        started = monotonic()
+        execution.run([*compose, "run", "--rm", "-T", "--no-deps",
+                       "-e", "ERP4US_NOVAMOTION_PROFILE=v2",
+                       "-e", f"ERP4US_NOVAMOTION_ARTICLES={total}",
+                       "master-data-catalog-seed"], env, timeout=420)
+        print(f"NovaMotion v2 initial seed ({total} Articles): {monotonic() - started:.2f}s Compose wall time",
+              flush=True)
+        config = json.loads((backend / "ui/public/demo-oidc.json").read_text(encoding="utf-8"))
+        (ui / "public/demo-oidc.json").write_text(json.dumps(config | {
+            "workspaceArticleSearch": True,
+            "workspaceIntentGateway": True,
+        }), encoding="utf-8")
+        executable = quote_model.build_registry(work, backend, env)
+        with quote_model.registry(executable, work, env) as registry_port:
+            subprocess.run(
+                ["npm", "run", "test:e2e", "--", "--workers=1", "--trace=off", "--grep",
+                 "NovaMotion v2 company catalogs", "tests/platform-company-catalogs.spec.ts"],
+                cwd=ui, env=env | {
+                    "ERP4US_QUOTE_REGISTRY_PORT": registry_port,
+                    "ERP4US_COMPANY_CATALOGS": json.dumps({
+                        "manifest": str(manifest), "backend": str(backend), "compose": compose,
+                        "total": total,
+                    }),
+                }, check=True, timeout=960,
+            )
+    finally:
+        clean_project(backend, execution, compose, env)
+
+
 def rehearse(work, backend, ui, check_config, use_qualified_identity, supplier_quote,
              identity_transition_only, configured_units, saved_offers, seed_profile=None,
              article_search=False):
@@ -625,11 +737,7 @@ def rehearse(work, backend, ui, check_config, use_qualified_identity, supplier_q
         subprocess.run(["npm", *args], cwd=ui, env=env, check=True, timeout=timeout)
 
     if not identity_transition_only:
-        npm("ci", timeout=300)
-        npm("run", "typecheck:tests", timeout=90)
-        # Give slow APT mirrors a separate budget from the pinned browser download.
-        npm("exec", "--", "playwright", "install-deps", "chromium", timeout=600)
-        npm("exec", "--", "playwright", "install", "chromium", timeout=300)
+        install_browser(ui, env)
     try:
         build = "--no-build" if use_qualified_identity else "--build"
         execution.run([*compose, "up", build, "-d", "preview-identity"], env, timeout=900)
@@ -670,15 +778,7 @@ def rehearse(work, backend, ui, check_config, use_qualified_identity, supplier_q
             rehearse_supplier_quote(work, backend, ui, execution, quote_compose, review_compose,
                                     preview, configured_units, saved_offers, article_search)
     finally:
-        try:
-            execution.run([*compose, "down", "--volumes", "--remove-orphans"], env, timeout=180)
-        finally:
-            images = subprocess.check_output(
-                ["docker", "image", "ls", "--filter", f"reference={env['COMPOSE_PROJECT_NAME']}-*",
-                 "--format", "{{.Repository}}:{{.Tag}}"], env=env, text=True, timeout=30,
-            ).splitlines()
-            if images:
-                execution.run(["docker", "image", "rm", *images], env, timeout=60)
+        clean_project(backend, execution, compose, env)
 
 
 def main():
@@ -698,7 +798,15 @@ def main():
                         help="rehearse a versioned owner seed and its expected counts in the saved-offers stack")
     parser.add_argument("--article-search", action="store_true",
                         help="join live deterministic Workspace search to the NovaMotion seed")
+    parser.add_argument("--company-catalogs", nargs="?", const=novamotion_v2.DEFAULT_ARTICLES,
+                        type=novamotion_v2.article_count, metavar="6..10000",
+                        help="run the standalone v2 catalog/search proof (default: 120 Articles)")
     args = parser.parse_args()
+    if args.company_catalogs is not None and any((
+        args.supplier_quote, args.configured_units, args.saved_offers, args.identity_transition_only,
+        args.seed_profile, args.article_search,
+    )):
+        parser.error("--company-catalogs runs separately from the v1 execution/quote profiles")
     if args.identity_transition_only and not (args.supplier_quote and args.qualified_identity):
         parser.error("--identity-transition-only requires --supplier-quote and --qualified-identity")
     if args.configured_units and not args.supplier_quote:
@@ -718,6 +826,11 @@ def main():
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     with TemporaryDirectory(prefix="erp4us-allocation-") as directory:
         work = Path(directory)
+        if args.company_catalogs is not None:
+            backend = checkout(work, "erp4us", novamotion_v2.BACKEND)
+            rehearse_company_catalogs(work, backend, args.check_config, args.qualified_identity,
+                                      args.company_catalogs)
+            return
         backend_pin, ui_pin = BACKEND, UI
         if args.article_search:
             backend_pin, ui_pin = ARTICLE_SEARCH_BACKEND, ARTICLE_SEARCH_UI
