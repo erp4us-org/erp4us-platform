@@ -595,9 +595,18 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
     manifest = novamotion_v2.prepare_memberships(
         backend, Path(env["ERP4US_IDENTITY_DIR"]), PREVIEW_ISSUER,
     )
+    synthetic_identity = work / "catalog-seed-identity"
+    seed_env = env | {
+        "ERP4US_IDENTITY_DIR": str(synthetic_identity),
+        "ERP4US_TEST_IDENTITY_DIR": str(synthetic_identity),
+        "ERP4US_TEST_ENV_FILE": env["ERP4US_ENV_FILE"],
+        "ERP4US_TEST_NOVAMOTION_V2": "1",
+    }
     compose = ["docker", "compose"] if shutil.which("docker") else ["docker-compose"]
     compose += ["--env-file", env["ERP4US_ENV_FILE"], "-f", "compose.yaml",
-                "-f", "compose.manufacturing.yaml", "-f", "compose.preview-identity.yaml"]
+                "-f", "compose.delivery.yaml", "-f", "compose.manufacturing.yaml",
+                "-f", "compose.procurement.yaml", "-f", "compose.preview-identity.yaml",
+                "-f", "tests/integration/compose.novamotion-v2.yaml"]
     override = work / "identity-image.yaml"
     if not use_qualified_identity:
         override.write_text(
@@ -607,9 +616,10 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
         compose += ["-f", str(override)]
     execution.run([*compose, "config", "--quiet"], env, timeout=30)
     if check_config:
+        execution.run([*compose, "config", "--quiet"], seed_env, timeout=30)
         return
     require_unused_project(backend, env)
-    for port in (4200, 9443, int(env["ERP4US_PORT"])):
+    for port in (4200, 9443, int(env["ERP4US_PORT"]), int(env["ERP4US_PROCUREMENT_PORT"])):
         with socket.socket() as probe:
             probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             probe.bind(("127.0.0.1", port))
@@ -629,18 +639,25 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
     try:
         if not use_qualified_identity:
             execution.run([*compose, "build", "preview-identity"], env, timeout=900)
-        start_quote_identity(backend, execution, compose, env)
-        # The catalog seed is a one-shot command from the very same local
-        # Master Data image. No Inventory, warehouse or execution worker runs.
+        execution.run(["python3", "tests/integration/identity_fixture.py"], seed_env, timeout=30)
+        # Use the owner's synthetic writers for the quote data. Only the two
+        # APIs and their store start; no Inventory, broker or worker is needed.
         execution.run([*compose, "up", "--build", "--wait", "--wait-timeout", "90",
-                       "master-data"], env, timeout=1200)
+                       "master-data", "procurement"], seed_env, timeout=1200)
+        seed = novamotion_v2.seed_command(compose, total)
         started = monotonic()
-        execution.run([*compose, "run", "--rm", "-T", "--no-deps",
-                       "-e", "ERP4US_NOVAMOTION_PROFILE=v2",
-                       "-e", f"ERP4US_NOVAMOTION_ARTICLES={total}",
-                       "master-data-catalog-seed"], env, timeout=420)
-        print(f"NovaMotion v2 initial seed ({total} Articles): {monotonic() - started:.2f}s Compose wall time",
-              flush=True)
+        execution.run(seed, seed_env, timeout=420)
+        print(f"NovaMotion v2 initial catalog seed ({total} Articles, {novamotion_v2.CUSTOMERS} "
+              f"customers, {novamotion_v2.SUPPLIERS} suppliers): {monotonic() - started:.2f}s "
+              "Compose wall time", flush=True)
+        quote_samples = novamotion_v2.seed_supplier_quotes(
+            backend, manifest, seed_env, min(novamotion_v2.QUOTES_PER_COMPANY, total // 6),
+        )
+        # Replace the write-capable synthetic issuer, retaining the same Mongo
+        # volume. The browser phase has catalog and scoped draft reads only.
+        start_quote_identity(backend, execution, compose, env)
+        execution.run([*compose, "up", "--no-build", "--wait", "--wait-timeout", "90",
+                       "master-data", "procurement"], env, timeout=180)
         config = json.loads((backend / "ui/public/demo-oidc.json").read_text(encoding="utf-8"))
         (ui / "public/demo-oidc.json").write_text(json.dumps(config | {
             "workspaceArticleSearch": True,
@@ -655,7 +672,10 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
                     "ERP4US_QUOTE_REGISTRY_PORT": registry_port,
                     "ERP4US_COMPANY_CATALOGS": json.dumps({
                         "manifest": str(manifest), "backend": str(backend), "compose": compose,
-                        "total": total,
+                         "total": total, "seed": seed,
+                         "customers": novamotion_v2.CUSTOMERS, "suppliers": novamotion_v2.SUPPLIERS,
+                         "procurement": f"http://127.0.0.1:{env['ERP4US_PROCUREMENT_PORT']}",
+                         "quoteSamples": quote_samples,
                     }),
                 }, check=True, timeout=960,
             )
@@ -800,7 +820,7 @@ def main():
                         help="join live deterministic Workspace search to the NovaMotion seed")
     parser.add_argument("--company-catalogs", nargs="?", const=novamotion_v2.DEFAULT_ARTICLES,
                         type=novamotion_v2.article_count, metavar="6..10000",
-                        help="run the standalone v2 catalog/search proof (default: 120 Articles)")
+                        help="run the standalone v2 catalog and quote proof (default: 120 Articles)")
     args = parser.parse_args()
     if args.company_catalogs is not None and any((
         args.supplier_quote, args.configured_units, args.saved_offers, args.identity_transition_only,
