@@ -263,13 +263,15 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
       samples.push({ company: company.name, articles: initial[index].articles, sku,
                      ms: Math.round(performance.now() - started) });
       const path = `${articles}/${id}`;
-      await expect(links.first()).toHaveAttribute('href', `/products/${id}`);
+      const scopeQuery = new URLSearchParams({ tenant, organization: company.organization });
+      const href = `/products/${id}?${scopeQuery}`;
+      await expect(links.first()).toHaveAttribute('href', href);
       const [detail] = await Promise.all([observe('GET', path), links.first().click()]);
       expect(detail.status()).toBe(200);
       await expectScope(detail, company);
       expect(await detail.json()).toMatchObject({ id, sku, name, tenant_id: tenant,
                                                   organization_id: company.organization });
-      await expect(page).toHaveURL(`${origin}/products/${id}`);
+      await expect(page).toHaveURL(`${origin}${href}`);
       await expect(page.locator('dl.entity-details').getByText(name, { exact: true })).toBeVisible();
       await page.locator('header a.brand').click();
       await expect(page).toHaveURL(`${origin}/`);
