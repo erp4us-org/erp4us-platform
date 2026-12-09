@@ -42,8 +42,8 @@ def seed_supplier_quotes(backend, manifest, env, per_company):
     # Verify the same exact keys and owner receipts after a same-store replay.
     command = ["python3", "tests/integration/novamotion_supplier_quotes.py",
                "--per-company", str(per_company)]
-    options = dict(cwd=backend, env=env, text=True, timeout=180, check=True)
-    subprocess.run([*command, "--empty"], **options)
+    options = dict(cwd=backend, env=env, text=True, timeout=180)
+    subprocess.run([*command, "--empty"], check=True, **options)
     started = monotonic()
     initial = json.loads(subprocess.check_output([*command, "--seed"], **options))
     print(f"NovaMotion v2 quote sample seed and verification: {monotonic() - started:.2f}s",
