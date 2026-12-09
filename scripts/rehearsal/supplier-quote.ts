@@ -51,6 +51,7 @@ export function observe(
   page: Page,
   method: 'GET' | 'HEAD' | 'POST',
   path: string | RegExp,
+  timeout?: number,
 ) {
   return page.waitForResponse(
     (response) =>
@@ -59,6 +60,7 @@ export function observe(
       (typeof path === 'string'
         ? new URL(response.url()).pathname === path
         : path.test(new URL(response.url()).pathname)),
+    { timeout },
   );
 }
 
@@ -552,11 +554,32 @@ export async function verifyAssistedSupplierQuote(
   };
   const transferProposal = async (explicit: boolean) => {
     const text = explicit ? explicitQuote : bareQuote;
+    // The shell input remains mounted across routes. Wait for the Workspace
+    // view before sending, since a navigation clears an in-flight suggestion.
+    await expect(
+      page.getByRole('heading', { name: 'Workspace', exact: true }),
+    ).toBeVisible();
     await page.getByLabel('What do you want to do?').fill(text);
-    const probed = observe(page, 'HEAD', goalPath);
-    const answered = observe(page, 'POST', goalPath);
-    await page.getByRole('button', { name: assistSend }).press('Enter');
-    const probe = await probed;
+    const send = page.getByRole('button', { name: assistSend });
+    await expect(send).toBeEnabled();
+    // The pinned client allows 10 seconds for the readiness probe and POST
+    // together. Keep failures here distinct from the overall scenario timeout.
+    const [probe, response] = await Promise.all([
+      observe(page, 'HEAD', goalPath, 15_000),
+      observe(page, 'POST', goalPath, 15_000),
+      send.press('Enter'),
+    ]).catch(async (error: unknown) => {
+      const status = await page
+        .locator('erp-workspace-intent-pilot [role="status"]')
+        .textContent({ timeout: 1_000 })
+        .catch(() => null);
+      const phase = explicit ? 'explicit price unit' : 'missing price unit';
+      // Only the pilot's fixed UI notice is recorded, never request data.
+      throw new Error(
+        `Workspace quote assistance (${phase}) did not complete: pilot status ${JSON.stringify(status?.trim() || '(empty)')}`,
+        { cause: error },
+      );
+    });
     expect(probe.status()).toBe(204);
     expect(await probe.headerValue('x-erp4us-workspace-intent-contract')).toBe(
       'read-v1',
@@ -564,7 +587,6 @@ export async function verifyAssistedSupplierQuote(
     for (const header of ['authorization', ...Object.keys(novaMotion)]) {
       expect((await probe.request().headerValue(header)) === null).toBe(true);
     }
-    const response = await answered;
     expect(response.status()).toBe(200);
     await expectBuyerRequest(response, buyer.authorization);
     expect(response.request().postDataJSON()).toEqual(request(text));
