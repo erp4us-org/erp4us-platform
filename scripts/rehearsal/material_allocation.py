@@ -707,7 +707,13 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
             )
         rehearse_manual_draft_bookmark(ui, execution, https_compose, https_env, manifest)
     finally:
-        clean_project(backend, execution, https_compose, https_env)
+        try:
+            execution.run([*https_compose, "down", "--volumes", "--remove-orphans"],
+                          https_env, timeout=180)
+        finally:
+            # The original Keycloak volume is no longer mounted in the HTTPS
+            # model. Tear down the original model to remove that volume too.
+            clean_project(backend, execution, compose, env)
 
 
 def rehearse_manual_draft_bookmark(ui, execution, compose, env, manifest):
