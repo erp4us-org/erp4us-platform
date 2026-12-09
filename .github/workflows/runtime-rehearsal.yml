@@ -88,6 +88,10 @@ jobs:
           python3 scripts/rehearsal/material_allocation.py --qualified-identity
           --supplier-quote --configured-units --saved-offers
           --seed-profile scripts/rehearsal/seed-profile-v1.json --article-search
+      - name: Rehearse six NovaMotion v2 companies and 10,000 Articles with real Workspace search
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: python3 scripts/rehearsal/material_allocation.py --qualified-identity --company-catalogs 10000
   reset-reseed:
     runs-on: ubuntu-24.04
     timeout-minutes: 65

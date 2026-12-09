@@ -101,22 +101,57 @@ data, excluded from the v1 samples.
 
 These are source-rehearsal samples, not scale or load benchmarks. Use the
 existing `material-allocation` job logs for the measured values at the tested
-Platform revision. The supported multi-company counts and scope-specific
-search measurements depend on a merged [Backend #396][seed-v2] owner profile.
+Platform revision. The v1 execution proof stays bound to its original
+organization, warehouse and EA quantities and remains ship-complete only.
 
-**Owner integration follow-up:** [erp4us#152][owner-scale] owns the larger
-versioned dataset. The pinned seed has no multi-company/industry manifest or
-owner-supported per-entity count inputs; the execution proof is bound to the
-NovaMotion scope, warehouse and EA quantities. There is no multi-company
-warehouse/stock enumeration, independently seeded second-company business
-history, or demo-scale seed for service jobs, timber quantities, multi-currency
-orders, quality disposition or linked documents on this path. Shipment is
-ship-complete only (partial dispatch is rejected); the proof does not qualify
-ordinary-Preview execution, consolidated open PO quantity, costing or capacity.
-Once the owners merge a compatible larger manifest, pin that source pair and
-select its documented options, compare paginated owner counts and cross-scope
-references, and repeat the seed/search/resource observations on the same
-disposable runner. Keep each company independently authorized.
+### Six-company v2 catalog and Workspace search
+
+On a disposable Linux amd64 host with Docker bind mounts and the same toolchain
+as the v1 run, opt in to a fresh catalog-only project:
+
+```sh
+python3 scripts/rehearsal/material_allocation.py --qualified-identity --company-catalogs
+python3 scripts/rehearsal/material_allocation.py --qualified-identity --company-catalogs 10000
+```
+
+The bounded default is **120 v2 Articles** (20 per company). The second
+command requests **10,000 v2 Articles** (1,667 in each of the first four
+companies, 1,666 in each of the last two). Both request six companies and one
+customer, supplier and unit per company. `--check-config` in place of
+`--qualified-identity` renders the v2 Compose model without starting services.
+Use the assigned `COMPOSE_PROJECT_NAME` if provided; it must start empty, and
+ports 4200, 9443 and 18180 must be free on loopback.
+
+The existing `material-allocation` job runs the 10,000-Article command in its
+own disposable project after the v1 reference execution. The source pair is
+[Backend #397][seed-v2-owner] (`bc2ac1b3de7bfdf72723c217b0b48067428696ed`)
+and [UI #155][seed-v2-ui] (`76b6b8b25530edd8262d595d8adb797b4ecbaf4c`).
+The local Master Data image supplies both the API and the owner seed binary.
+The runner grants the disposable Keycloak production subject catalog reads in
+the six manifest organizations. The pinned UI displays `tenant prefix /
+organization prefix` for these memberships; the [scope label implementation][scope-label]
+only names the legacy NovaMotion scope. The test maps names to those verified
+choices using the pinned owner manifest, without changing UI runtime code.
+
+The browser uses real OIDC and paginates Master Data in all six verified
+scopes. The test compares catalog contents and IDs after a same-store replay,
+then searches each company using its last seeded SKU and opens the returned
+detail. It checks cross-company no-leak behavior even when the owner reports
+an incomplete search, rejects foreign tenant and ungranted organization
+selectors at both owners, and clears previously rendered evidence on scope
+switch. NovaMotion Services uses the seeded `H` unit, has no stock-unit roles
+on its sampled Article, and searches with no Inventory or warehouse service
+running. Registry serves model-off search through the reviewed HTTP loopback
+Workspace origin; Keycloak still uses local HTTPS.
+
+Job logs record the exact input pins, observed per-company counts and catalog
+digests, seed and replay Compose wall time, browser search-to-render samples
+and best-effort running-container CPU/memory. An executed 10,000-Article
+result is joined evidence only when that step passes; the v1 15-Article
+proof and [Backend's native 10,000-Article run][seed-v2] are separate evidence.
+These are source-rehearsal measurements, without load or peak memory claims.
+The v2 seed covers catalogs and partners. Multi-company stock, terms and
+transaction history remain outside this proof ([erp4us#152][owner-scale]).
 
 [scale]: https://github.com/erp4us-org/erp4us-platform/issues/132
 [profile-pr]: https://github.com/erp4us-org/erp4us-platform/pull/133
@@ -126,6 +161,9 @@ disposable runner. Keep each company independently authorized.
 [search-owner]: https://github.com/erp4us-org/erp4us/pull/395
 [search-ui]: https://github.com/erp4us-org/erp4us-ui/pull/154
 [seed-v2]: https://github.com/erp4us-org/erp4us/issues/396
+[seed-v2-owner]: https://github.com/erp4us-org/erp4us/pull/397
+[seed-v2-ui]: https://github.com/erp4us-org/erp4us-ui/pull/155
+[scope-label]: https://github.com/erp4us-org/erp4us-ui/blob/76b6b8b25530edd8262d595d8adb797b4ecbaf4c/src/article-api.ts#L250-L255
 
 ## Base runtime coverage
 
