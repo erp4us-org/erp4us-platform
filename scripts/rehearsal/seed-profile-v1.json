@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "profile": "novamotion-v1",
+  "expected_counts": {
+    "companies": 1,
+    "customers": 3,
+    "suppliers": 4,
+    "articles": 15,
+    "products": 2
+  }
+}

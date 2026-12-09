@@ -39,6 +39,10 @@
       "source": "services/inventory/src/preview.rs"
     }
   },
+  "dataset_rehearsal": {
+    "profile": "seed-profile-v1.json",
+    "scope": "The separate real-OIDC execution rehearsal uses this bounded owner profile at its own source pins."
+  },
   "stages": {
     "customer": {
       "status": "exercised",
