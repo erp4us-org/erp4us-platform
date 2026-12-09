@@ -83,8 +83,8 @@ jobs:
         with:
           node-version: '24.22.3'
           package-manager-cache: false
-      - name: Rehearse allocation, Article units and supplier quotes with real OIDC
-        run: python3 scripts/rehearsal/material_allocation.py --qualified-identity --supplier-quote --configured-units
+      - name: Rehearse allocation, configured quotes and saved-offer discovery with real OIDC
+        run: python3 scripts/rehearsal/material_allocation.py --qualified-identity --supplier-quote --configured-units --saved-offers
   reset-reseed:
     runs-on: ubuntu-24.04
     timeout-minutes: 65
