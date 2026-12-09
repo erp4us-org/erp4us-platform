@@ -176,9 +176,9 @@ test('real OIDC: saved offers in the classic browser and Registry', async ({ bro
     if article_search:
         spec = "import { verifyArticleSearch } from './platform-article-search';\n" + spec
         spec += """
-test('real OIDC: deterministic Workspace Article search', async ({ browser, page }) => {
+test('real OIDC: deterministic Workspace Article search', async ({ page }) => {
   test.setTimeout(120000);
-  await verifyArticleSearch(browser, page, login, origin);
+  await verifyArticleSearch(page, login, origin);
 });
 """
         shutil.copyfile(HERE / "article-search.ts", tests / "platform-article-search.ts")
@@ -344,7 +344,7 @@ def execution_environment(work, backend, execution, stock_credentials, stock_use
     return env
 
 
-def preview_environment(backend, execution, env, configured_units):
+def preview_environment(backend, execution, env, configured_units, article_search):
     preview = env | {
         "ERP4US_IDENTITY_DIR": str(backend / ".erp4us-preview"),
         "ERP4US_EXECUTION_E2E": "0",
@@ -366,6 +366,18 @@ def preview_environment(backend, execution, env, configured_units):
             [grant] = [grant for entry in policy["principals"].values() for grant in entry["grants"]
                        if marker in grant["permissions"]]
             grant["permissions"].extend(permissions)
+        if article_search:
+            [production] = [
+                entry for entry in policy["principals"].values()
+                if any("master-data.article.register" in grant["permissions"] for grant in entry["grants"])
+            ]
+            # A second selectable scope for stale UI context and permission
+            # denial, with no Article access or data seeded in that scope.
+            production["grants"].append({
+                "tenant_id": quote_model.TENANT,
+                "organization_id": "2886c61e-85d8-4688-813a-b59c6641f9f8",
+                "permissions": ["manufacturing.plan.read"],
+            })
         policy_path.write_text(json.dumps(policy), encoding="utf-8")
     return preview
 
@@ -444,11 +456,23 @@ def rehearse_supplier_quote(work, backend, ui, execution, compose, review_compos
     if configured_units:
         # Register EA/CASE in the new phase while the unit codes are still
         # absent, so the browser can look up the assigned unit record IDs.
+        execution.run([*review_compose, "up", "--no-build", "--no-deps", "--force-recreate",
+                       "-d", "master-data", "procurement"], preview, timeout=180)
+        if article_search:
+            # Only the reviewed Preview origin can opt in. Measure at the v1
+            # checkpoint before the configured-unit and saved-offer fixtures.
+            executable = quote_model.build_registry(work, backend, preview)
+            browser_config.write_text(json.dumps(config | {
+                "workspaceArticleSearch": True,
+                "workspaceIntentGateway": True,
+            }), encoding="utf-8")
+            with quote_model.registry(executable, work, preview) as registry_port:
+                run_quote_test("deterministic Workspace Article search", preview | {
+                    "ERP4US_QUOTE_REGISTRY_PORT": registry_port,
+                })
         browser_config.write_text(json.dumps(config | {
             "articleUnitRoles": True, "supplierQuoteConfiguredUnits": True,
         }), encoding="utf-8")
-        execution.run([*review_compose, "up", "--no-build", "--no-deps", "--force-recreate",
-                       "-d", "master-data", "procurement"], preview, timeout=180)
         run_quote_test("Article browser configuration and configured quote browser", preview | {
             "ERP4US_PREVIEW_CONFIGURED_UNITS_PROOF": "1",
         })
@@ -457,7 +481,8 @@ def rehearse_supplier_quote(work, backend, ui, execution, compose, review_compos
             # Preview issuer. Keep the execution plan, terms and issued order.
             execution.run([*compose, "up", "--no-build", "--no-deps", "--force-recreate",
                            "-d", "sales", "inventory"], preview, timeout=180)
-            executable = quote_model.build_registry(work, backend, preview)
+            if executable is None:
+                executable = quote_model.build_registry(work, backend, preview)
             browser_config.write_text(json.dumps(config | {
                 "plannedQuoteSelection": True,
                 "workspaceIntentGateway": True,
@@ -467,16 +492,6 @@ def rehearse_supplier_quote(work, backend, ui, execution, compose, review_compos
                     "ERP4US_PREVIEW_CONFIGURED_UNITS_PROOF": "1",
                     "ERP4US_QUOTE_REGISTRY_PORT": registry_port,
                 })
-                if article_search:
-                    # The reviewed opt-in is Preview-only; the execution browser
-                    # uses another origin and deliberately ignores this flag.
-                    browser_config.write_text(json.dumps(config | {
-                        "workspaceArticleSearch": True,
-                        "workspaceIntentGateway": True,
-                    }), encoding="utf-8")
-                    run_quote_test("deterministic Workspace Article search", preview | {
-                        "ERP4US_QUOTE_REGISTRY_PORT": registry_port,
-                    })
     browser_config.write_text(json.dumps(config), encoding="utf-8")
     # Switch only the two HTTP owners to the Preview issuer; keep the images,
     # initialized stores and supplier seed from the completed execution phase.
@@ -563,7 +578,7 @@ def rehearse(work, backend, ui, check_config, use_qualified_identity, supplier_q
         compose += ["-f", path]
     execution.run([*compose, "config", "--quiet"], env, timeout=30)
     if supplier_quote:
-        preview = preview_environment(backend, execution, env, configured_units)
+        preview = preview_environment(backend, execution, env, configured_units, article_search)
         quote_compose = base.copy()
         for path in execution.FILES:
             if path != EXECUTION_OVERLAY:
