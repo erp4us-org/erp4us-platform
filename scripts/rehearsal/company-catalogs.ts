@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { promisify } from 'node:util';
-import { expect, test, type Page, type Response } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Response } from '@playwright/test';
 import { fillKeycloakLogin, novaMotion } from './support/preview-browser';
 
 const exec = promisify(execFile);
@@ -12,6 +12,7 @@ const articles = '/v1/articles';
 const partners = '/v1/partners';
 const goal = '/v1/workspace/goals';
 const ownerSearch = `${articles}:search`;
+const partnerSearch = `${partners}:search`;
 const articleQuery = (text: string) => ({ text, mode: 'article_search_v1', allow_model: false });
 type Company = {
   name: string; organization: string; slot: number; prefix: string;
@@ -26,6 +27,9 @@ type Partner = {
   roles: PartnerRole[]; revision: number;
 };
 type Match = Pick<Article, 'id' | 'sku' | 'name'>;
+type PartnerMatch = Pick<Partner, 'id' | 'code' | 'name' | 'roles'>;
+type PartnerSearchResult = { matches: PartnerMatch[]; truncated: boolean };
+const partnerMatch = ({ id, code, name, roles }: Partner): PartnerMatch => ({ id, code, name, roles });
 type Listing<T> = { items: T[]; next_after: string | null };
 type Command = [string, ...string[]];
 type Run = {
@@ -213,6 +217,23 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
     expect(await request.headerValue('x-erp4us-organization')).toBe(company.organization);
     expect((await request.headerValue('authorization')) === bearer).toBe(true);
   }
+
+  async function openPartner(link: Locator, target: Partner, company: Company) {
+    const scopeQuery = new URLSearchParams({ tenant, organization: company.organization });
+    const href = `/partners/${target.id}?${scopeQuery}`;
+    await expect(link).toHaveAttribute('href', href);
+    const [detail] = await Promise.all([
+      observe('GET', `${partners}/${target.id}`),
+      link.click(),
+    ]);
+    expect(detail.status()).toBe(200);
+    await expectScope(detail, company);
+    expect(await detail.json()).toEqual(target);
+    await expect(page).toHaveURL(`${origin}${href}`);
+    await expect(page.getByRole('heading', { name: target.name, exact: true })).toBeVisible();
+    await expect(page.locator('dd').filter({ hasText: new RegExp(`^${company.market.currency}$`) })).toBeVisible();
+  }
+
   async function search(text: string, company: Company) {
     await input.fill(text);
     const started = performance.now();
@@ -314,19 +335,56 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
       expect((await call(ownerSearch, access, { query: sku })).status()).toBe(403);
       expect((await call(`${articles}/${id}`, access)).status()).toBe(403);
       expect((await call(`${partners}?role=customer&limit=25`, access)).status()).toBe(403);
-      expect((await call(`${partners}/${initial[0].directory[0].id}`, access)).status()).toBe(403);
+      const partner = initial[0].directory[25];
+      expect((await call(partnerSearch, access, { query: partner.code, role: 'customer', limit: 10 }))
+        .status()).toBe(403);
+      expect((await call(goal, access, { text: `Find customer ${partner.code}`, allow_model: false }))
+        .status()).toBe(403);
+      expect((await call(`${partners}/${partner.id}`, access)).status()).toBe(403);
     }
   });
 
-  await test.step('Browse real customers and suppliers from Workspace and open scoped detail', async () => {
+  await test.step('Browse and search past the first page in Workspace and the classic partner catalog', async () => {
     const pageSize = 25;
     const roleSelect = page.getByLabel('Role', { exact: true });
-    const filter = page.getByRole('searchbox', { name: 'Filter this page by code or name' });
+    const field = page.getByRole('searchbox', { name: 'Partner code or name' });
     const partnerLinks = page.getByRole('table').getByRole('link');
+    const status = page.getByRole('main').getByRole('status');
+    const searchButton = page.getByRole('button', { name: 'Search partners', exact: true });
+    const incomplete = 'Results are incomplete. Refine the code or name to narrow the search.';
+    const samples = [];
+
+    async function lookup(text: string, role: PartnerRole, company: Company, entry: 'workspace' | 'catalog') {
+      const workspace = entry === 'workspace';
+      await (workspace ? input : field).fill(workspace ? `Find ${role} ${text}` : text);
+      const started = performance.now();
+      const [response] = await Promise.all([
+        observe('POST', partnerSearch),
+        (workspace ? submit : searchButton).click(),
+      ]);
+      expect(response.status()).toBe(200);
+      await expectScope(response, company);
+      expect(response.request().postDataJSON()).toEqual({ query: text, role, limit: 10 });
+      const body: PartnerSearchResult = await response.json();
+      await expect(page).toHaveURL(`${origin}/partners`);
+      await expect(roleSelect).toHaveValue(role);
+      const complete = body.matches.length
+        ? 'Matching partners are shown below.' : 'No matching partners in this role and organization.';
+      await expect(status).toHaveText(body.truncated ? incomplete : complete);
+      await expect(partnerLinks).toHaveText(body.matches.map(row => row.code));
+      await expect(page.getByRole('button', { name: 'Next page' })).toHaveCount(0);
+      return { body, ms: Math.round(performance.now() - started) };
+    }
+
     for (const [index, role] of partnerRoles.entries()) {
       const company = companies[index];
+      const otherCompany = companies[1 - index];
+      const otherRole = partnerRoles[1 - index];
       await selectCompany(company);
       const rows = initial[index].directory.filter(row => row.roles.includes(role));
+      const target = rows[pageSize];
+      const text = target.code.toLowerCase();
+      const targetLink = page.getByRole('table').getByRole('link', { name: target.code, exact: true });
       const query = new URLSearchParams({ limit: String(pageSize), role });
       await input.fill(`Browse ${role}s`);
       const [first] = await Promise.all([observe('GET', partners, query), submit.click()]);
@@ -337,10 +395,27 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
       await expect(page).toHaveURL(`${origin}/partners`);
       await expect(roleSelect).toHaveValue(role);
       await expect(partnerLinks).toHaveText(firstPage.items.map(row => row.code));
+      await expect(targetLink).toHaveCount(0);
 
-      const target = rows[pageSize];
-      await filter.fill(target.code);
-      await expect(page.getByText('No matching code or name on this page.')).toBeVisible();
+      const workspace = await lookup(text, role, company, 'workspace');
+      expect(workspace.body).toEqual({ matches: [partnerMatch(target)], truncated: false });
+      await openPartner(targetLink, target, company);
+
+      await page.getByRole('link', { name: 'Master data', exact: true }).click();
+      await page.getByRole('link', { name: 'Business partners', exact: true }).click();
+      await roleSelect.selectOption(role);
+      await expect(partnerLinks).toHaveText(firstPage.items.map(row => row.code));
+      await expect(targetLink).toHaveCount(0);
+      const catalog = await lookup(text, role, company, 'catalog');
+      expect(catalog.body).toEqual(workspace.body);
+      await openPartner(targetLink, target, company);
+      samples.push({ company: company.name, role, code: target.code,
+                     workspaceMs: workspace.ms, catalogMs: catalog.ms });
+
+      await page.getByRole('navigation', { name: 'Breadcrumbs' })
+        .getByRole('link', { name: 'Business partners', exact: true }).click();
+      await roleSelect.selectOption(role);
+      await expect(partnerLinks).toHaveText(firstPage.items.map(row => row.code));
       query.set('after', rows[pageSize - 1].code);
       const [next] = await Promise.all([
         observe('GET', partners, query),
@@ -353,25 +428,41 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
       expect(secondPage).toEqual({
         items: expected, next_after: rows.length > 2 * pageSize ? expected.at(-1)!.code : null,
       });
-      await expect(partnerLinks).toHaveText([target.code]);
+      await expect(partnerLinks).toHaveText(expected.map(row => row.code));
 
-      const scopeQuery = new URLSearchParams({ tenant, organization: company.organization });
-      const detailPath = `${partners}/${target.id}`;
-      const href = `/partners/${target.id}?${scopeQuery}`;
-      await expect(partnerLinks.first()).toHaveAttribute('href', href);
-      const [detail] = await Promise.all([observe('GET', detailPath), partnerLinks.first().click()]);
-      expect(detail.status()).toBe(200);
-      await expectScope(detail, company);
-      expect(await detail.json()).toEqual(target);
-      await expect(page).toHaveURL(`${origin}${href}`);
-      await expect(page.getByRole('heading', { name: target.name, exact: true })).toBeVisible();
-      await expect(page.locator('dd').filter({ hasText: new RegExp(`^${company.market.currency}$`) })).toBeVisible();
-      // The subject is allowed in both companies. The same row ID under the
-      // other granted scope must still be invisible at the owner.
-      expect((await call(detailPath, headers(companies[1 - index]))).status()).toBe(404);
+      // The gateway's model-off read agrees with both browser entry points.
+      const gateway = await call(goal, headers(company), { text: `Find ${role} ${text}`, allow_model: false });
+      expect(gateway.status()).toBe(200);
+      expect(await gateway.json()).toEqual({
+        kind: 'answer', source: 'deterministic', evidence: partnerSearch, data: workspace.body,
+      });
+
+      await roleSelect.selectOption(otherRole);
+      const wrongRole = await lookup(text, otherRole, company, 'catalog');
+      expect(wrongRole.body).toEqual({ matches: [], truncated: false });
+
+      const prefix = `${company.prefix}-${role.toUpperCase()}`;
+      const broad = await lookup(prefix, role, company, 'workspace');
+      expect(broad.body).toEqual({ matches: rows.slice(0, 10).map(partnerMatch), truncated: true });
+      // A scope change must discard the previous query, role, and rendered
+      // results before a fresh search can run in the other verified company.
+      const [fresh] = await Promise.all([
+        observe('GET', partners, new URLSearchParams({ limit: String(pageSize) })),
+        selectCompany(otherCompany),
+      ]);
+      expect(fresh.status()).toBe(200);
+      await expectScope(fresh, otherCompany);
+      await expect(field).toHaveValue('');
+      await expect(roleSelect).toHaveValue('');
+      await expect(page.getByText(incomplete, { exact: true })).toHaveCount(0);
+      await expect(partnerLinks).toHaveText(initial[1 - index].directory.slice(0, pageSize).map(row => row.code));
+      const foreign = await lookup(text, role, otherCompany, 'workspace');
+      expect(foreign.body).toEqual({ matches: [], truncated: false });
+      expect((await call(`${partners}/${target.id}`, headers(otherCompany))).status()).toBe(404);
       await page.locator('header a.brand').click();
       await expect(page).toHaveURL(`${origin}/`);
     }
+    console.log(`NovaMotion v2 partner search, submit to rendered result (ms): ${JSON.stringify(samples)}`);
   });
 
   await test.step('Read the saved quote sample with real OIDC only in the owning goods company', async () => {

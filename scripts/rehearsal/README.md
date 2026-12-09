@@ -127,7 +127,9 @@ phases' Compose models without starting services. Use the assigned
 
 The existing `material-allocation` job runs the scale command in its own
 disposable project after the v1 reference execution. The source pair is pinned
-in [`novamotion_v2.py`](novamotion_v2.py). The local Master Data image supplies
+in [`novamotion_v2.py`](novamotion_v2.py): [Backend #404 main CI][partner-backend-ci]
+and UI #164 with [main UI CI][partner-ui-ci] and
+[main pinned backend compatibility][partner-ui-compatibility]. The local Master Data image supplies
 both the API and the catalog seed binary. The pinned Backend quote driver
 imports supplier bindings and previews, saves and reads the sample through
 Master Data and Procurement under temporary synthetic write grants. It checks
@@ -147,13 +149,18 @@ The browser uses real OIDC and paginates Master Data in all six verified
 scopes. The test compares catalog contents and IDs after a same-store replay,
 then exercises the existing Article search and opens the last seeded SKU in
 each company. Workspace's **Browse customers** and **Browse suppliers** actions
-send owner role and cursor parameters; the browser filters the current page by
-code, advances to the matching page, and opens a scope-bound partner profile.
-A known partner ID returns `404` in another granted company. The OIDC bearer
+still send owner role and cursor parameters. For each role, the test identifies
+a partner absent from the first browse page. Both **Find customer/supplier** in
+Workspace and **Search partners** in the classic catalog send the verified
+scope, role and bounded query to Master Data's `POST /v1/partners:search`.
+They return the same owner summary and open the same scope-bound profile.
+The model-off Registry endpoint independently returns the same owner evidence.
+The test checks bounded prefix results, explicit no match for the wrong role,
+clearing the old query and results after a company switch, and no match on a
+fresh search from the new company. The known partner ID returns `404` there,
+and search returns `403` for a foreign tenant or ungranted organization. The OIDC bearer
 also reads one saved draft per goods company from Procurement, with `404` in
-another granted goods company and `403` in Services. These are owner reads;
-the browser's partner filter does not provide catalog-wide lookup
-([Backend #40][partner-search]).
+another granted goods company and `403` in Services.
 
 The Article checks still cover cross-company isolation, foreign tenant and
 ungranted organization denial, and clearing old results on scope change.
@@ -163,8 +170,10 @@ serves model-off Article search through the HTTP loopback Workspace origin;
 Keycloak uses local HTTPS. The runner tears down the project and volumes.
 
 Job logs record the exact input pins, observed per-company counts and catalog
-and quote receipt digests, measured seed/replay timings, Article search-to-render
-samples and best-effort running-container CPU/memory. The expanded result is
+and quote receipt digests, measured seed/replay timings, Article and partner
+search-to-render samples and best-effort running-container CPU/memory. Partner
+samples measure submit to rendered results for each entry point on the same
+synthetic dataset; they do not establish a latency target. The expanded result is
 joined evidence only when the exact Platform rehearsal passes. The previous
 [Platform Article-only scale lane][previous-scale], the [Backend native
 10,000-Article run][seed-v2], the [Backend expanded partner and quote
@@ -185,7 +194,9 @@ issued documents, stock or multi-company transaction history
 [seed-v2-ui]: https://github.com/erp4us-org/erp4us-ui/pull/158
 [previous-scale]: https://github.com/erp4us-org/erp4us-platform/pull/137
 [scope-label]: https://github.com/erp4us-org/erp4us-ui/blob/3ab59827e028290dc971cafc67523889e771ad36/src/article-api.ts#L250-L255
-[partner-search]: https://github.com/erp4us-org/erp4us/issues/40
+[partner-backend-ci]: https://github.com/erp4us-org/erp4us/actions/runs/48325138821/attempts/1
+[partner-ui-ci]: https://github.com/erp4us-org/erp4us-ui/actions/runs/48362468456/attempts/1
+[partner-ui-compatibility]: https://github.com/erp4us-org/erp4us-ui/actions/runs/48362468502/attempts/1
 
 ## Base runtime coverage
 
