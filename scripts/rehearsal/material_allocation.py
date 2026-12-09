@@ -23,8 +23,8 @@ HERE = Path(__file__).resolve().parent
 SCENARIO = json.loads((HERE / "scenario-v1.json").read_text(encoding="utf-8"))
 BACKEND = SCENARIO["backend"]["revision"]
 UI = SCENARIO["ui"]["revision"]
-QUOTE_BACKEND = "5ccf7b9dd5d452053f2d5f6f2e94e1bd11783cf0"
-QUOTE_UI = "aeac9636ba52bdc50a5565824fb8546bcc642a98"
+QUOTE_BACKEND = "8c466f3b1dd9404a335325d3f212e1ebe513dfea"
+QUOTE_UI = "2400f9af2b03256aeb2bac742e7f7e31d181c2a2"
 EXECUTION_OVERLAY = "tests/integration/compose.execution-proof.yaml"
 PREVIEW_ISSUER = "https://127.0.0.1:9443/realms/erp4us-preview"
 
