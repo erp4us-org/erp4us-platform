@@ -19,22 +19,24 @@ inventory and the runner together when changing a pin or the exercised scope.
 
 ## NovaMotion dataset and execution profile
 
-The existing real-OIDC `material-allocation` job exercises [Platform #132][scale]
-at Backend `4a7eb325629614b10dfb9e29c8c8030b67da993a` and UI
-`c4f841a433677f33aba4a400e8be2d37067f73e8`, the source pair already used for
-saved-offer discovery. On its disposable runner:
+The existing real-OIDC `material-allocation` job exercises the NovaMotion
+dataset ([Platform #132][scale]) and the joined Workspace Article search
+([Platform #134][joined-search]). On its disposable runner:
 
 ```sh
 python3 scripts/rehearsal/material_allocation.py --qualified-identity \
   --supplier-quote --configured-units --saved-offers \
-  --seed-profile scripts/rehearsal/seed-profile-v1.json
+  --seed-profile scripts/rehearsal/seed-profile-v1.json --article-search
 ```
 
 Replace `--qualified-identity` with `--check-config` to validate configuration
 without starting the stack. For a live run use a fresh, assigned Compose project
 and unused loopback ports. The runner removes its project volumes on exit.
-Leaving out `--seed-profile` restores the previous allocation-only execution
-coverage. The `runtime.sh` inventory and the Alpha.2 runtime pins are separate.
+Omit `--article-search` to restore the #133 seed and execution rehearsal with
+Backend `4a7eb325629614b10dfb9e29c8c8030b67da993a` and UI
+`c4f841a433677f33aba4a400e8be2d37067f73e8`. Also omit `--seed-profile` to restore
+the previous allocation-only execution coverage. The `runtime.sh` inventory and
+the Alpha.2 runtime pins are separate.
 
 The versioned file supplies the owner profile and *expected* counts. NovaMotion v1
 has fixed owner commands (`manufacturing-seed`, `master-data-seed`,
@@ -68,6 +70,40 @@ proxy, and a best-effort per-container CPU/memory sample after replay. These are
 bounded dataset observations, without thresholds, load or typo-tolerance claims.
 The [PR][profile-pr] records which observations were actually executed.
 
+### Joined Workspace Article search
+
+`--article-search` pins the exact merges from [Backend #395][search-owner]
+(`d55c0d2fecdfa0c799b77c4d34860979daa8586d`) and [UI #154][search-ui]
+(`3f1906b8289297f183387db921306be91c9d1d91`). After the execution phase, the
+runner keeps the v1 store and uses the reviewed ordinary Preview profile:
+Workspace on `http://127.0.0.1:4200`, real Keycloak OIDC over HTTPS on
+`https://127.0.0.1:9443`, and the existing exact same-origin Registry route and
+HEAD marker. Only the disposable public metadata enables `workspaceArticleSearch`.
+Registry forwards the bearer to real Master Data without a configured model.
+The Execution profile deliberately ignores the flag. The pinned UI accepts
+only the reviewed HTTP loopback origin for this opt-in; its HTTPS Workspace
+metadata rejects preview fields. An end-to-end HTTPS Workspace origin would
+need explicit UI-owner support for an isolated HTTPS opt-in with a matching
+OIDC redirect and trusted ingress marker.
+
+At the 15-Article checkpoint the test prints five elapsed times from browser
+submission to the rendered ordered result: `NM-MOTOR`, `Servo motro` (a
+transposition in the actual seeded name `Servo motor`), and `NM-MOT`. It checks
+a complete no-match, invalid queries and no fallback to classic lookups. A
+second synthetic Preview grant allows scope selection but has no Article
+permission. The browser switches scopes with a genuine answer held in transit;
+that answer must not render. Separate calls assert `403` for foreign tenant,
+foreign organization and missing Article permission at Registry and Master
+Data. Finally, 11 separately registered prefix fixtures make the real
+10-result bound observable. The exact SKU must rank first and its detail read
+must wait for explicit link activation. The extra rows are disposable test
+data, excluded from the v1 samples.
+
+These are source-rehearsal samples, not scale or load benchmarks. Use the
+existing `material-allocation` job logs for the measured values at the tested
+Platform revision. The supported multi-company counts and scope-specific
+search measurements depend on a merged [Backend #396][seed-v2] owner profile.
+
 **Owner integration follow-up:** [erp4us#152][owner-scale] owns the larger
 versioned dataset. The pinned seed has no multi-company/industry manifest or
 owner-supported per-entity count inputs; the execution proof is bound to the
@@ -86,6 +122,10 @@ disposable runner. Keep each company independently authorized.
 [profile-pr]: https://github.com/erp4us-org/erp4us-platform/pull/133
 [owner-scale]: https://github.com/erp4us-org/erp4us/issues/152
 [order-seed]: https://github.com/erp4us-org/erp4us/pull/311
+[joined-search]: https://github.com/erp4us-org/erp4us-platform/issues/134
+[search-owner]: https://github.com/erp4us-org/erp4us/pull/395
+[search-ui]: https://github.com/erp4us-org/erp4us-ui/pull/154
+[seed-v2]: https://github.com/erp4us-org/erp4us/issues/396
 
 ## Base runtime coverage
 
