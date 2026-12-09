@@ -215,9 +215,9 @@ unchanged.
 
 The [material-allocation source rehearsal](#current-material-allocation-source-rehearsal)
 has a synthetic `--supplier-quote` profile for [WP1][work-packages]
-([step 01][step-01]). It selects Backend [#366][quote-backend]
-(`bf745346b0f934144d8b7a3a5d35c067872cc558`) and UI [#130][quote-ui]
-(`58c68fb691af193d8ad5e8328af1d1c16285e090`) for this lane only.
+([step 01][step-01]). It selects Backend [#373][quote-backend]
+(`5ccf7b9dd5d452053f2d5f6f2e94e1bd11783cf0`) and UI [#138][quote-ui]
+(`aeac9636ba52bdc50a5565824fb8546bcc642a98`) for this lane only.
 The existing CI job runs `python3 scripts/rehearsal/material_allocation.py
 --qualified-identity --supplier-quote`. Append `--supplier-quote` to the
 local live or model-only command below to opt in; the additional loopback
@@ -257,6 +257,25 @@ and EUR 0.11 rounded). Select explicitly reviewed fixtures when qualifying
 a new policy; preserve the v1 proof. Model-assisted quote dispatch is outside
 this rehearsal.
 
+#### Reviewed half-up save (Platform #120)
+
+After the legacy proof, the existing job enables `supplierQuoteReviewedSave`
+in the disposable Workspace configuration and recreates only Procurement.
+The reviewed Preview overlay generates a 32-byte review key on Procurement's
+container tmpfs at startup with owner-only permissions; it is discarded with
+the container. `--check-config --supplier-quote` validates both quote models.
+The legacy and default execution phases do not load the review overlay.
+
+The buyer uses the real Workspace controls to review EUR 1.005 → EUR 1.01,
+explicitly save, and reopen the recorded revision 2 draft after the steward
+revises the pack. The same Workspace reader reopens the revision 1 midpoint
+counterexample at EUR 1.00. The browser test checks denial for the steward
+and foreign selectors and replays the original browser save body with the
+buyer's token after the pack change and during a Master Data outage. The
+outage stops only `master-data` in the disposable project and restarts it
+in `finally`. A new review must return 503 while the identical retry still
+returns the original snapshot.
+
 ### WP5 reference flow
 
 Extend `runtime.sh` after the existing Sales-to-Inventory proof, using its
@@ -276,8 +295,8 @@ do not establish WP5 acceptance ([erp4us#345][work-packages]).
 [reuse-pr]: https://github.com/erp4us-org/erp4us-platform/pull/113
 [complete-candidate]: https://github.com/erp4us-org/erp4us-platform/actions/runs/48106978794
 [step-01]: https://github.com/erp4us-org/erp4us/issues/322
-[quote-backend]: https://github.com/erp4us-org/erp4us/pull/366
-[quote-ui]: https://github.com/erp4us-org/erp4us-ui/pull/130
+[quote-backend]: https://github.com/erp4us-org/erp4us/pull/373
+[quote-ui]: https://github.com/erp4us-org/erp4us-ui/pull/138
 [work-packages]: https://github.com/erp4us-org/erp4us/issues/345
 
 ## Current material allocation source rehearsal
