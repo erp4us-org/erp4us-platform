@@ -72,6 +72,18 @@ jobs:
           package-manager-cache: false
       - name: Build pinned owner images and rehearse the disposable Compose stack
         run: bash scripts/rehearsal/runtime.sh --erpctl "$RUNNER_TEMP/rehearsal-erpctl/erpctl"
+  exact-plan-grants:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the isolated exact v2 subject, durable and grants across restart
+        env:
+          TMPDIR: ${{ runner.temp }}
+          COMPOSE_PROJECT_NAME: exact-plan-${{ github.run_id }}-${{ github.run_attempt }}
+        run: python3 -B scripts/rehearsal/exact_plan_grants.py
   material-allocation:
     runs-on: ubuntu-24.04
     timeout-minutes: 65
