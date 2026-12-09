@@ -521,6 +521,46 @@ do not establish WP5 acceptance ([erp4us#345][work-packages]).
 [step-01]: https://github.com/erp4us-org/erp4us/issues/322
 [work-packages]: https://github.com/erp4us-org/erp4us/issues/345
 
+## Exact v2 material-plan broker rehearsal
+
+[Stage 01](https://github.com/erp4us-org/erp4us-platform/issues/146) uses a
+separate broker with no published ports so the exact publisher binding can be tested
+without changing the existing v1 or six-company lanes. On a disposable
+Docker host run:
+
+```sh
+python3 -B scripts/rehearsal/exact_plan_grants.py
+```
+
+The `exact-plan-grants` job in **Pinned runtime rehearsal** runs the same
+command. The script respects `COMPOSE_PROJECT_NAME`, refuses an existing
+project, and removes its broker, volume and local fixture image on exit.
+Credentials are generated for each run. The broker has no imports and only
+Inventory can publish the fixture tenant's `netted.v2` subject. The
+provisioner can create the one stream and filtered durable. Procurement can
+inspect and pull that durable, and ACK its deliveries; replay uses retained
+unacknowledged deliveries rather than a stream read, reset or republish grant.
+Each identity can subscribe only within its own reply inbox.
+
+The test publishes the Backend-authored example as an opaque payload, checks
+publication, consumption and reply-inbox denials, pulls one delivery without
+ACK, restarts the broker with the volume retained, and checks redelivery of
+the same bytes and a durable ACK. The example is pinned to Backend
+`6aa1fdfe4fdb1cd5608896b4fd23eef504223178`. At that revision the
+[main CI Rust job](https://github.com/erp4us-org/erp4us/actions/runs/48409812084)
+passed the joined owner fixture in its Procurement replica-set check. See the
+[exact broker binding](https://github.com/erp4us-org/erp4us/blob/6aa1fdfe4fdb1cd5608896b4fd23eef504223178/contracts/proposals/exact-planned-purchasing.md#exact-broker-binding-417).
+This establishes broker behavior. In the Backend owner's Rust test,
+`exports_saved_exact_handoff_and_buy_evidence` prepares the outbox and
+immediately exercises the relay in-process; Procurement's corresponding test
+calls the consume loop in-process. The missing entry point is an externally
+runnable Inventory fixture that commits a pending exact handoff, leaves it
+pending, and lets `inventory relay-exact-plans` and
+`procurement consume-exact-plans` process it independently. This rehearsal
+does not start those workers or demonstrate a Procurement admission. The
+Automation order flow still requires the scoped priced product identified
+in [#145](https://github.com/erp4us-org/erp4us-platform/pull/145).
+
 ## Current material allocation source rehearsal
 
 On a disposable Linux host with local Docker, Buildx, Compose v2, Node

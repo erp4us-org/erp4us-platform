@@ -1,20 +1,25 @@
 services:
   exact-plan-nats:
-    image: nats:2.12.15-alpine@sha256:b270f5e2428354c0335612694d7dd2fb588148e567a5757fdff325ef9c9332e6
+    build:
+      context: ./exact-plan-broker
+      network: none
     command: ["-c", "/etc/nats/exact-plan-nats.conf"]
     environment:
       EXACT_PROVISIONER_PASSWORD: '"${EXACT_PROVISIONER_PASSWORD:?Use the exact plan fixture runner}"'
       EXACT_INVENTORY_PASSWORD: '"${EXACT_INVENTORY_PASSWORD:?Use the exact plan fixture runner}"'
       EXACT_PROCUREMENT_PASSWORD: '"${EXACT_PROCUREMENT_PASSWORD:?Use the exact plan fixture runner}"'
-    ports:
-      - "127.0.0.1::4222"
     volumes:
-      - ./exact-plan-nats.conf:/etc/nats/exact-plan-nats.conf:ro
       - exact-plan-jetstream:/data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8222/healthz?js-enabled-only=true"]
+      interval: 1s
+      timeout: 1s
+      retries: 15
     networks: [exact-plan]
 
 networks:
   exact-plan:
+    internal: true
 
 volumes:
   exact-plan-jetstream:
