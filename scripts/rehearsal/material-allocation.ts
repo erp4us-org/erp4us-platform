@@ -1,4 +1,10 @@
-import { expect, test, type Browser, type Page } from '@playwright/test';
+import {
+  expect,
+  test,
+  type Browser,
+  type Page,
+  type Response,
+} from '@playwright/test';
 
 type Actor = 'production' | 'material-evidence-planner' | 'purchase-receiver';
 type Login = (
@@ -13,6 +19,8 @@ const warehouse = '49e7372b-0b8d-4363-b610-99ce38348825';
 const historicalHeading = 'Historical shortages at netting time';
 const allocationHeading = 'Observed current allocation';
 const sku = 'NM-ENDPLATE';
+const otherTenant = 'a260610d-ebcf-4bb7-b871-9d221ace30a8';
+const otherOrganization = '2886c61e-85d8-4688-813a-b59c6641f9f8';
 
 function responseFor(page: Page, method: 'GET' | 'POST', path: string) {
   return page.waitForResponse(
@@ -20,6 +28,43 @@ function responseFor(page: Page, method: 'GET' | 'POST', path: string) {
       new URL(response.url()).pathname === path &&
       response.request().method() === method,
   );
+}
+
+export async function verifySavedPlanOwner(
+  page: Page,
+  plan: { materials: { sku: string }[] },
+  reopenedPlan: unknown,
+  reopened: Response,
+) {
+  expect(plan).toMatchObject({
+    sku: 'NM-1000',
+    product_revision: 'A',
+    warehouse_id: warehouse,
+    unit: 'EA',
+  });
+  expect(plan.materials.filter((row: { sku: string }) => row.sku === sku))
+    .toEqual([
+      expect.objectContaining({ requested: '20', reserved: '8', uncovered: '12' }),
+    ]);
+  expect(reopenedPlan).toEqual(plan);
+
+  const authorization = await reopened.request().headerValue('authorization');
+  if (!authorization?.startsWith('Bearer '))
+    throw new Error('No verified browser session');
+  for (const [label, selectedTenant, selectedOrganization] of [
+    ['other tenant', otherTenant, organization],
+    ['other organization', tenant, otherOrganization],
+  ]) {
+    const denied = await page.request.get(reopened.url(), {
+      headers: {
+        Authorization: authorization,
+        'X-Erp4us-Tenant': selectedTenant,
+        'X-Erp4us-Organization': selectedOrganization,
+      },
+    });
+    expect(denied.status(), label).toBe(403);
+    expect(await denied.text(), label).toBe('');
+  }
 }
 
 async function postSixPlates(page: Page, order: string) {
@@ -268,14 +313,14 @@ export async function verifyMaterialAllocation(
           page,
           {
             ...headers,
-            'X-Erp4us-Tenant': 'a260610d-ebcf-4bb7-b871-9d221ace30a8',
+            'X-Erp4us-Tenant': otherTenant,
           },
         ],
         [
           page,
           {
             ...headers,
-            'X-Erp4us-Organization': '2886c61e-85d8-4688-813a-b59c6641f9f8',
+            'X-Erp4us-Organization': otherOrganization,
           },
         ],
       ] as const) {

@@ -54,6 +54,7 @@ export async function verifyArticleSearch(page: Page, login: Login, origin: stri
   if (!seededMotor) throw new Error('Missing seeded NM-MOTOR');
   const motor = { id: seededMotor.id, sku: seededMotor.sku, name: seededMotor.name };
   expect(motor.name).toBe(motorName);
+  const detailPath = `${articles}/${motor.id}`;
 
   const requests: string[] = [];
   page.on('request', (request) => {
@@ -114,6 +115,7 @@ export async function verifyArticleSearch(page: Page, login: Login, origin: stri
     ]) {
       expect((await call(goal, requestBody(motorSku), access)).status()).toBe(403);
       expect((await call(ownerSearch, { query: motorSku }, access)).status()).toBe(403);
+      expect((await call(detailPath, undefined, access)).status()).toBe(403);
     }
   });
 
@@ -168,14 +170,20 @@ export async function verifyArticleSearch(page: Page, login: Login, origin: stri
     expect(matches.slice(1).every(({ sku }) => sku.startsWith('NM-MOTOR-QA-'))).toBe(true);
     await expect(links).toHaveText(matches.map(({ sku, name }) => `${sku} — ${name}`));
 
+    const query = new URLSearchParams({
+      tenant: headers['x-erp4us-tenant'],
+      organization: headers['x-erp4us-organization'],
+    });
+    const href = `/products/${motor.id}?${query}`;
     const link = links.first();
-    await expect(link).toHaveAttribute('href', `/products/${motor.id}`);
+    await expect(link).toHaveAttribute('href', href);
     expect(requests).toEqual([]);
-    const opened = observe(page, 'GET', `${articles}/${motor.id}`);
+    const opened = observe(page, 'GET', detailPath);
     await link.click();
-    await expect(page).toHaveURL(`${origin}/products/${motor.id}`);
+    await expect(page).toHaveURL(`${origin}${href}`);
     const detail = await opened;
     expect(detail.status()).toBe(200);
+    await expectBuyerRequest(detail, headers.authorization);
     expect(await detail.json()).toMatchObject(motor);
   });
 }

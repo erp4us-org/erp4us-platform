@@ -70,12 +70,24 @@ proxy, and a best-effort per-container CPU/memory sample after replay. These are
 bounded dataset observations, without thresholds, load or typo-tolerance claims.
 The [PR][profile-pr] records which observations were actually executed.
 
-### Joined Workspace Article search
+### Joined legacy material-plan bookmark and Workspace Article search
 
-`--article-search` pins the exact merges from [Backend #395][search-owner]
-(`d55c0d2fecdfa0c799b77c4d34860979daa8586d`) and [UI #154][search-ui]
-(`3f1906b8289297f183387db921306be91c9d1d91`). After the execution phase, the
-runner keeps the v1 store and uses the reviewed ordinary Preview profile:
+`--article-search` selects the exact owner revisions in `material_allocation.py`
+for the joined v1 run. During execution, the existing [UI #180 bookmark
+scenario](https://github.com/erp4us-org/erp4us-ui/pull/180) follows **Open saved
+material plan** from the reservation for the same confirmed `NM-1000/A` line.
+The link and the return from Keycloak after refresh must reopen the same saved
+plan with only its scoped Inventory GET. The joined probe compares both
+owner responses and checks the `NM-ENDPLATE` row: **20 requested / 8 reserved /
+12 uncovered EA** at netting time. Inventory must return an empty `403` when
+either the tenant or the organization selector is changed. The snapshot does
+not describe current availability. The v2 Automation confirmation and HTTPS
+Procurement bookmark run in their separate profile; Automation execution
+remains with [Backend #429](https://github.com/erp4us-org/erp4us/issues/429).
+
+After the execution phase, the runner keeps the v1 store and uses the
+reviewed ordinary Preview profile for [Backend #395][search-owner] and
+[UI #154][search-ui] Article search:
 Workspace on `http://127.0.0.1:4200`, real Keycloak OIDC over HTTPS on
 `https://127.0.0.1:9443`, and the existing exact same-origin Registry route and
 HEAD marker. Only the disposable public metadata enables `workspaceArticleSearch`.

@@ -324,11 +324,16 @@ export async function verifySavedOffers(
             { exact: false },
           ),
         ).toBeVisible();
-        const reservation = `/sales/orders/${order}/reservations/${line}`;
+        const scope = new URLSearchParams({
+          tenant: buyer['x-erp4us-tenant'],
+          organization: buyer['x-erp4us-organization'],
+        });
+        const reservation = `/sales/orders/${order}/reservations/${line}?${scope}`;
         await page
           .getByRole('link', { name: 'Check reservation', exact: true })
           .and(page.locator(`[href="${reservation}"]`))
           .click();
+        await expect(page).toHaveURL(`${origin}${reservation}`);
         await expect(linePicker).toBeFocused();
         await expect(linePicker).toHaveValue('');
         await expect(search).toHaveCount(0);

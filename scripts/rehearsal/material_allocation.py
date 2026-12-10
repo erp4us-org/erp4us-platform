@@ -32,8 +32,9 @@ CONFIGURED_UNITS_BACKEND = "8f5d836706a5e6142587720154f8870320a10c98"
 CONFIGURED_UNITS_UI = "86c368bac538f2bc5294ecbae3eda4c4b5de8cad"
 SAVED_OFFERS_BACKEND = "4a7eb325629614b10dfb9e29c8c8030b67da993a"
 SAVED_OFFERS_UI = "c4f841a433677f33aba4a400e8be2d37067f73e8"
-ARTICLE_SEARCH_BACKEND = "d55c0d2fecdfa0c799b77c4d34860979daa8586d"
-ARTICLE_SEARCH_UI = "3f1906b8289297f183387db921306be91c9d1d91"
+# Joined v1 reference: keep the v2 Automation and HTTPS bookmark pins separate.
+ARTICLE_SEARCH_BACKEND = "f422b30763dc785df15c7b1b6f2d42b52d818b74"
+ARTICLE_SEARCH_UI = "c7c56cb6f9a7caa2477ae007134b506a5492741c"
 EXECUTION_OVERLAY = "tests/integration/compose.execution-proof.yaml"
 PREVIEW_ISSUER = "https://127.0.0.1:9443/realms/erp4us-preview"
 SEED_SERVICES = ("manufacturing-seed", "master-data-seed", "inventory-seed")
@@ -94,9 +95,13 @@ def prepare_spec(ui, backend, supplier_quote, configured_units=False, saved_offe
       }));
     await test.step('Release and complete three exact runs through distinct actors', walkthrough.manufacture);
     await test.step('Ship all ten and reopen the committed posting', walkthrough.dispatch);"""
+    allocation_imports = "verifyMaterialAllocation"
+    if article_search:
+        allocation_imports += ", verifySavedPlanOwner"
     insertions = [
-        ("test.use({ ignoreHTTPSErrors:", "import { verifyMaterialAllocation } from './platform-material-allocation';\n"
-         "import { reopenRequestedDate, saveRequestedDate, verifyDeliveryDateReview } from './platform-delivery-date';\n\n"
+        ("test.use({ ignoreHTTPSErrors:",
+         f"import {{ {allocation_imports} }} from './platform-material-allocation';\n"
+         "import { readIssuedBatch, reopenRequestedDate, saveRequestedDate, verifyDeliveryDateReview } from './platform-delivery-date';\n\n"
          "test.use({ ignoreHTTPSErrors:"),
         ("    | 'production'\n", "    | 'material-evidence-planner'\n    | 'production'\n"),
         ("    | 'sales-dispatcher',\n) {", "    | 'sales-dispatcher',\n  allocationProof = false,\n) {"),
@@ -137,8 +142,14 @@ def prepare_spec(ui, backend, supplier_quote, configured_units=False, saved_offe
          "  if (buyerDate) await reopenRequestedDate(page, buyerDate, reopen);\n"
          "  else await reopen();\n"
          "  await expect(proposalRef).toHaveText(ref);"),
+        # Snapshot the issued response before the upstream bookmark reload.
+        ("    const response = await retrieved;\n"
+         "    expect(response.status()).toBe(200);\n"
+         "    const batch = await response.json();",
+         "    const issuedBatch = await readIssuedBatch(await retrieved);\n"
+         "    const { batch } = issuedBatch;"),
         ("    if (receiptProbe) {", "    if (!buyerDate) throw new Error('Missing saved buyer date evidence');\n"
-          "    await verifyDeliveryDateReview(page, issued, response, buyerDate);\n"
+          "    await verifyDeliveryDateReview(page, issued, issuedBatch, buyerDate);\n"
           f"{allocation}\n"
          "    if (receiptProbe) {"),
     ]
@@ -176,7 +187,36 @@ test('real OIDC: saved offers in the classic browser and Registry', async ({ bro
 """
         shutil.copyfile(HERE / "saved-offers.ts", tests / "platform-saved-offers.ts")
     if article_search:
-        spec = "import { verifyArticleSearch } from './platform-article-search';\n" + spec
+        spec = ("import { verifyArticleSearch } from './platform-article-search';\n"
+                "import { reopenIssuedReservation } from './platform-delivery-date';\n" + spec)
+        # Chromium cannot retrieve the first response body after the reload.
+        insertions += [
+            ("      expect(await response.json()).toMatchObject({\n        id: planId,",
+             "      const plan = await response.json();\n"
+             "      expect(plan).toMatchObject({\n        id: planId,"),
+            ("      ).toHaveText(['20 EA', '8 EA', '12 EA']);\n    };",
+             "      ).toHaveText(['20 EA', '8 EA', '12 EA']);\n      return plan;\n    };"),
+            ("      await verifyPlan(opened);",
+             "      const openedPlan = await verifyPlan(opened);"),
+             ("      await verifyPlan(reopened);",
+              "      const reopenedPlan = await verifyPlan(reopened);\n"
+              "      await test.step('Verify the persisted legacy plan and both scope denials', () =>\n"
+              "        verifySavedPlanOwner(page, openedPlan, reopenedPlan, reopened));"),
+            # The issued-purchase bookmark has no delivery-date review links.
+            ("        expect(batchRequests).toEqual(['GET', 'GET']);\n"
+             "      } finally {\n"
+             "        page.off('request', recordBatch);\n"
+             "      }\n"
+             "    });",
+             "        expect(batchRequests).toEqual(['GET', 'GET']);\n"
+             "      } finally {\n"
+             "        page.off('request', recordBatch);\n"
+             "      }\n"
+             "    });\n"
+              "    await page.getByRole('navigation', { name: 'Modules' })\n"
+              "      .getByRole('link', { name: 'Sales orders', exact: true }).click();\n"
+              "    await reopenIssuedReservation(page, issuedBatch, reopen);"),
+        ]
         spec += """
 test('real OIDC: deterministic Workspace Article search', async ({ page }) => {
   test.setTimeout(120000);

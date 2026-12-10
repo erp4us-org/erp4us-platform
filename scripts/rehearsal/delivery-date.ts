@@ -7,6 +7,7 @@ import {
   type Response,
 } from '@playwright/test';
 import type { Terms } from '../src/procurement-terms-api';
+import type { PurchaseBatch } from '../src/purchase-batch-api';
 
 const sku = 'NM-ENDPLATE';
 const requested = '2027-03-12';
@@ -146,13 +147,45 @@ export async function reopenRequestedDate(
   });
 }
 
+export async function readIssuedBatch(response: Response) {
+  expect(response.status()).toBe(200);
+  const batch: PurchaseBatch = await response.json();
+  return {
+    batch,
+    orders: new URL(response.url()).pathname,
+    headers: await ownerHeaders(response.request()),
+  };
+}
+
+export async function reopenIssuedReservation(
+  page: Page,
+  { batch, orders }: Awaited<ReturnType<typeof readIssuedBatch>>,
+  reopen: () => Promise<void>,
+) {
+  await test.step('Finish the reservation owner reads before reviewing delivery dates', async () => {
+    const [issued, proposal] = await Promise.all([
+      waitFor(page, 'GET', orders, ''),
+      waitFor(page, 'GET', `/v1/procurement/proposals/by-plan/${batch.plan_id}`, ''),
+      reopen(),
+    ]);
+    expect(issued.status()).toBe(200);
+    expect(await issued.json()).toEqual(batch);
+    expect(proposal.status()).toBe(200);
+    expect(await proposal.json()).toMatchObject({
+      plan_id: batch.plan_id,
+      proposal_id: batch.proposal_id,
+      order_id: batch.order_id,
+      line_id: batch.line_id,
+    });
+  });
+}
+
 export async function verifyDeliveryDateReview(
   page: Page,
   issued: Locator,
-  response: Response,
+  { batch, orders, headers }: Awaited<ReturnType<typeof readIssuedBatch>>,
   saved: Awaited<ReturnType<typeof saveRequestedDate>>,
 ) {
-  const batch = await response.json();
   expect(batch).toMatchObject({
     plan_id: saved.expected.plan_id,
     proposal_id: saved.expected.proposal_id,
@@ -160,16 +193,13 @@ export async function verifyDeliveryDateReview(
   });
   const [order] = batch.purchase_orders;
   const lines = order.lines.filter(
-    (item: { sku: string; revision: string | null }) =>
-      item.sku === sku && item.revision === saved.materialRevision,
+    (item) => item.sku === sku && item.revision === saved.materialRevision,
   );
   expect(lines).toHaveLength(1);
   const [line] = lines;
-  const orders = new URL(response.url()).pathname;
   const applyPath = `${orders}/${order.purchase_order_id}/lines/${line.purchase_line_id}/supplier-confirmation`;
   const readPath = applyPath.replace('/v1/', '/v2/');
   const previewPath = `${orders.replace('/v1/', '/v2/')}/confirmation-preview`;
-  const headers = await ownerHeaders(response.request());
   const readState = async () => {
     const state = await page.request.get(readPath, { headers });
     expect(state.status()).toBe(200);
@@ -192,9 +222,13 @@ export async function verifyDeliveryDateReview(
   page.on('request', record);
   try {
     await test.step('Navigate from the exact issued line without previewing or writing', async () => {
-      await issued
-        .getByRole('link', { name: `Review delivery dates: ${sku}` })
-        .press('Enter');
+      const material = line.revision ? `${line.sku} · ${line.revision}` : line.sku;
+      const reviewLink = issued.getByRole('link', {
+        name: `Review delivery dates: ${material}`,
+        exact: true,
+      });
+      await expect(reviewLink).toBeVisible();
+      await reviewLink.press('Enter');
       await expect(page.getByLabel('Plan ID')).toHaveValue(batch.plan_id);
       await expect(page.getByLabel('Purchase order ID')).toHaveValue(
         order.purchase_order_id,
