@@ -180,14 +180,18 @@ def rehearse(work, backend, check_config):
         run(dispatch, "python3", adapter, "review-dispatch", str(ui), timeout=240)
     finally:
         try:
+            # Each model references only its own Keycloak volume after the mount override.
             run(dispatch, *COMPOSE, "down", "--volumes", "--remove-orphans", timeout=180)
+            run(oidc, *COMPOSE, "down", "--volumes", "--remove-orphans", timeout=180)
             remaining = subprocess.check_output(
                 ["docker", "volume", "ls", "--quiet", "--filter",
                  f"label=com.docker.compose.project={oidc['COMPOSE_PROJECT_NAME']}"],
                 env=oidc, text=True, timeout=30,
-            )
-            if remaining.strip():
-                raise RuntimeError("Disposable Automation project volumes were not removed")
+            ).split()
+            if remaining:
+                raise RuntimeError(
+                    f"Disposable Automation project volumes were not removed: {', '.join(remaining)}"
+                )
         finally:
             # Remove only images built and named for the checked-empty project.
             images = subprocess.check_output(
