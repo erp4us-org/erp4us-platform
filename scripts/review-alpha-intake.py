@@ -1,20 +1,23 @@
 #!/usr/bin/env python3
-"""Replay the partial #94 intake against downloaded evidence, without producing a bundle."""
+"""Review partial alpha intake against downloaded evidence without producing a bundle."""
 
 import argparse
 import hashlib
+from io import BytesIO
 import json
 from pathlib import Path
 import re
 import sys
 from zipfile import BadZipFile, ZipFile
 
-from alpha_product import BACKEND_ROLES, PRODUCT_ROLES, STATIC_INPUTS
+from alpha_product import BACKEND_ROLES, PRODUCT_ROLES, STATIC_INPUTS, STORE_ROLES
 
 
 ROOT = Path(__file__).resolve().parents[1]
 PROFILE = ROOT / "infrastructure/alpha/restricted-compose.json"
 INTAKE = ROOT / "infrastructure/alpha/product-intake-94.json"
+ALPHA3_INTAKE = INTAKE.with_name("alpha3-intake-169.json")
+STORE_REVIEW = INTAKE.with_name("restricted-development-alpha.json")
 IDENTITY = "preview-identity"
 WORKSPACE = "workspace-ui"
 PACKAGES = {IDENTITY: "preview-keycloak", WORKSPACE: WORKSPACE}
@@ -219,21 +222,87 @@ def verify(intake, evidence):
         check_workspace(intake, archive, configs[WORKSPACE])
 
 
+def alpha3_report(intake, evidence):
+    require(intake["disposition"] == "partial-review-only" and intake["platform"] == "linux/amd64"
+            and intake["workspace"] is None and intake["upgrade_paths"] == [], "Alpha.3 partial intake")
+    backend = intake["backend"]
+    publication = backend["publication"]
+    with ZipFile(BytesIO(checked((evidence / "backend.zip").read_bytes(),
+                                 publication["sha256"], "Backend publication ZIP"))) as archive:
+        receipt = json.loads(checked(archive.read("backend-promotion.json"),
+                                     publication["receipt_sha256"], "Backend publication receipt"))
+    producer = receipt["artifacts"]["backend"]
+    require(receipt["disposition"] == "development-backend-ghcr-readback"
+            and producer["id"] == backend["producer_artifact"]
+            and all(producer["source"][field] == value for field, value in {
+                "repository": "erp4us-org/erp4us", "ref": "refs/heads/main", "event": "push",
+                "commit": backend["revision"], "run_id": str(backend["producer_run"]),
+                "run_attempt": str(backend["producer_attempt"]),
+            }.items())
+            and receipt["promotion"]["repository"] == "erp4us-org/erp4us"
+            and receipt["promotion"]["run_id"] == str(backend["promotion_run"])
+            and receipt["promotion"]["run_attempt"] == str(backend["promotion_attempt"]),
+            "Alpha.3 Backend producer or promotion")
+    published = intake["published"]
+    require(published.keys() == BACKEND_ROLES | {IDENTITY}, "Alpha.3 observed roles")
+    images = {image["role"]: image for image in receipt["images"] if not image["optional"]}
+    require(images.keys() == BACKEND_ROLES, "Alpha.3 receipt role set")
+    observed = {}
+    for role, pins in published.items():
+        require(all(re.fullmatch(r"sha256:[0-9a-f]{64}", pins[key])
+                    for key in ("manifest", "config")), f"Alpha.3 {role} digest")
+        package = PACKAGES.get(role, f"erp4us-runtime-{role}")
+        reference = f"ghcr.io/erp4us-org/{package}@{pins['manifest']}"
+        if role in BACKEND_ROLES:
+            require(images[role]["platform"] == intake["platform"]
+                    and images[role]["registry_readback"] == {
+                        "reference": reference, "manifest_digest": pins["manifest"],
+                        "config_digest": pins["config"],
+                    }, f"Alpha.3 {role} registry readback")
+        observed[role] = {"image": reference, "config_digest": pins["config"]}
+
+    profile = json.loads(checked(PROFILE.read_bytes(), intake["base_compose_sha256"], "base Compose"))
+    stores = json.loads(checked(STORE_REVIEW.read_bytes(), intake["rehearsal_store_review_sha256"],
+                               "rehearsal store review"))["stores"]
+    require({spec["image_role"] for spec in profile["services"].values()} == PRODUCT_ROLES
+            and stores.keys() == STORE_ROLES, "Alpha.3 base topology roles")
+    require(intake["static_inputs"].keys() == STATIC_INPUTS, "Alpha.3 static input set")
+    for path, expected in {
+        **intake["static_inputs"], **intake["automation_source_references"],
+        "Cargo.lock": backend["lock_sha256"],
+        "infrastructure/preview-identity-image.json": intake["identity"]["backend_pin_sha256"],
+        "contracts/examples/identity/alpha3-scoped-demo-principal.json":
+            intake["identity"]["demo_principal_sha256"],
+    }.items():
+        checked((evidence / "source" / path).read_bytes(), expected, path)
+    return {
+        "disposition": intake["disposition"],
+        "observed_base_services": {
+            name: observed[spec["image_role"]] for name, spec in profile["services"].items()
+            if spec["image_role"] in observed
+        },
+        "pending_workspace_services": ["domain-edge", WORKSPACE],
+        "rehearsal_store_pins_not_approved_for_install": stores,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--evidence-dir", required=True, type=Path)
+    parser.add_argument("--alpha3", action="store_true", help="review the partial #169 intake")
     args = parser.parse_args()
     try:
-        intake = json.loads(INTAKE.read_bytes())
-        services = bindings(intake, json.loads(PROFILE.read_bytes()))
-        verify(intake, args.evidence_dir)
+        if args.alpha3:
+            report = alpha3_report(json.loads(ALPHA3_INTAKE.read_bytes()), args.evidence_dir)
+        else:
+            intake = json.loads(INTAKE.read_bytes())
+            services = bindings(intake, json.loads(PROFILE.read_bytes()))
+            verify(intake, args.evidence_dir)
+            report = {"disposition": intake["disposition"], "observed_service_images": services,
+                      "blocked_roles": intake["blocked_roles"]}
     except (OSError, ValueError, KeyError, TypeError, BadZipFile) as error:
         sys.exit(f"Partial alpha intake failed: {error}")
-    print(json.dumps({
-        "disposition": intake["disposition"],
-        "observed_service_images": services,
-        "blocked_roles": intake["blocked_roles"],
-    }, indent=2, sort_keys=True))
+    print(json.dumps(report, indent=2, sort_keys=True))
 
 
 if __name__ == "__main__":
