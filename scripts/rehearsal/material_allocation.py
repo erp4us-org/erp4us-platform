@@ -32,8 +32,9 @@ CONFIGURED_UNITS_BACKEND = "8f5d836706a5e6142587720154f8870320a10c98"
 CONFIGURED_UNITS_UI = "86c368bac538f2bc5294ecbae3eda4c4b5de8cad"
 SAVED_OFFERS_BACKEND = "4a7eb325629614b10dfb9e29c8c8030b67da993a"
 SAVED_OFFERS_UI = "c4f841a433677f33aba4a400e8be2d37067f73e8"
-ARTICLE_SEARCH_BACKEND = "d55c0d2fecdfa0c799b77c4d34860979daa8586d"
-ARTICLE_SEARCH_UI = "3f1906b8289297f183387db921306be91c9d1d91"
+# Joined v1 reference: keep the v2 Automation and HTTPS bookmark pins separate.
+ARTICLE_SEARCH_BACKEND = "f422b30763dc785df15c7b1b6f2d42b52d818b74"
+ARTICLE_SEARCH_UI = "c7c56cb6f9a7caa2477ae007134b506a5492741c"
 EXECUTION_OVERLAY = "tests/integration/compose.execution-proof.yaml"
 PREVIEW_ISSUER = "https://127.0.0.1:9443/realms/erp4us-preview"
 SEED_SERVICES = ("manufacturing-seed", "master-data-seed", "inventory-seed")
@@ -176,7 +177,14 @@ test('real OIDC: saved offers in the classic browser and Registry', async ({ bro
 """
         shutil.copyfile(HERE / "saved-offers.ts", tests / "platform-saved-offers.ts")
     if article_search:
-        spec = "import { verifyArticleSearch } from './platform-article-search';\n" + spec
+        spec = ("import { verifyArticleSearch } from './platform-article-search';\n"
+                "import { verifySavedPlanOwner } from './platform-material-allocation';\n" + spec)
+        insertions.append((
+            "      await verifyPlan(reopened);",
+            "      await verifyPlan(reopened);\n"
+            "      await test.step('Verify the persisted legacy plan and both scope denials', () =>\n"
+            "        verifySavedPlanOwner(page, opened, reopened));",
+        ))
         spec += """
 test('real OIDC: deterministic Workspace Article search', async ({ page }) => {
   test.setTimeout(120000);
