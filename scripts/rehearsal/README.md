@@ -356,7 +356,8 @@ replay assertions, the runner reads the actual shipped Sales record in the
 original scope. It switches the same qualified Keycloak service, Master Data
 session endpoint, Sales API, and temporary Workspace config to the UI's
 reviewed loopback execution profile; the same Compose project retains the
-original order, dispatch and databases.
+original order, dispatch and databases. The two Keycloak realms use separate
+disposable volumes because their fixture subject IDs overlap.
 
 The browser signs in as the distinct Automation confirmer with Sales read,
 uses global Workspace search with the owner order and line IDs, and opens
