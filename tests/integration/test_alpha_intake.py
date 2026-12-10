@@ -44,9 +44,17 @@ class PartialAlphaIntake(unittest.TestCase):
                 INTAKE_REPLAY["check_workspace"](self.intake, archive, {})
 
     def test_release_planner_denies_partial_evidence_even_with_matching_hash(self):
-        with self.assertRaisesRegex(ValueError, "review schema"):
-            PLANNER["read_review"](self.document, INTAKE_REPLAY["digest"](self.document),
-                                   ROOT, INTAKE_REPLAY["PRODUCT_ROLES"])
+        for path in (INTAKE_REPLAY["INTAKE"], INTAKE_REPLAY["ALPHA3_INTAKE"]):
+            with self.subTest(path=path.name), self.assertRaisesRegex(ValueError, "review schema"):
+                document = path.read_bytes()
+                PLANNER["read_review"](document, INTAKE_REPLAY["digest"](document),
+                                       ROOT, INTAKE_REPLAY["PRODUCT_ROLES"])
+
+    def test_alpha3_partial_report_rejects_a_workspace_fallback(self):
+        intake = json.loads(INTAKE_REPLAY["ALPHA3_INTAKE"].read_bytes())
+        intake["workspace"] = self.intake["workspace"]
+        with self.assertRaisesRegex(ValueError, "Alpha.3 partial intake"):
+            INTAKE_REPLAY["alpha3_report"](intake, ROOT)
 
     def test_fixed_version_finding_blocks_intake(self):
         report = {"Results": [{"Vulnerabilities": [{"FixedVersion": ""}]}]}

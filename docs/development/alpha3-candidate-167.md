@@ -31,60 +31,42 @@ shipment and Sales reconciliation with real OIDC, including restart and
 replay. It does not supply published registry digests for those owner
 images or establish a single-user public demo profile.
 
-## What is missing
+## Exact partial intake (Platform #169)
 
-- **Backend:** The seven owner roles need reviewed immutable publications
-  for one compatible revision. Anonymous GHCR tag listings for Sales,
-  Inventory, Manufacturing and Procurement showed only the two older
-  source revisions. The Alpha.2 Backend predates the Automation
-  overlays. The [newer Backend archive](https://github.com/erp4us-org/erp4us/actions/runs/48567457349/artifacts/16417782114)
-  supplies a producer input; it is an Actions artifact, not a registry
-  image set. Reuse [Backend #301's promotion workflow](https://github.com/erp4us-org/erp4us/issues/301)
-  for a reviewed main attempt and digest-preserving publication receipt.
-  Bind the Automation opt-ins, workers, initializers, NATS subjects/ACLs,
-  synthetic seed, and schema/protocol compatibility to the selected set.
-- **Workspace:** The [#197 Workspace OCI artifact](https://github.com/erp4us-org/erp4us/actions/runs/48580335402/artifacts/16421634287)
-  is unpublished. That [owner compatibility attempt](https://github.com/erp4us-org/erp4us/actions/runs/48580335402/attempts/1)
-  pins Backend `3209652cbfbbbcc7ec560da83f0fae2a3aee682e`, while Platform
-  #166 joins the browser to the newer shipment revision in the table.
-  Agree on one Backend pin with the UI owner and use the existing
-  [Workspace promotion](https://github.com/erp4us-org/erp4us-ui/issues/81)
-  with matching static-runtime compatibility evidence. The UI #201
-  production review is separate follow-up evidence.
-- **Identity and stores:** The Alpha.2 and shipment Backend revisions
-  contain the same qualified Keycloak pin (Git blob
-  `5f7c52ea306318cb72853c54640726d89ab291b5`). The [Platform scan](https://github.com/erp4us-org/erp4us-platform/actions/runs/48482829303)
-  checked the `6516ee25…` digest with zero fixable HIGH/CRITICAL
-  findings. The newer published `sha256:1f072b72eb3807ee8c9d4ea41edfc78e2dcce7b3058b9f460278cf12584109bc`
-  from [Backend run 47664927610](https://github.com/erp4us-org/erp4us/actions/runs/47664927610)
-  (source `cfb16754ef3386bef893c62d5a461387fc51f18f`, raw manifest config
-  `sha256:59c561c162a4ed60448ceb27d4519af48d6a6ca4afcc0ffcaa89c41e132262b1`)
-  is outside the selected OIDC proof; adoption is tracked in
-  [Backend #444](https://github.com/erp4us-org/erp4us/issues/444).
-  Retain the qualified pin only if the selected Backend inputs and
-  current exact-digest evidence still match. The existing MongoDB and
-  NATS digests have [open advisory findings](restricted-development-alpha.md#store-risk-review);
-  the isolated review does not cover changed public reachability.
-- **Demo:** The [current public edge](public-synthetic-demo.md#what-this-candidate-admits)
-  admits a small Article/Manufacturing slice and denies all Diagnostics.
-  The private domain edge has some GET-only diagnostics routes; that is
-  not proof that one public Demo identity can view every intended admin
-  screen or that the owning APIs refuse writes. [Backend #469](https://github.com/erp4us-org/erp4us/issues/469)
-  supplies the reviewed Demo-only identity and per-owner grants for a synthetic
-  tenant/organization. Confirm the final route/method and grant matrix with
-  the owner, including read-only diagnostics and no admin mutations, secret
-  access or infrastructure grants.
-- **Update and recovery:** The [domain installer](domain-alpha.md#private-install-status-stop-and-start)
-  supports clean install and retained stop/start. The existing
-  [`erpctl` update and recovery path](erpctl.md#deployment-and-update-strategy)
-  is scoped to schema-preserving Master Data development updates; the
-  alpha component override rehearses a fixture leaf only. Neither supports
-  an Alpha.2 → Alpha.3 product update. Keep `upgrade_paths` empty for the
-  clean-install candidate. Leave the existing Alpha.2 account identities,
-  realm/client settings, operator config, edge/TLS configuration and
-  volumes untouched. Any later update needs a verified retained transition
-  and recovery path or an explicit clean-reset decision, as well as deployment
-  approval.
+The [review packet](../../infrastructure/alpha/alpha3-intake-169.json) binds
+Backend `4112be9042d7c22f4c669965d150d5b07f636cfd`, its SDK and lockfile, seven
+standard owner image pairs, and the unchanged Keycloak pair. Reuse the
+[verified qualification, anonymous readback and sandbox pulls on #167](https://github.com/erp4us-org/erp4us-platform/issues/167#issuecomment-7600818195)
+and the [operator's Backend pre-pull](https://github.com/erp4us-org/erp4us-platform/issues/167#issuecomment-7600935048).
+Optional Registry/AI stays out. The base Compose, store review, Backend
+bootstrap inputs, Demo principal and Automation source references are hashed.
+The nine Mongo/NATS bootstrap files match the earlier inputs; stage the
+**changed** `preview-identity.py` bytes from the selected Backend.
+
+To review the inputs offline, stage the public receipt ZIP as `backend.zip`
+and the hash-listed files from the exact Backend revision under `source/`
+in an evidence directory. Preserve their repository-relative paths. Include
+the lockfile, Keycloak pin and scoped principal in addition to the two
+source file maps in the packet:
+
+```sh
+python3 -B scripts/review-alpha-intake.py --alpha3 --evidence-dir "$EVIDENCE"
+```
+
+This prints the checked base service bindings and unresolved Workspace/edge
+roles. It verifies the receipt and source files without scans, pulls,
+containers or a signable manifest. The Automation CI overlays are source
+references for review; they contain CI image tags and are not installer inputs.
+
+## What is missing before signing
+
+| Input | Exact next handoff |
+|---|---|
+| Workspace | [UI #206 / PR #207](https://github.com/erp4us-org/erp4us-ui/pull/207) is still source preparation as of Dec 10. After merge, the UI owner supplies the exact UI main SHA and package version; passing UI CI and pinned compatibility run/attempts including static runtime HTTPS/OIDC; candidate, runtime and scan artifact IDs/ZIP SHA-256s; and the successful protected [UI #81 publication](https://github.com/erp4us-org/erp4us-ui/issues/81) run/attempt with `publication.json`, evidence ZIP ID/SHA-256, immutable direct Linux amd64 `ghcr.io/erp4us-org/workspace-ui@sha256:…` and config digest. The compatibility Backend must be `4112be9042d7c22f4c669965d150d5b07f636cfd`. Match the published config revision, nginx/routing/health contract and digest-bound provenance, SBOM and scan against the receipt and anonymous registry readback. A PR artifact, dry run or Alpha.2 image cannot fill the role. |
+| Installed Automation | The [standard runtime build action](https://github.com/erp4us-org/erp4us/blob/4112be9042d7c22f4c669965d150d5b07f636cfd/.github/actions/runtime-image/action.yml) does not enable proof build arguments. The [separate CI build steps](https://github.com/erp4us-org/erp4us/blob/4112be9042d7c22f4c669965d150d5b07f636cfd/.github/workflows/ci.yml#L428-L464) build Inventory with `ERP4US_INVENTORY_RECEIVING_PROOF_BUILD=1` and `ERP4US_EXECUTION_PROOF_BUILD=1`, and Manufacturing and Sales with `ERP4US_EXECUTION_PROOF_BUILD=1`. Owners must provide reviewed digest-preserving Linux amd64 publication and exact-image qualification for those three capability-bearing roles, or evidence of equivalent installed capabilities in a compatible published set. Environment flags cannot add features to the standard binaries. Reuse unchanged role evidence; confirm Workspace compatibility with the final capability set. |
+| Exact install model | Translate the pinned NovaMotion v2 seed and receipt, production and dispatch opt-ins into the reviewed pull-only model. Bind image-backed initializers, receipt/completion/dispatch relays and workers, per-role NATS subjects and ACLs, actor bindings, seed bytes/version, and owner-derived schema/API/event versions. Record fresh initialization and `upgrade_paths: []`. The base model and `owner_inputs` in the [evidence collector](../../scripts/restricted-alpha-evidence.py) cover the default v1 seed and metadata; use them as a starting point and derive the Automation additions from the exact owner inputs. |
+| Store disposition | The [Mongo and NATS rehearsal dispositions](restricted-development-alpha.md#store-risk-review) match the candidate pins and expire **2026-12-14 00:00 UTC**. The material difference is reachability from browser-facing/worker containers and the Automation broker model, including pre-authentication traffic and monitor reachability from peers. Reuse the digest-bound reports where fresh; get a scoped decision on those call paths, listeners, ACLs, no published store/monitor ports, and the named operator/remediation before signing. Stop before the approved expiry; refresh review and evidence as applicable before resume. An expired or materially mismatched review cannot be reused as approval. |
+| Private ingress and Demo | Agree on the two private browser-visible HTTPS origins and the free loopback bind (see below). Bind the [exact Demo principal and route/grant contract](https://github.com/erp4us-org/erp4us/blob/4112be9042d7c22f4c669965d150d5b07f636cfd/docs/development/alpha3-scoped-demo.md) to the final issuer, JWKS and verified subject. Confirm the actual Workspace login/role-switch behavior and signed edge route matrix, including classification, the non-binding Sales draft and only the permitted administration reads. The existing route fixture uses the Preview realm and an Article write; it is not the installed Demo configuration. Filtered logs and observation data are outside the base Demo contract. |
 
 ## Executable Demo route and assembly fixture
 
@@ -129,43 +111,81 @@ the namespace tooling needed by `restricted-alpha-host.sh`. Neither local
 fixture checks nor PR CI establish installed Alpha.3, owner-enforced Demo
 authorization, or product data retention.
 
-## Infra handoff when producer inputs are ready
+## Infra operator handoff for restricted VPS acceptance
 
-1. Select one Backend/SDK and UI combination with the owners. Retain the
-   exact source revisions, Linux amd64 manifest/config pairs, reviewed
-   producer/promoter attempts and exact-image provenance, SBOM and scan
-   evidence. Review the selected Keycloak and stores for that set and
-   access scope. Use the existing [manifest planner and trust path](pull-only-alpha.md#prepare-an-unsigned-candidate-plan)
-   and [domain profile review](domain-alpha.md#prepare-and-sign). The existing
-   domain planner still binds the Alpha.2 inputs/version; adapt it to the
-   reviewed Alpha.3 inventory, rather than relabeling the Alpha.2 bundle. Bind
-   the static configuration, approved routes, dataset, migrations and
-   compatibility to the signed manifest. Assign a new RC number after
-   freezing if any selected bytes change.
-2. Use the approved dedicated synthetic Linux amd64 host with closed public
-   ingress, a separate Compose project and a private browser path to loopback
-   HTTPS. Verify the actual port, project and storage boundaries. Follow the
-   [restricted stop/start and install procedure](domain-alpha.md#private-install-status-stop-and-start)
-   using verified inputs and `up -d --no-build --pull never` after pulling.
-   Record the manifest hash, exact image/config readback, and observed warm
-   or cold cache state. An empty daemon or additional VM is not required.
-   Run real OIDC and the agreed NovaMotion order-to-shipment probes on the
-   installed images: purchase issuance, partial and final receipts, held
-   stock, posted dispatch, Sales reconciliation and retained/replayed
-   readback. Confirm normal wrong-role, wrong-tenant and wrong-organization
-   denials. Verify stop/start with the same project volumes, and use
-   `docker compose down --volumes` only for disposable projects after
-   collecting evidence. Carrier delivery and proof of delivery are
-   separate from posted dispatch.
-3. Use a separate isolated project and the agreed Demo profile with
-   public routers disabled. Sign in once as Demo; check the intended
-   business paths and unprivileged admin views. Against the scoped
-   synthetic owners, prove that valid Demo sessions can make the approved
-   reads and that direct API attempts to perform admin mutations or read
-   secrets receive authorization denial and leave state unchanged. Prove
-   the edge separately excludes Keycloak administration/management,
-   private store/broker sockets and privileged operations. An edge 404
-   or a hidden control alone does not establish server-side authorization.
-4. Record the clean-install-only limit and hand off the immutable bundle and
-   scoped evidence for review. A live update or exposure needs its own
-   applicable evidence and approval.
+The separately authorized Infra operator runs this sequence once the inputs
+above are complete. Record acceptance on [#167](https://github.com/erp4us-org/erp4us-platform/issues/167).
+
+1. **Freeze on the review workstation.** Reuse the
+   [planner](domain-alpha.md#prepare-and-sign), review proposal, independently
+   trusted verifier and existing statement/signing process. The domain
+   planner currently fixes Alpha.2 publication/version, the renderer and
+   verifier fix host `127.0.0.1:443`, and the installer targets the ordinary
+   Preview realm and base service list. Adapt those existing bindings
+   together to the reviewed Alpha.3 model before producing a manifest.
+   The same checks must cover the selected loopback port, effective Compose,
+   edge, OIDC/seed/bootstrap inputs and exact image/config pairs. Stage the
+   separately approved private-scope trust policy and verify/render first
+   with `--prepare-only`; keep the rendered hash for install and resume.
+   Assign a new RC number if frozen bytes change.
+2. **Verify the boundary before startup.** Use the dedicated Linux amd64
+   Docker host with named authorized host/Docker operators and testers,
+   separate Compose project, private work directory, fresh named volumes and
+   a project-only network. Baseline Alpha.2 resource/config fingerprints and
+   verify actual project ownership, disk headroom, egress and listener
+   reachability. If Alpha.2 occupies `127.0.0.1:443`, select and approve a
+   free **loopback-only** host port for the new edge (for example 18443, only
+   after confirming it is free); forward the tester's private TCP 443 to
+   that bind over authenticated access. Preserve both origins, SNI, Host
+   and certificate verification. Check access from an authorized client
+   and denial outside that path. No public routers, external/shared networks,
+   reused volumes, direct owner ports, Keycloak admin/management, store or
+   broker port may be attached. Keep Alpha.2 config, ports, users and data
+   untouched. The VPS and existing evidence cover this scope without an
+   additional VM.
+3. **Clean install the exact candidate.** Follow the
+   [private install procedure](domain-alpha.md#private-install-status-stop-and-start)
+   with the finalized Alpha.3 bundle and operator-generated local synthetic
+   identity/TLS inputs. Record the statement/manifest and rendered hashes,
+   exact installed Linux amd64 image/config identities and observed cache
+   state. Pull missing images by digest and verify all local identities
+   before `up -d --no-build --pull never`. Verify initializers and seeds
+   completed successfully on fresh project volumes, readiness and real OIDC
+   discovery over the intended access path.
+4. **Execute and observe.** Adapt the [existing real-OIDC Automation probes](../../scripts/rehearsal/README.md#scoped-automation-receiving-production-and-dispatch-over-v1-with-real-oidc)
+   to the installed stack; reuse their business assertions without running
+   the source build harness. Use distinct authorized Sales, purchase
+   issuance, receipt, production release/completion and dispatch actors.
+   Follow the synthetic order through procurement issuance, partial/final
+   receipt and reconciled remaining quantities, production and a finished
+   stock hold, single posted Inventory dispatch and Sales reconciliation.
+   Assert stable order/line and posting references, exact quantities and
+   replay without duplicate movements. Check valid wrong-role, wrong-tenant
+   and wrong-organization requests at the owners and unchanged state.
+   Posted dispatch is the endpoint; no carrier delivery is asserted.
+5. **Verify Demo separately.** Use the agreed Demo profile on a disposable
+   isolated project with the same qualified capability set and synthetic
+   records. In a clean browser show automatic synthetic `demo` login through
+   real TLS/OIDC and the verified `/v1/session` actor/scope. Check manual
+   logout and role switching with separate authorized accounts and no grant
+   carryover; do not broaden default grants or stage browser credentials
+   as public config. As Demo, read the business and Administration views,
+   save/replay the permitted non-binding Sales draft, and show that it has
+   no confirmation or execution effect. Check positive health/runtime reads
+   and direct owner-side authorization denials for admin mutations, secret
+   access and disallowed business operations with the valid Demo session.
+   Verify scope denials and unchanged state. Separately test prohibited
+   routes and methods at the edge; an edge denial alone is insufficient.
+   Keep Registry and provider inference disabled; any AI exercise has
+   separate evidence.
+6. **Retain, stop and report.** Record the Compose project and volume identity
+   before stop. Reverify the signature, review expiry and rendered snapshot
+   before resuming the same installed long-running containers (`--no-deps
+   --no-recreate --no-build --pull never`); start stores first and do not
+   rerun completed initializers/seeds. Recheck TLS/OIDC, shipment,
+   reconciliation and persisted Demo draft/readback; confirm the volumes and
+   Alpha.2 fingerprints were unchanged. On failure stop the isolated project;
+   use `down --volumes` only after evidence collection and only for the
+   explicitly disposable project. Post sanitized hashes, test outcomes,
+   denials, retention and any gaps to #167. No supported product upgrade or
+   rollback is claimed; deployment and exposure are separate decisions.

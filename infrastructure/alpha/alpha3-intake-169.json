@@ -1,0 +1,86 @@
+{
+  "disposition": "partial-review-only",
+  "platform_version": "0.1.0-alpha.3-rc.1",
+  "platform": "linux/amd64",
+  "backend": {
+    "revision": "4112be9042d7c22f4c669965d150d5b07f636cfd",
+    "sdk_revision": "b726c8774d8e596ab289e45ea41fd1f0a001bdbb",
+    "lock_sha256": "ad8c820068378d5e02a0aac4ba12552bdee7e9d63064ca891c81462d41e0759b",
+    "producer_run": 48636991501,
+    "producer_attempt": 1,
+    "producer_artifact": 16453683729,
+    "promotion_run": 48648688387,
+    "promotion_attempt": 1,
+    "publication": {
+      "artifact": 16457760726,
+      "sha256": "c518aa9f390874ebe0baefe3bd7da12407abcd8fc819a4d3d61703d067cd556b",
+      "receipt_sha256": "ea3eb5f1aedf554e748a6d78d6170dcedb249f81f04bb34f97408e57f8716841"
+    },
+    "qualification": {
+      "artifact": 16456915524,
+      "sha256": "1da035873822d59f760035495a18b276ee864e954a7ecb6d8bde371ef3acd843"
+    }
+  },
+  "published": {
+    "article-delivery": {
+      "manifest": "sha256:fadeccb1d39567c886177434bc2e2d6c62d51b65d71507c1227752070edfa4b9",
+      "config": "sha256:fcee4b146208692b495a3b07ade9e304ee9856a23bbd4c71fa4c936ca334db32"
+    },
+    "diagnostics": {
+      "manifest": "sha256:94ca4e5ae48ad031060b3f4385374f2c85fa44e368776e38f0b726b7e4e6b457",
+      "config": "sha256:9bde2fd7a710b5e6dd718234f75c25986a838f0b5ce1b41c71985cd70b7be954"
+    },
+    "inventory": {
+      "manifest": "sha256:5a991a6b3ee25e7807c13b8e9a5109a7c128be3a755ec79844634b65addb4120",
+      "config": "sha256:af43a1a98c3913e2d62deed92bf9fcffd798d7d3adebfc93eb383527cb5dbb0c"
+    },
+    "manufacturing": {
+      "manifest": "sha256:099950a2b5745c4fecc0cd27781638957d4c1fc8aeabfa777f86edc4457a2693",
+      "config": "sha256:88c4dfdf6a2f67e2d56a159bf70933cc225cd1f72f4e73bb578655402b1b6903"
+    },
+    "master-data": {
+      "manifest": "sha256:30efd13bdde23ca11a1d9d861a845071d592cabf20aecdae764ef992cf830b10",
+      "config": "sha256:f46c6f535cd5ebc6ef1f5eec2eeb0bf7edc4ef50cebe3c51bd14f741eb47fdf5"
+    },
+    "procurement": {
+      "manifest": "sha256:08f553b7b9b8b2e86721bdd6dcb104c6d0c14b100a2f2495d1c998c23007e8ba",
+      "config": "sha256:96a39861b44cab413550b83a61536979e77ad2d638028c87b9b894ef6dc34af2"
+    },
+    "sales": {
+      "manifest": "sha256:93b9c071a997a9f2552265ae7e3bcdd777b72367c9aeae3aa871ef4e535a2c4f",
+      "config": "sha256:c1895dbe0d75ce89efa4732f00632e4322b3caa6bb2936c22e0a2e31d6eec03a"
+    },
+    "preview-identity": {
+      "manifest": "sha256:6516ee25d7eb95cc6eaf222eace815333314d8f52ddae74fcbcaf7d6d1cd9520",
+      "config": "sha256:aaeb343608dae2a4ebd3ea0b056bbde588c1bafc94c82405c52308c9c7dbe51e"
+    }
+  },
+  "identity": {
+    "revision": "014ce2eae7cfba52aae415027e45597f6591be14",
+    "backend_pin_sha256": "43ea0df543343bdbc90d728540fd35363d9bd131dbedfea3d6bf02cf36cf9ada",
+    "demo_principal_sha256": "fdfda281cfe55740a33a743393bfdccd413a56c5f0b804bd11c7693594ff7892"
+  },
+  "base_compose_sha256": "1eb9e732ac2566fff62a3b312f1e610ce2198811cd3b0995cf8679e2e2f8376c",
+  "rehearsal_store_review_sha256": "c4d94649a9cf6d8d5f5cc64adb8f0edd547b50b6724d7bcb7594ec568b0fd60d",
+  "static_inputs": {
+    "infrastructure/compose/article-nats.conf": "3623091a02d3523a1182d17d730a4f0c62c6be24cd763691aedc388471c12e7d",
+    "infrastructure/compose/init-inventory-db.sh": "0824f32572220467af22c26ec89dba6466d161f35f2c0073c7b0079d4aaa40f9",
+    "infrastructure/compose/init-manufacturing-db.sh": "d7563d796355020ac50db5f16ee7da44a828eee1fbaeb60ccfbc38709761faeb",
+    "infrastructure/compose/init-master-data.sh": "6584483d4a0ca4d42d05253d8cba25fa2fe9e7486521c98255a3001e84e27cc1",
+    "infrastructure/compose/init-procurement-db.sh": "a89738f15c3e165e97aff712aff56558fbde7c39cee07513e18be1a86a35a74d",
+    "infrastructure/compose/init-receipts-db.sh": "3eed2a5d237a1d19fabf80d497b6723605690dab8a8ca49cd6e6b51138e90e25",
+    "infrastructure/compose/init-replica-set.sh": "003d1307836550e7bd59c9dda2ec9cfdaa594616271e2bc5675edd38530f3f99",
+    "infrastructure/compose/init-sales-db.sh": "e5b9221315f72167306bf726b979ae9389037bb4c79c0b70fd3e6c364ac94401",
+    "infrastructure/compose/start-mongo.sh": "7cd03c5c246499f1ab5f89b93d62e0125801be7aaa8098fc1d3335f5a2898033",
+    "scripts/preview-identity.py": "92e7aff97f04f094b42c8a39d74f0ba8f06cfe57120c2c1771312e0fa25add6a"
+  },
+  "automation_source_references": {
+    "tests/integration/compose.novamotion-v2.yaml": "a7a5ec8728002f45e7464f6e65d59a0ca05094f131f7f409ebf64d0bcbfc1a78",
+    "tests/integration/compose.automation-receipts.yaml": "bafcb7e27d1d8fbdc02aec147f989a21b5c461786009a621737b42bbc33bcd9c",
+    "tests/integration/compose.automation-production.yaml": "639eda20918288c669a949bbb4aa0ff789c2100e22169a16af961b96eb2da88f",
+    "tests/integration/compose.automation-dispatch.yaml": "ff646d334be92a6f703c22735cdcdd2bc94e2b3a3edf95ed1f51e9ad6d4cc4c6",
+    "tests/integration/automation_receipt_broker.py": "538afdf6fbaa41595ed0cb1ad3f6dd7ef01ff7bd3cf68c4b1081f37c3aa221b8"
+  },
+  "workspace": null,
+  "upgrade_paths": []
+}
