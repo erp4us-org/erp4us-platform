@@ -295,28 +295,35 @@ scope. The v2 rehearsal does not activate the internal exact path.
 [sales-bookmark-ui]: https://github.com/erp4us-org/erp4us-ui/pull/178
 [sales-bookmark-compatibility]: https://github.com/erp4us-org/erp4us-ui/actions/runs/48448035009/job/148817242838
 
-### Scoped Automation receiving over v1 with real OIDC
+### Scoped Automation receiving, production and dispatch over v1 with real OIDC
 
-The existing `material-allocation` job runs a separate disposable source
-rehearsal for [Platform #159](https://github.com/erp4us-org/erp4us-platform/issues/159).
-It uses [Backend #456 at `d7003372`](https://github.com/erp4us-org/erp4us/tree/d70033723395aaa11552145084db14ff435b21ec)
-and that revision's qualified Preview Keycloak digest. The
-[Backend CI](https://github.com/erp4us-org/erp4us/actions/runs/48518145517)
+The existing `material-allocation` job extends the disposable Automation
+receiving project ([Platform #163](https://github.com/erp4us-org/erp4us-platform/issues/163)).
+It uses [Backend #461 at `15d8f1a6`](https://github.com/erp4us-org/erp4us/pull/461)
+and the unchanged qualified Preview Keycloak digest. The
+[Backend CI](https://github.com/erp4us-org/erp4us/actions/runs/48553782613)
 proved the combined Automation flow with synthetic tokens. The Platform
 runner uses synthetic tokens to stage the legacy reference and catalog/quote
 fixtures, then recreates the APIs with only the local Keycloak issuer and
 JWKS. Its isolated realm maps the pinned fixture grants to distinct Keycloak
 subjects. The Automation owner commands use real TLS-verified Authorization
-Code + PKCE access tokens, including separate purchase issuance and receipt
-posting actors.
+Code + PKCE access tokens for the purchase issuer, receipt poster, production
+releaser, production completer and dispatcher, each with its own scoped grants.
 
 The pinned Backend assertions follow the issued `NM2-AUT-00001` line
 through Inventory intent and posting, two stock movements (1 and 3 EA),
 Procurement's partial 1 received / 3 open and final 4 received / 0 open, and
 receipt event replay after restart. They check role, tenant, organization
 and line denials, unchanged free stock, and preservation of the legacy order
-and separate 12 EA quote draft. This lane exercises v1 owner HTTP and real
-Keycloak. The v2 catalog/HTTPS bookmark step above stays on its own pins.
+and separate 12 EA quote draft. The same three-piece `NM2-AUT-00002/A`
+order carries frozen ship-complete terms. The owner fixture verifies consumption
+of 6 EA from the original plan, a 3 EA finished hold on the original Sales
+line, and a single −3 EA dispatch movement. It checks pending intent after
+restart, a cleared hold, and Sales reconciliation after replay of the exact
+dispatch command and result. The fixture also exercises role and scope denials.
+`shipped` here means Inventory posted the stock movement and Sales reconciled
+it. Carrier delivery, proof of delivery, installed Alpha.3 and exact-v2
+activation are outside this source rehearsal.
 
 ```sh
 python3 -B scripts/rehearsal/automation_receiving.py --check-config
@@ -326,8 +333,10 @@ python3 -B scripts/rehearsal/automation_receiving.py --qualified-identity
 The second command requires an empty disposable Compose project on a local
 daemon, free loopback ports (including Workspace on 4200), Node/npm for the
 existing Chromium harness, and anonymous access to the qualified image.
-Only that project enables the receipt build flag, two Inventory runtime
-opt-ins and scoped Procurement observer. The runner tears down its volumes.
+Only the Automation phase enables the Backend receipt, production and
+dispatch runtime opt-ins. The runner tears down the project and checks that
+no project volumes remain. To restore the receiving-only lane, revert the
+Platform #163 change together with its Backend pin and adapter changes.
 
 [Platform #161](https://github.com/erp4us-org/erp4us-platform/issues/161)
 adds a Workspace check in that same project. At each observed lot the
@@ -342,8 +351,8 @@ wrong-tenant and wrong-organization denial.
 The Automation receiving step of the existing `material-allocation` job
 pins the [reviewed UI #193 merge at `d56949a1`](https://github.com/erp4us-org/erp4us-ui/tree/d56949a1f238ddf5719d06938152f9c5d43f4d7a).
 It writes the receipt opt-in only to the temporary loopback Workspace config
-and retains the same Backend and Keycloak pins and owner assertions. The
-step logs the two verified browser checkpoints and the three denials.
+and retains the qualified Keycloak image. A passing step logs the two verified
+browser checkpoints, their denials and the final owner assertions.
 Resetting `WORKSPACE_RECEIPT_UI` to `None` in `automation_receiving.py`
 returns the step to owner-only coverage. No installed HTTPS activation is qualified.
 

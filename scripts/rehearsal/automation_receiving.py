@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rehearse the scoped Automation receipt path in a disposable Compose project."""
+"""Rehearse the scoped Automation order through dispatch in a disposable Compose project."""
 
 import argparse
 import json
@@ -11,12 +11,13 @@ import socket
 import subprocess
 from tempfile import TemporaryDirectory
 
-from automation_oidc import CLIENT, ISSUER
+from automation_oidc import CLIENT, EXECUTION_ACTORS, ISSUER
 from material_allocation import checkout, disposable_environment, install_browser, require_unused_project
 from qualified_identity import select_qualified_identity, write_qualified_identity_override
 
 
-BACKEND = "d70033723395aaa11552145084db14ff435b21ec"
+# Reviewed merge of erp4us #461.
+BACKEND = "15d8f1a6f2807fc3da84693fff93729c76da95ec"
 # Reviewed merge of erp4us-ui #193.
 WORKSPACE_RECEIPT_UI = "d56949a1f238ddf5719d06938152f9c5d43f4d7a"
 HERE = Path(__file__).resolve().parent
@@ -29,6 +30,8 @@ V1 = (
 AUTOMATION = (
     "tests/integration/compose.novamotion-v2.yaml",
     "tests/integration/compose.automation-receipts.yaml",
+    "tests/integration/compose.automation-production.yaml",
+    "tests/integration/compose.automation-dispatch.yaml",
     str(HERE / "compose.automation-receiving.yaml"),
 )
 COMPOSE = ["docker", "compose"]
@@ -45,7 +48,7 @@ PORTS = {
 def environments(work, backend):
     env = disposable_environment(work)
     if env["COMPOSE_PROJECT_NAME"] in {"erp4us", "erp4us-preview"}:
-        raise RuntimeError("Automation receiving requires a disposable Compose project")
+        raise RuntimeError("The Automation rehearsal requires a disposable Compose project")
     env.update(PORTS)
     env.update(
         NO_PROXY="127.0.0.1",
@@ -56,14 +59,17 @@ def environments(work, backend):
         ERP4US_TEST_NOVAMOTION_V2="1",
         ERP4US_PROCUREMENT_BUDGET_POLICY_FILE=str(backend / "contracts/examples/procurement/budget-policy-v1.json"),
         AUTOMATION_RECEIPT_NATS_CONFIG=str(work / "receipt-nats.conf"),
-        AUTOMATION_RECEIPT_PUBLISH_PASSWORD=secrets.token_hex(32),
-        AUTOMATION_RECEIPT_PULL_PASSWORD=secrets.token_hex(32),
     )
+    for role in (
+        "RECEIPT_PUBLISH", "RECEIPT_PULL", "COMPLETION", "PRODUCTION",
+        "DISPATCH_PUBLISH", "DISPATCH_PULL", "DISPATCH_RESULT_PUBLISH", "DISPATCH_RESULT_PULL",
+    ):
+        env[f"AUTOMATION_{role}_PASSWORD"] = secrets.token_hex(32)
     env["ERP4US_IDENTITY_DIR"] = env["ERP4US_TEST_IDENTITY_DIR"]
     legacy = env | {"COMPOSE_FILE": ":".join(V1)}
     automation = env | {
         "COMPOSE_FILE": ":".join((*V1, *AUTOMATION)),
-        "COMPOSE_PROFILES": "automation-receipts",
+        "COMPOSE_PROFILES": "automation-receipts,automation-production,automation-dispatch",
     }
     return legacy, automation
 
@@ -90,8 +96,12 @@ def rehearse(work, backend, check_config):
 
     run(legacy, "sh", "scripts/init-dev.sh")
     run(automation, "python3", "tests/integration/automation_receipt_broker.py",
-        automation["AUTOMATION_RECEIPT_NATS_CONFIG"])
+        automation["AUTOMATION_RECEIPT_NATS_CONFIG"], "--production", "--dispatch")
     run(legacy, "python3", "tests/integration/identity_fixture.py")
+    seed_policy = Path(legacy["ERP4US_IDENTITY_DIR"]) / "identity-policy.json"
+    principals = json.loads(seed_policy.read_text())["principals"]
+    for variable, subject in EXECUTION_ACTORS.items():
+        automation[variable] = principals[subject]["actor_id"]
     run(legacy, "python3", "scripts/preview-identity.py", "prepare")
     run(legacy, "python3", adapter, "prepare", legacy["ERP4US_IDENTITY_DIR"], str(identity))
     oidc = automation | {"ERP4US_IDENTITY_DIR": str(identity)}
@@ -99,7 +109,7 @@ def rehearse(work, backend, check_config):
         run(env, *COMPOSE, "config", "--quiet")
     if check_config:
         pin = select_qualified_identity(backend, automation)
-        print(f"Automation receiving Compose models resolve; qualified Keycloak: {pin['image']}")
+        print(f"Automation receiving, production and dispatch models resolve; qualified Keycloak: {pin['image']}")
         return
 
     require_unused_project(backend, automation)
@@ -153,6 +163,13 @@ def rehearse(work, backend, check_config):
     finally:
         try:
             run(oidc, *COMPOSE, "down", "--volumes", "--remove-orphans", timeout=180)
+            remaining = subprocess.check_output(
+                ["docker", "volume", "ls", "--quiet", "--filter",
+                 f"label=com.docker.compose.project={oidc['COMPOSE_PROJECT_NAME']}"],
+                env=oidc, text=True, timeout=30,
+            )
+            if remaining.strip():
+                raise RuntimeError("Disposable Automation project volumes were not removed")
         finally:
             # Remove only images built and named for the checked-empty project.
             images = subprocess.check_output(

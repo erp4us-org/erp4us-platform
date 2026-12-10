@@ -1,7 +1,6 @@
-"""Use the pinned Backend receipt assertions with Keycloak access tokens."""
+"""Use the pinned Backend Automation assertions with Keycloak access tokens."""
 
 import base64
-from functools import cache
 from hashlib import sha256
 from html.parser import HTMLParser
 from http.cookiejar import CookieJar
@@ -12,6 +11,7 @@ import secrets
 import ssl
 import subprocess
 import sys
+from time import monotonic
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
@@ -24,12 +24,17 @@ ORIGIN = "https://127.0.0.1:9443"
 ISSUER = ORIGIN + "/realms/erp4us-preview"
 CALLBACK = "http://127.0.0.1:4200/auth/callback"
 CLIENT = "erp4us-workspace"
+EXECUTION_ACTORS = {
+    "AUTOMATION_COMPLETER_ACTOR": "synthetic-automation-run-completer",
+    "AUTOMATION_DISPATCHER_ACTOR": "synthetic-automation-dispatcher",
+}
 SUBJECTS = (
     "synthetic-writer", "synthetic-nm2-aut-buyer", "synthetic-planned-quote-receiver",
+    *EXECUTION_ACTORS.values(),
     *(f"synthetic-automation-{role}" for role in (
         "planner", "seller", "confirmer", "allocator", "handoff-check", "proposal-reader",
         "unit-role-steward", "department-approver", "budget-approver", "purchase-issuer",
-        "receipt-source-reader", "receiver",
+        "receipt-source-reader", "receiver", "run-releaser",
     )),
 )
 
@@ -123,7 +128,8 @@ def access_token(context, username, password):
             "grant_type": "authorization_code", "client_id": CLIENT, "redirect_uri": CALLBACK,
             "code": parameters["code"][0], "code_verifier": verifier,
         }).encode(), timeout=15) as response:
-            return json.load(response)["access_token"]
+            token = json.load(response)
+            return token["access_token"], token["expires_in"]
     except (URLError, TimeoutError, ValueError, KeyError) as error:
         raise RuntimeError(f"Keycloak token acquisition failed for {username} ({type(error).__name__})") from None
 
@@ -144,10 +150,10 @@ def observe_receipt_checkpoints(fixture, verify):
         }
         sequences = []
 
-        def call(origin, path, *, bearer, scope, expected=200, body=None):
-            result = owner_call(origin, path, bearer=bearer, scope=scope, expected=expected, body=body)
-            if (origin, path, bearer, scope, expected, body) == (
-                fixture.PROCUREMENT, status_path, issuer["bearer"], issuer["scope"], 200, None,
+        def call(origin, path, *, subject, scope, expected=200, body=None):
+            result = owner_call(origin, path, subject=subject, scope=scope, expected=expected, body=body)
+            if (origin, path, subject, scope, expected, body) == (
+                fixture.PROCUREMENT, status_path, issuer["subject"], issuer["scope"], 200, None,
             ) and result["state"] == "observed":
                 sequence = result["through_receipt_sequence"]
                 if sequence not in sequences:
@@ -188,12 +194,20 @@ def rehearse(identity, verify_receipt=None):
     sys.path.insert(0, str(Path.cwd() / "tests/integration"))
     import novamotion_sales_admission as fixture
 
+    if not (fixture.production_enabled() and fixture.dispatch_enabled()):
+        raise RuntimeError("The joined Keycloak rehearsal requires both production and dispatch overlays")
+
     passwords = json.loads((identity / "credentials.json").read_text())
     context = ssl.create_default_context(cafile=identity / "provider/localhost.crt")
+    sessions = {}
 
-    @cache
     def token(*, subject="synthetic-writer"):
-        return access_token(context, subject, passwords[subject])
+        started = monotonic()
+        bearer, expires_at = sessions.get(subject, (None, 0))
+        if started + 30 >= expires_at:
+            bearer, lifetime = access_token(context, subject, passwords[subject])
+            sessions[subject] = bearer, started + lifetime
+        return bearer
 
     fixture.token = token
     for origin in (fixture.INVENTORY, fixture.PROCUREMENT):
@@ -202,7 +216,7 @@ def rehearse(identity, verify_receipt=None):
         fixture.main()
     else:
         observe_receipt_checkpoints(fixture, verify_receipt)
-    print("Automation receipt proof passed with separate Keycloak issuer and receiver actors", flush=True)
+    print("Automation receipt, production and dispatch proof passed with distinct Keycloak actors", flush=True)
 
 
 if __name__ == "__main__":
