@@ -10,6 +10,7 @@ from pathlib import Path
 import secrets
 import ssl
 import sys
+from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
 from urllib.request import (
@@ -125,7 +126,45 @@ def access_token(context, username, password):
         raise RuntimeError(f"Keycloak token acquisition failed for {username} ({type(error).__name__})") from None
 
 
-def rehearse(identity):
+def observe_receipt_checkpoints(fixture, verify):
+    """Run the pinned owner assertions, pausing for a reader at each observed lot."""
+    verify_receiving = fixture.verify_receiving
+    owner_call = fixture.call
+
+    def receiving(proposal, purchase_path, order, line, scope, timber, legacy, issuer):
+        batch = owner_call(fixture.PROCUREMENT, purchase_path, **issuer)
+        order_id, line_id = order["purchase_order_id"], line["purchase_line_id"]
+        status_path = f"{purchase_path}/{order_id}/lines/{line_id}/receipt-status"
+        selection = {
+            "tenant": scope[0], "organization": scope[1], "plan": proposal["plan_id"],
+            "batch": batch["batch_id"], "order": order_id, "line": line_id,
+            "foreignTenant": fixture.OTHER_TENANT, "foreignOrganization": timber[1],
+        }
+        sequences = []
+
+        def call(origin, path, *, bearer, scope, expected=200, body=None):
+            result = owner_call(origin, path, bearer=bearer, scope=scope, expected=expected, body=body)
+            if (origin, path, bearer, scope, expected, body) == (
+                fixture.PROCUREMENT, status_path, issuer["bearer"], issuer["scope"], 200, None,
+            ) and result["state"] == "observed":
+                sequence = result["through_receipt_sequence"]
+                if sequence not in sequences:
+                    verify(selection, result)
+                    sequences.append(sequence)
+            return result
+
+        # The owner fixture still posts, restarts, replays and asserts every
+        # result. Observe its successful reads before it advances to the next lot.
+        with patch.object(fixture, "call", call):
+            verify_receiving(proposal, purchase_path, order, line, scope, timber, legacy, issuer)
+        if sequences != [1, 2]:
+            raise RuntimeError("The owner fixture did not expose both Automation receipt checkpoints")
+
+    with patch.object(fixture, "verify_receiving", receiving):
+        fixture.main()
+
+
+def rehearse(identity, verify_receipt=None):
     # Only this pinned fixture's token provider changes. The owner calls,
     # persistence assertions and broker recovery checks stay in Backend.
     sys.path.insert(0, str(Path.cwd() / "tests/integration"))
@@ -141,7 +180,10 @@ def rehearse(identity):
     fixture.token = token
     for origin in (fixture.INVENTORY, fixture.PROCUREMENT):
         fixture.wait_until_ready(origin)
-    fixture.main()
+    if verify_receipt is None:
+        fixture.main()
+    else:
+        observe_receipt_checkpoints(fixture, verify_receipt)
     print("Automation receipt proof passed with separate Keycloak issuer and receiver actors", flush=True)
 
 
