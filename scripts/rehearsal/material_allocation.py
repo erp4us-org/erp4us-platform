@@ -596,6 +596,13 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
     manifest = novamotion_v2.prepare_memberships(
         backend, Path(env["ERP4US_IDENTITY_DIR"]), PREVIEW_ISSUER, company_reference,
     )
+    https_identity = work / "manual-draft-identity"
+    https_env = env | {"ERP4US_IDENTITY_DIR": str(https_identity)}
+    novamotion_v2.prepare_https_identity(backend, https_identity)
+    novamotion_v2.prepare_memberships(
+        backend, https_identity, novamotion_v2.HTTPS_ISSUER, manual_draft=True,
+    )
+    https_overlay = ["-f", str(HERE / "compose.manual-draft.yaml")]
     synthetic_identity = work / "catalog-seed-identity"
     seed_env = env | {
         "ERP4US_IDENTITY_DIR": str(synthetic_identity),
@@ -626,9 +633,11 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
     execution.run([*compose, "config", "--quiet"], env, timeout=30)
     if check_config:
         execution.run([*compose, "config", "--quiet"], seed_env, timeout=30)
+        execution.run([*compose, *https_overlay, "config", "--quiet"], https_env, timeout=30)
         return
     require_unused_project(backend, env)
-    ports = [4200, 9443, int(env["ERP4US_PORT"]), int(env["ERP4US_PROCUREMENT_PORT"])]
+    ports = [4200, novamotion_v2.WORKSPACE_HTTPS_PORT, 9443,
+             int(env["ERP4US_PORT"]), int(env["ERP4US_PROCUREMENT_PORT"])]
     if reference:
         ports += [int(env["ERP4US_MANUFACTURING_PORT"]), int(env["ERP4US_SALES_PORT"])]
     for port in ports:
@@ -639,6 +648,7 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
 
     ui = checkout(work, "erp4us-ui", novamotion_v2.UI)
     shutil.copyfile(HERE / "company-catalogs.ts", ui / "tests/platform-company-catalogs.spec.ts")
+    shutil.copyfile(HERE / "manual-draft.playwright.ts", ui / "playwright.manual-draft.ts")
     shutil.copyfile(HERE / "quote-model-proxy.cjs", ui / "platform-quote-model-proxy.cjs")
     proxy = ui / "proxy.cjs"
     with proxy.open("a", encoding="utf-8") as output:
@@ -648,6 +658,7 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
     if use_qualified_identity:
         write_qualified_identity_override(backend, env, override)
         compose += ["-f", str(override)]
+    https_compose = [*compose, *https_overlay]
     try:
         if not use_qualified_identity:
             execution.run([*compose, "build", "preview-identity"], env, timeout=900)
@@ -695,8 +706,54 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
                     }),
                 }, check=True, timeout=960,
             )
+        rehearse_manual_draft_bookmark(ui, execution, https_compose, https_env, manifest)
     finally:
-        clean_project(backend, execution, compose, env)
+        try:
+            execution.run([*https_compose, "down", "--volumes", "--remove-orphans"],
+                          https_env, timeout=180)
+        finally:
+            # The original Keycloak volume is no longer mounted in the HTTPS
+            # model. Tear down the original model to remove that volume too.
+            clean_project(backend, execution, compose, env)
+
+
+def rehearse_manual_draft_bookmark(ui, execution, compose, env, manifest):
+    # Keep the owner stores; change only the local identity fixture and the
+    # Workspace origin. The pinned HTTPS profile disallows loopback feature flags.
+    execution.run([*compose, "up", "--no-build", "-d", "preview-identity"], env, timeout=180)
+    identity = Path(env["ERP4US_IDENTITY_DIR"])
+    jwks = identity / "issuer-jwks.json"
+    execution.run(
+        ["curl", "--silent", "--show-error", "--fail", "--noproxy", "*",
+         "--cacert", str(identity / "provider/localhost.crt"),
+         "--resolve", "login.novamotion.localhost:9443:127.0.0.1",
+         "--connect-timeout", "3", "--max-time", "5", "--retry", "25", "--retry-all-errors",
+         "--retry-delay", "2", "--retry-max-time", "90", "--output", str(jwks),
+         novamotion_v2.HTTPS_ISSUER + "/protocol/openid-connect/certs"],
+        env, timeout=100,
+    )
+    jwks.chmod(0o644)
+    execution.run([*compose, "up", "--no-build", "--wait", "--wait-timeout", "90",
+                   "master-data", "procurement"], env, timeout=180)
+    (ui / "public/demo-oidc.json").write_text(json.dumps({
+        "workspaceOrigin": novamotion_v2.WORKSPACE_ORIGIN,
+        "issuer": novamotion_v2.HTTPS_ISSUER,
+        "clientId": "erp4us-workspace",
+    }), encoding="utf-8")
+    subprocess.run(
+        ["npm", "run", "test:e2e", "--", "--config=playwright.manual-draft.ts",
+         "--workers=1", "--trace=off", "--grep", "owner-saved manual purchase draft bookmark",
+         "tests/platform-company-catalogs.spec.ts"],
+        cwd=ui, env=env | {
+            "ERP4US_CATALOG_WORKSPACE_ORIGIN": novamotion_v2.WORKSPACE_ORIGIN,
+            "ERP4US_CATALOG_ISSUER": novamotion_v2.HTTPS_ISSUER,
+            "ERP4US_MANUAL_DRAFT_BOOKMARK": json.dumps({
+                "manifest": str(manifest),
+                "procurement": f"http://127.0.0.1:{env['ERP4US_PROCUREMENT_PORT']}",
+                "prefix": novamotion_v2.MANUAL_DRAFT_COMPANY,
+            }),
+        }, check=True, timeout=240,
+    )
 
 
 def rehearse(work, backend, ui, check_config, use_qualified_identity, supplier_quote,

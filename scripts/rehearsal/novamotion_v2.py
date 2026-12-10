@@ -1,20 +1,27 @@
 """Inputs for the isolated NovaMotion company catalog rehearsal."""
 
 import json
+import os
+import runpy
 import subprocess
 from time import monotonic
 from uuid import UUID, uuid5
 
 
-# Exact main CI: Backend 48325138821; UI 48374752327 and 48374752410.
-BACKEND = "3209652cbfbbbcc7ec560da83f0fae2a3aee682e"
-UI = "bbbacd15da999de7cae6ebbd2a3ca076c82b2c2d"
+# Exact main CI: Backend 48409812084; UI 48420589496 and 48420589651.
+BACKEND = "6aa1fdfe4fdb1cd5608896b4fd23eef504223178"
+UI = "963a155f5c9ea0eaeddd3d4a728c614fa3de15c9"
+WORKSPACE_HTTPS_PORT = 14201
+WORKSPACE_ORIGIN = f"https://workspace.novamotion.localhost:{WORKSPACE_HTTPS_PORT}"
+LOGIN_ORIGIN = "https://login.novamotion.localhost:9443"
+HTTPS_ISSUER = LOGIN_ORIGIN + "/realms/erp4us-preview"
 DEFAULT_ARTICLES = 120
 MAX_ARTICLES = 10_000
 CUSTOMERS = 500
 SUPPLIERS = 250
 QUOTES_PER_COMPANY = 4
 REFERENCE_COMPANY = "NM2-AUT"
+MANUAL_DRAFT_COMPANY = "NM2-TRD"
 REFERENCE_PERMISSIONS = [
     "manufacturing.bom-revision.create",
     "manufacturing.plan.read",
@@ -78,7 +85,29 @@ def seed_supplier_quotes(backend, manifest, env, per_company):
     }
 
 
-def prepare_memberships(backend, identity, issuer, company_reference=False):
+def prepare_https_identity(backend, identity):
+    # As in the upstream HTTPS fixture, supply exact origins at generation time.
+    prepare = runpy.run_path(str(backend / "scripts/preview-identity.py"))["prepare"]
+    prepare.__globals__.update(ORIGIN=WORKSPACE_ORIGIN, ISSUER=HTTPS_ISSUER)
+    previous_umask = os.umask(0o077)
+    try:
+        prepare(identity)
+        # Both endpoints bind only to loopback and use this disposable certificate.
+        provider = identity / "provider"
+        subprocess.run(
+            ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+             "-subj", "/CN=login.novamotion.localhost",
+             "-addext", "subjectAltName=DNS:login.novamotion.localhost,DNS:workspace.novamotion.localhost",
+             "-out", str(provider / "localhost.crt"), "-keyout", str(provider / "localhost.key")],
+            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15,
+        )
+        (provider / "localhost.crt").chmod(0o644)
+        (provider / "localhost.key").chmod(0o644)  # Keycloak reads through its fixture bind mount.
+    finally:
+        os.umask(previous_umask)
+
+
+def prepare_memberships(backend, identity, issuer, company_reference=False, manual_draft=False):
     manifest_path = backend / "services/master-data/src/novamotion-companies-v2.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     policy_path = identity / "identity-policy.json"
@@ -87,7 +116,7 @@ def prepare_memberships(backend, identity, issuer, company_reference=False):
         raise RuntimeError("Company catalogs require the disposable Preview issuer")
 
     # Bind only the existing Keycloak production subject, by its unique
-    # pinned Preview grant. Add reference command grants only in Automation.
+    # pinned Preview grant. Command grants are restricted to their proof scope.
     [production] = [
         entry for entry in policy["principals"].values()
         if any("master-data.article.register" in grant["permissions"] for grant in entry["grants"])
@@ -101,6 +130,9 @@ def prepare_memberships(backend, identity, issuer, company_reference=False):
             "organization_id": company["organization"],
             "permissions": PERMISSIONS + (
                 ["procurement.supplier-quote-draft.read"] if company["catalog"] == "goods" else []
+            ) + (
+                ["procurement.manual-draft.read", "procurement.manual-draft.write"]
+                if manual_draft and company["prefix"] == MANUAL_DRAFT_COMPANY else []
             ) + (
                 REFERENCE_PERMISSIONS
                 if company_reference and company["prefix"] == REFERENCE_COMPANY else []
