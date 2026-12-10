@@ -11,7 +11,8 @@ from uuid import UUID, uuid5
 # Exact main CI: Backend 48409812084; UI 48420589496 and 48420589651.
 BACKEND = "6aa1fdfe4fdb1cd5608896b4fd23eef504223178"
 UI = "963a155f5c9ea0eaeddd3d4a728c614fa3de15c9"
-WORKSPACE_ORIGIN = "https://workspace.novamotion.localhost:4200"
+WORKSPACE_HTTPS_PORT = 14201
+WORKSPACE_ORIGIN = f"https://workspace.novamotion.localhost:{WORKSPACE_HTTPS_PORT}"
 LOGIN_ORIGIN = "https://login.novamotion.localhost:9443"
 HTTPS_ISSUER = LOGIN_ORIGIN + "/realms/erp4us-preview"
 DEFAULT_ARTICLES = 120

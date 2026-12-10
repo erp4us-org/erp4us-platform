@@ -636,7 +636,8 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
         execution.run([*compose, *https_overlay, "config", "--quiet"], https_env, timeout=30)
         return
     require_unused_project(backend, env)
-    ports = [4200, 9443, int(env["ERP4US_PORT"]), int(env["ERP4US_PROCUREMENT_PORT"])]
+    ports = [4200, novamotion_v2.WORKSPACE_HTTPS_PORT, 9443,
+             int(env["ERP4US_PORT"]), int(env["ERP4US_PROCUREMENT_PORT"])]
     if reference:
         ports += [int(env["ERP4US_MANUFACTURING_PORT"]), int(env["ERP4US_SALES_PORT"])]
     for port in ports:

@@ -123,7 +123,7 @@ drafts** (four per goods company; fewer if the request has under 24 Articles).
 `--check-config` in place of `--qualified-identity` validates the synthetic,
 loopback OIDC and HTTPS identity Compose models without starting services. Use the assigned
 `COMPOSE_PROJECT_NAME` if provided; it must start empty, and ports 4200, 9443,
-18180 and 18194 must be free on loopback.
+14201, 18180 and 18194 must be free on loopback.
 
 The existing `material-allocation` job runs the scale command with
 `--company-reference` in its own disposable project after the v1 reference execution. The source pair is pinned
@@ -177,13 +177,15 @@ Keycloak uses local HTTPS.
 
 The same project then runs the [manual draft bookmark proof][manual-bookmark].
 It retains the owner stores and uses a separate disposable Keycloak realm and
-an HTTPS Workspace at loopback-only `.localhost` names. This runs the UI's
-HTTPS OIDC profile with its exact callback, independently of the loopback-only
-search flags. The browser accepts the local fixture certificate; this is not
-production certificate or ingress qualification. The Trading buyer uses the
-supported Procurement command to save one manual draft at revision 1. The
-20 configured-unit supplier quote drafts use a different owner record type
-and cannot back `/purchase-drafts/:id`; their checks still run first.
+an HTTPS Workspace at loopback-only `.localhost` names. The HTTPS Workspace
+uses port 14201 so the earlier HTTP listener on 4200 cannot block its startup.
+This runs the UI's HTTPS OIDC profile with its exact callback, independently
+of the loopback-only search flags. The browser accepts the local fixture
+certificate; this is not production certificate or ingress qualification.
+The Trading buyer uses the supported Procurement command to save one manual
+draft at revision 1. The 20 configured-unit supplier quote drafts use a
+different owner record type and cannot back `/purchase-drafts/:id`; their
+checks still run first.
 
 The browser opens the scoped URL directly and reloads it. Each navigation
 returns through Keycloak to the exact bookmark, stays in the default scope,
