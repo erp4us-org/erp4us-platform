@@ -36,6 +36,9 @@ class Fixture(BaseHTTPRequestHandler):
             return self.respond(200, PROOF.read_bytes()) if PROOF.exists() else self.respond(404)
         return self.respond(200, self.headers["Host"].encode())
 
+    def do_HEAD(self):
+        self.respond(200)
+
     def do_POST(self):
         if self.path != REGISTER:
             return self.respond(200)
