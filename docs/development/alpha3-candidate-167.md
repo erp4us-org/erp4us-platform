@@ -3,10 +3,11 @@
 Refs [Platform #167](https://github.com/erp4us-org/erp4us-platform/issues/167) and
 [Backend #387](https://github.com/erp4us-org/erp4us/issues/387).
 
-**Freeze blocked.** Reserve `0.1.0-alpha.3-rc.1` as a draft identifier. There
-is no installable Alpha.3 manifest or approved predecessor path. The current
-published baseline and the newer shipment rehearsal have different runtime
-inputs:
+**Clean install first.** The [coordination decision on #167](https://github.com/erp4us-org/erp4us-platform/issues/167#issuecomment-7596234594)
+sets first acceptance to clean installation and retained stop/start.
+`0.1.0-alpha.3-rc.1` remains a draft identifier until matching owner
+publications and configuration are reviewed. The current published baseline
+and the newer shipment rehearsal have different runtime inputs:
 
 | Input | Published Alpha.2 baseline | Alpha.3 shipment rehearsal |
 |---|---|---|
@@ -68,37 +69,65 @@ images or establish a single-user public demo profile.
   admits a small Article/Manufacturing slice and denies all Diagnostics.
   The private domain edge has some GET-only diagnostics routes; that is
   not proof that one public Demo identity can view every intended admin
-  screen or that the owning APIs refuse writes. Obtain the reviewed
-  Demo-only realm and per-owner grants for a synthetic tenant/organization,
-  explicit admin reads and no admin mutations, secret access or
-  infrastructure grants. Keep the standard profile's separately scoped
-  actors and routes. Review the intended allowlist with the owners before
-  changing the edge.
+  screen or that the owning APIs refuse writes. [Backend #469](https://github.com/erp4us-org/erp4us/issues/469)
+  supplies the reviewed Demo-only identity and per-owner grants for a synthetic
+  tenant/organization. Confirm the final route/method and grant matrix with
+  the owner, including read-only diagnostics and no admin mutations, secret
+  access or infrastructure grants.
 - **Update and recovery:** The [domain installer](domain-alpha.md#private-install-status-stop-and-start)
   supports clean install and retained stop/start. The existing
   [`erpctl` update and recovery path](erpctl.md#deployment-and-update-strategy)
   is scoped to schema-preserving Master Data development updates; the
   alpha component override rehearses a fixture leaf only. Neither supports
-  an Alpha.2 → Alpha.3 product update. Keep `upgrade_paths` empty until the
-  owners agree on a supported transition and verify migration, backup and
-  recovery with the volume-backed synthetic data. Retain the existing VPS
-  realm/client settings, operator config, edge/TLS configuration, volume
-  identities and Alpha.2 bundle untouched. Do not copy disposable Preview
-  configuration into that installation.
+  an Alpha.2 → Alpha.3 product update. Keep `upgrade_paths` empty for the
+  clean-install candidate. Leave the existing Alpha.2 account identities,
+  realm/client settings, operator config, edge/TLS configuration and
+  volumes untouched. Any later update needs a verified retained transition
+  and recovery path or an explicit clean-reset decision, as well as deployment
+  approval.
+
+## Executable Demo route and assembly fixture
+
+```bash
+WORK=$(mktemp -d "$TMPDIR/alpha3-demo.XXXXXXXX")
+python3 -B scripts/assemble-alpha2-candidate.py --demo-route-fixture \
+  --out "$WORK/packet"
+sha256sum "$WORK"/packet/{compose.json,inventory.json,demo-oidc.json,edge.conf}
+bash tests/integration/public_demo_fixture.sh
+```
+
+The unsigned packet reuses the known Alpha.2 image pins and the domain Compose
+and OIDC configuration shape, with synthetic `.test` origins. It contains no
+signable manifest. The same renderer supplies a separate edge configuration
+only when explicitly requested with `--demo-route-fixture` and two `.test`
+origins. Neither the published Alpha.2 packet, default public edge, nor signed
+domain plans enable it. The fixture retains the existing Article/Manufacturing
+allowlist and request limits, adds the `/administration` shell (`GET`, `HEAD`)
+and only `GET /v1/admin/application-health` and `GET /v1/admin/runtime`.
+It denies all other admin APIs, including logs, model health and restart.
+Broader business routes and admin views depend on the #469 contract and
+compatible Workspace promotion.
+
+The existing Compose fixture runs the default edge first, then loads the
+packet's opt-in edge on the same internal network with pinned nginx and stub
+upstreams. TLS verification, forwarded reads, exact method/path denials and
+retained fixture data are exercised without a real OIDC session or owner API.
+The fixture does not start the packet's product Compose model. Do not install
+the packet or use it to configure public ingress.
 
 ## Sandbox evidence
 
 | Check | Result |
 |---|---|
-| `python3 -B scripts/assemble-alpha2-candidate.py --out "$WORK/candidate"` and `sha256sum` on its four outputs | All four hashes match the [Alpha.2 operator record](alpha2-operator.md#assemble-and-stage). Direct `compose config` on the unsigned packet rejected the unresolved secret slots, as expected. The packet needs the trusted verifier and private operator config before it is a runnable model. |
-| Anonymous `registry_pair` from `scripts/restricted-alpha-evidence.py` for all `inventory.json` components | All 11 manifest/config pairs matched the raw registry bytes, including direct Linux amd64 platform checks. |
-| `docker pull --platform linux/amd64 "$image"` with empty `DOCKER_CONFIG`, then `docker image inspect "$image"` per inventory row | All 11 pull requests succeeded; all exact repository digests, config IDs and Linux amd64 metadata matched. The first literal digest-string comparison rejected Docker Hub's shortened `mongo@…` and `nats@…` names; inspection passed using the installer's existing Docker Hub name normalization. All 11 images were already present. The daemon had 32 image rows before the pulls, so this is a warm readback, not a cold-pull timing. |
-| Native static checks | `python3 -B -m unittest discover -s tests/integration -p test_alpha_intake.py` (5) and `-p test_restricted_alpha_planner.py` (8) passed, as did `bash -n scripts/restricted-alpha-host.sh`, `node --check scripts/domain-alpha-browser.cjs` and `docker compose --env-file tests/quality/compose.env -f compose.yaml -f compose.delivery.yaml config --quiet`. The documented Platform development image returned `unauthorized` anonymously. |
-| Installed product | No project started; verified the assigned project had no containers, volumes or networks. Docker Engine 29.9.2 and Compose v5.6.1 were reachable, but the daemon data root `/sandbox-data/docker` was not accessible from the agent filesystem (`stat` returned `No such file or directory`). `unshare -Ur true` returned `Operation not permitted`, and `ip` is unavailable; the existing isolated-domain driver cannot create its runtime and probe namespaces here. |
+| Default packet and opt-in assembly | All four default hashes still match the [Alpha.2 operator record](alpha2-operator.md#assemble-and-stage). The opt-in packet built successfully and its edge bytes matched `render-public-demo-edge.py --demo-route-fixture` on the same origins. The model's secret slots require trusted resolution before Compose can use it. |
+| Alpha.2 registry and Docker readback (first pass at `f77a9c2`) | All 11 anonymous `registry_pair` manifest/config checks and warm `docker pull --platform linux/amd64` requests succeeded. `docker image inspect` matched Linux amd64, expected config IDs and repository digests using the installer's Docker Hub name normalization. No images were built. |
+| Native static checks | `python3 -B -m unittest discover -s tests/integration -p test_alpha_intake.py` (5) and `-p test_restricted_alpha_planner.py` (9) passed, as did `bash -n tests/integration/public_demo_fixture.sh`. The documented Platform development image returned `unauthorized` anonymously in the first pass. |
+| `bash tests/integration/public_demo_fixture.sh` | The agent pulled the pinned nginx/Python fixtures. The Docker operation to create the staging container was refused (`host config: securityopt`). Compose ran `down --volumes` and removed the staged volumes. Live route checks run in the existing hosted `compose-syntax` job. |
 
-CI checks the unchanged Platform code, source rehearsal and signed fixtures.
-It does not cover clean Alpha.3 install, installed OIDC/business/restart,
-retained update or rollback, or real public-profile owner authorization.
+The sandbox also lacks visibility into the daemon image/data filesystem and
+the namespace tooling needed by `restricted-alpha-host.sh`. Neither local
+fixture checks nor PR CI establish installed Alpha.3, owner-enforced Demo
+authorization, or product data retention.
 
 ## Infra handoff when producer inputs are ready
 
@@ -107,17 +136,19 @@ retained update or rollback, or real public-profile owner authorization.
    producer/promoter attempts and exact-image provenance, SBOM and scan
    evidence. Review the selected Keycloak and stores for that set and
    access scope. Use the existing [manifest planner and trust path](pull-only-alpha.md#prepare-an-unsigned-candidate-plan)
-   and [domain profile review](domain-alpha.md#prepare-and-sign). Bind
+   and [domain profile review](domain-alpha.md#prepare-and-sign). The existing
+   domain planner still binds the Alpha.2 inputs/version; adapt it to the
+   reviewed Alpha.3 inventory, rather than relabeling the Alpha.2 bundle. Bind
    the static configuration, approved routes, dataset, migrations and
    compatibility to the signed manifest. Assign a new RC number after
    freezing if any selected bytes change.
-2. Use a disposable Linux amd64 host or VM with a local isolated daemon,
-   an empty image store, visible image/volume filesystems, and a private
-   browser path to loopback HTTPS. If using the current isolated-domain
-   driver, provide its runtime and probe network namespaces. Follow
-   the [pull-only rehearsal](pull-only-alpha.md#clean-host-rehearsal)
+2. Use the approved dedicated synthetic Linux amd64 host with closed public
+   ingress, a separate Compose project and a private browser path to loopback
+   HTTPS. Verify the actual port, project and storage boundaries. Follow the
+   [restricted stop/start and install procedure](domain-alpha.md#private-install-status-stop-and-start)
    using verified inputs and `up -d --no-build --pull never` after pulling.
-   Record the manifest hash, exact images, cold pull and startup times.
+   Record the manifest hash, exact image/config readback, and observed warm
+   or cold cache state. An empty daemon or additional VM is not required.
    Run real OIDC and the agreed NovaMotion order-to-shipment probes on the
    installed images: purchase issuance, partial and final receipts, held
    stock, posted dispatch, Sales reconciliation and retained/replayed
@@ -135,9 +166,6 @@ retained update or rollback, or real public-profile owner authorization.
    the edge separately excludes Keycloak administration/management,
    private store/broker sockets and privileged operations. An edge 404
    or a hidden control alone does not establish server-side authorization.
-4. Record upgrade/recovery as unsupported unless the verified predecessor
-   and recovery path exist. If they do, rehearse on a copy of the
-   predecessor's synthetic data and configuration, check identities and
-   retention after update, and prove recovery from interruption before
-   proposing that transition. Hand off the immutable bundle and scoped
-   evidence for review; a live install or exposure needs a separate decision.
+4. Record the clean-install-only limit and hand off the immutable bundle and
+   scoped evidence for review. A live update or exposure needs its own
+   applicable evidence and approval.
