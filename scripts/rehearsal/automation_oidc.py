@@ -194,6 +194,9 @@ def rehearse(identity, verify_receipt=None):
     sys.path.insert(0, str(Path.cwd() / "tests/integration"))
     import novamotion_sales_admission as fixture
 
+    if not (fixture.production_enabled() and fixture.dispatch_enabled()):
+        raise RuntimeError("The joined Keycloak rehearsal requires both production and dispatch overlays")
+
     passwords = json.loads((identity / "credentials.json").read_text())
     context = ssl.create_default_context(cafile=identity / "provider/localhost.crt")
     sessions = {}
