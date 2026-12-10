@@ -199,9 +199,13 @@ export async function verifyDeliveryDateReview(
   page.on('request', record);
   try {
     await test.step('Navigate from the exact issued line without previewing or writing', async () => {
-      await issued
-        .getByRole('link', { name: `Review delivery dates: ${sku}` })
-        .press('Enter');
+      const material = line.revision ? `${line.sku} · ${line.revision}` : line.sku;
+      const reviewLink = issued.getByRole('link', {
+        name: `Review delivery dates: ${material}`,
+        exact: true,
+      });
+      await expect(reviewLink).toBeVisible();
+      await reviewLink.press('Enter');
       await expect(page.getByLabel('Plan ID')).toHaveValue(batch.plan_id);
       await expect(page.getByLabel('Purchase order ID')).toHaveValue(
         order.purchase_order_id,

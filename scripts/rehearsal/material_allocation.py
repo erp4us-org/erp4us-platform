@@ -197,10 +197,24 @@ test('real OIDC: saved offers in the classic browser and Registry', async ({ bro
              "      ).toHaveText(['20 EA', '8 EA', '12 EA']);\n      return plan;\n    };"),
             ("      await verifyPlan(opened);",
              "      const openedPlan = await verifyPlan(opened);"),
-            ("      await verifyPlan(reopened);",
-             "      const reopenedPlan = await verifyPlan(reopened);\n"
-             "      await test.step('Verify the persisted legacy plan and both scope denials', () =>\n"
-             "        verifySavedPlanOwner(page, openedPlan, reopenedPlan, reopened));"),
+             ("      await verifyPlan(reopened);",
+              "      const reopenedPlan = await verifyPlan(reopened);\n"
+              "      await test.step('Verify the persisted legacy plan and both scope denials', () =>\n"
+              "        verifySavedPlanOwner(page, openedPlan, reopenedPlan, reopened));"),
+            # The issued-purchase bookmark has no delivery-date review links.
+            ("        expect(batchRequests).toEqual(['GET', 'GET']);\n"
+             "      } finally {\n"
+             "        page.off('request', recordBatch);\n"
+             "      }\n"
+             "    });",
+             "        expect(batchRequests).toEqual(['GET', 'GET']);\n"
+             "      } finally {\n"
+             "        page.off('request', recordBatch);\n"
+             "      }\n"
+             "    });\n"
+             "    await page.getByRole('navigation', { name: 'Modules' })\n"
+             "      .getByRole('link', { name: 'Sales orders', exact: true }).click();\n"
+             "    await reopen();"),
         ]
         spec += """
 test('real OIDC: deterministic Workspace Article search', async ({ page }) => {
