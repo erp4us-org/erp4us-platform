@@ -2,18 +2,23 @@
 """Rehearse the scoped Automation receipt path in a disposable Compose project."""
 
 import argparse
+import json
 from pathlib import Path
 import secrets
+import shutil
 import signal
 import socket
 import subprocess
 from tempfile import TemporaryDirectory
 
-from material_allocation import checkout, disposable_environment, require_unused_project
+from automation_oidc import CLIENT, ISSUER
+from material_allocation import checkout, disposable_environment, install_browser, require_unused_project
 from qualified_identity import select_qualified_identity, write_qualified_identity_override
 
 
 BACKEND = "d70033723395aaa11552145084db14ff435b21ec"
+# Reviewed merge of erp4us-ui #193.
+WORKSPACE_RECEIPT_UI = "d56949a1f238ddf5719d06938152f9c5d43f4d7a"
 HERE = Path(__file__).resolve().parent
 V1 = (
     "compose.yaml", "compose.delivery.yaml", "compose.manufacturing.yaml",
@@ -63,6 +68,18 @@ def environments(work, backend):
     return legacy, automation
 
 
+def prepare_workspace(work, env):
+    ui = checkout(work, "erp4us-ui", WORKSPACE_RECEIPT_UI)
+    shutil.copyfile(HERE / "automation-receipt-status.ts", ui / "tests/platform-automation-receipt-status.spec.ts")
+    (ui / "public/demo-oidc.json").write_text(json.dumps({
+        "issuer": ISSUER,
+        "clientId": CLIENT,
+        "automationPurchaseReceiptStatus": True,
+    }))
+    install_browser(ui, env)
+    return ui
+
+
 def rehearse(work, backend, check_config):
     legacy, automation = environments(work, backend)
     identity = backend / ".erp4us-preview"
@@ -86,7 +103,10 @@ def rehearse(work, backend, check_config):
         return
 
     require_unused_project(backend, automation)
-    for port in (*PORTS.values(), "9443"):
+    ports = (*PORTS.values(), "9443")
+    if WORKSPACE_RECEIPT_UI is not None:
+        ports += ("4200",)
+    for port in ports:
         with socket.socket() as probe:
             probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             probe.bind(("127.0.0.1", int(port)))
@@ -96,6 +116,11 @@ def rehearse(work, backend, check_config):
     write_qualified_identity_override(backend, oidc, override)
     oidc["COMPOSE_FILE"] += f":{override}"
     run(oidc, *COMPOSE, "config", "--quiet")
+    browser = ()
+    if WORKSPACE_RECEIPT_UI is not None:
+        browser = (str(prepare_workspace(work, oidc)),)
+    else:
+        print("Workspace receipt-status check inactive: no reviewed UI pin", flush=True)
 
     try:
         run(automation, *COMPOSE, "build", *LEGACY_APIS, "procurement", "delivery-init", timeout=1800)
@@ -123,7 +148,8 @@ def rehearse(work, backend, check_config):
             *LEGACY_APIS, timeout=120)
         run(oidc, *COMPOSE, "up", "--no-build", "--no-deps", "--force-recreate", "-d",
             "procurement", timeout=120)
-        run(oidc, "python3", adapter, "rehearse", str(identity), timeout=600)
+        run(oidc, "python3", adapter, "rehearse", str(identity), *browser,
+            timeout=960 if browser else 600)
     finally:
         try:
             run(oidc, *COMPOSE, "down", "--volumes", "--remove-orphans", timeout=180)
