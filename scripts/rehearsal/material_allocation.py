@@ -101,7 +101,7 @@ def prepare_spec(ui, backend, supplier_quote, configured_units=False, saved_offe
     insertions = [
         ("test.use({ ignoreHTTPSErrors:",
          f"import {{ {allocation_imports} }} from './platform-material-allocation';\n"
-         "import { reopenRequestedDate, saveRequestedDate, verifyDeliveryDateReview } from './platform-delivery-date';\n\n"
+         "import { readIssuedBatch, reopenRequestedDate, saveRequestedDate, verifyDeliveryDateReview } from './platform-delivery-date';\n\n"
          "test.use({ ignoreHTTPSErrors:"),
         ("    | 'production'\n", "    | 'material-evidence-planner'\n    | 'production'\n"),
         ("    | 'sales-dispatcher',\n) {", "    | 'sales-dispatcher',\n  allocationProof = false,\n) {"),
@@ -142,8 +142,14 @@ def prepare_spec(ui, backend, supplier_quote, configured_units=False, saved_offe
          "  if (buyerDate) await reopenRequestedDate(page, buyerDate, reopen);\n"
          "  else await reopen();\n"
          "  await expect(proposalRef).toHaveText(ref);"),
+        # Snapshot the issued response before the upstream bookmark reload.
+        ("    const response = await retrieved;\n"
+         "    expect(response.status()).toBe(200);\n"
+         "    const batch = await response.json();",
+         "    const issuedBatch = await readIssuedBatch(await retrieved);\n"
+         "    const { batch } = issuedBatch;"),
         ("    if (receiptProbe) {", "    if (!buyerDate) throw new Error('Missing saved buyer date evidence');\n"
-          "    await verifyDeliveryDateReview(page, issued, response, buyerDate);\n"
+          "    await verifyDeliveryDateReview(page, issued, issuedBatch, buyerDate);\n"
           f"{allocation}\n"
          "    if (receiptProbe) {"),
     ]
