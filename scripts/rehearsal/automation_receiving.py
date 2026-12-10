@@ -48,7 +48,7 @@ PORTS = {
 def environments(work, backend):
     env = disposable_environment(work)
     if env["COMPOSE_PROJECT_NAME"] in {"erp4us", "erp4us-preview"}:
-        raise RuntimeError("Automation receiving requires a disposable Compose project")
+        raise RuntimeError("The Automation rehearsal requires a disposable Compose project")
     env.update(PORTS)
     env.update(
         NO_PROXY="127.0.0.1",
@@ -98,7 +98,8 @@ def rehearse(work, backend, check_config):
     run(automation, "python3", "tests/integration/automation_receipt_broker.py",
         automation["AUTOMATION_RECEIPT_NATS_CONFIG"], "--production", "--dispatch")
     run(legacy, "python3", "tests/integration/identity_fixture.py")
-    principals = json.loads((Path(legacy["ERP4US_IDENTITY_DIR"]) / "identity-policy.json").read_text())["principals"]
+    seed_policy = Path(legacy["ERP4US_IDENTITY_DIR"]) / "identity-policy.json"
+    principals = json.loads(seed_policy.read_text())["principals"]
     for variable, subject in EXECUTION_ACTORS.items():
         automation[variable] = principals[subject]["actor_id"]
     run(legacy, "python3", "scripts/preview-identity.py", "prepare")

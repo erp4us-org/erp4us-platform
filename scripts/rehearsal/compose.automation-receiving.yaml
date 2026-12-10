@@ -1,8 +1,8 @@
 # Reuse the project source images in legacy and Automation. Only the Backend
 # Automation overlays opt into the additional runtime operations.
-x-inventory: &inventory ${COMPOSE_PROJECT_NAME:?Use a disposable project}-inventory
-x-manufacturing: &manufacturing ${COMPOSE_PROJECT_NAME:?Use a disposable project}-manufacturing
-x-sales: &sales ${COMPOSE_PROJECT_NAME:?Use a disposable project}-sales
+x-project-inventory-image: &inventory ${COMPOSE_PROJECT_NAME:?Use a disposable project}-inventory
+x-project-manufacturing-image: &manufacturing ${COMPOSE_PROJECT_NAME:?Use a disposable project}-manufacturing
+x-project-sales-image: &sales ${COMPOSE_PROJECT_NAME:?Use a disposable project}-sales
 services:
   inventory:
     image: *inventory
