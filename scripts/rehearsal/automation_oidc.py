@@ -1,0 +1,153 @@
+"""Use the pinned Backend receipt assertions with Keycloak access tokens."""
+
+import base64
+from functools import cache
+from hashlib import sha256
+from html.parser import HTMLParser
+from http.cookiejar import CookieJar
+import json
+from pathlib import Path
+import secrets
+import ssl
+import sys
+from urllib.error import HTTPError, URLError
+from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
+from urllib.request import (
+    HTTPCookieProcessor, HTTPRedirectHandler, HTTPSHandler, ProxyHandler, build_opener,
+)
+
+
+ORIGIN = "https://127.0.0.1:9443"
+ISSUER = ORIGIN + "/realms/erp4us-preview"
+CALLBACK = "http://127.0.0.1:4200/auth/callback"
+CLIENT = "erp4us-workspace"
+SUBJECTS = (
+    "synthetic-writer", "synthetic-nm2-aut-buyer", "synthetic-planned-quote-receiver",
+    *(f"synthetic-automation-{role}" for role in (
+        "planner", "seller", "confirmer", "allocator", "handoff-check", "proposal-reader",
+        "unit-role-steward", "department-approver", "budget-approver", "purchase-issuer",
+        "receipt-source-reader", "receiver",
+    )),
+)
+
+
+def prepare(seed_identity, identity):
+    seed = json.loads((seed_identity / "identity-policy.json").read_text())
+    policy_path = identity / "identity-policy.json"
+    policy = json.loads(policy_path.read_text())
+    if policy["issuer"] != ISSUER or policy["audience"] != seed["audience"]:
+        raise RuntimeError("The Automation realm must use the qualified Preview issuer and owner audience")
+
+    realm_path = identity / "realm/erp4us-preview-realm.json"
+    realm = json.loads(realm_path.read_text())
+    credentials = {}
+    realm["users"] = []
+    policy["principals"] = {}
+    for name in SUBJECTS:
+        principal = seed["principals"][name]
+        subject = principal["actor_id"]
+        if subject in policy["principals"]:
+            raise RuntimeError("Automation fixture actors must have distinct Keycloak subjects")
+        # Preserve the Backend fixture's business actor IDs and scoped grants.
+        # Only the authentication subject and issuer source change.
+        policy["principals"][subject] = principal
+        password = secrets.token_urlsafe(24)
+        credentials[name] = password
+        realm["users"].append({
+            "id": subject, "username": name, "enabled": True,
+            "firstName": "Demo", "lastName": name, "email": f"{name}@example.invalid",
+            "emailVerified": True,
+            "credentials": [{"type": "password", "value": password, "temporary": False}],
+        })
+    realm_path.write_text(json.dumps(realm))
+    policy_path.write_text(json.dumps(policy))
+    # The Backend prepare command created this private file with mode 0600.
+    (identity / "credentials.json").write_text(json.dumps(credentials))
+
+
+class LoginForm(HTMLParser):
+    action = None
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        if tag == "form" and attributes.get("id") == "kc-form-login":
+            self.action = attributes.get("action")
+
+
+class LocalRedirects(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        parts = urlsplit(newurl)
+        if parts._replace(query="", fragment="").geturl() == CALLBACK:
+            # The test handles the callback itself; no Workspace server is needed.
+            return None
+        if not newurl.startswith(ISSUER + "/"):
+            raise RuntimeError("Unexpected redirect outside the disposable Keycloak realm")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def access_token(context, username, password):
+    # Use the actual public Preview client, Authorization Code and PKCE S256.
+    opener = build_opener(ProxyHandler({}), HTTPSHandler(context=context),
+                          HTTPCookieProcessor(CookieJar()), LocalRedirects())
+    verifier = secrets.token_urlsafe(48)
+    challenge = base64.urlsafe_b64encode(sha256(verifier.encode()).digest()).decode().rstrip("=")
+    state = secrets.token_urlsafe(24)
+    oidc = ISSUER + "/protocol/openid-connect"
+    query = urlencode({
+        "client_id": CLIENT, "redirect_uri": CALLBACK, "response_type": "code", "scope": "openid",
+        "state": state, "code_challenge": challenge, "code_challenge_method": "S256",
+    })
+    try:
+        with opener.open(oidc + "/auth?" + query, timeout=15) as page:
+            form = LoginForm()
+            form.feed(page.read().decode())
+            action = urljoin(page.url, form.action or "")
+        if not action.startswith(ISSUER + "/login-actions/authenticate?"):
+            raise RuntimeError("Expected the disposable Keycloak login form")
+        try:
+            with opener.open(action, urlencode({"username": username, "password": password}).encode(),
+                             timeout=15):
+                raise RuntimeError("Keycloak login did not return an authorization code")
+        except HTTPError as redirect:
+            with redirect:
+                location = urlsplit(redirect.headers.get("Location", ""))
+            if location._replace(query="", fragment="").geturl() != CALLBACK:
+                raise RuntimeError("Keycloak login did not return to the exact callback") from None
+            parameters = parse_qs(location.query)
+        if parameters.get("state") != [state] or len(parameters.get("code", [])) != 1:
+            raise RuntimeError("Keycloak callback did not bind the authorization code to the request")
+        with opener.open(oidc + "/token", urlencode({
+            "grant_type": "authorization_code", "client_id": CLIENT, "redirect_uri": CALLBACK,
+            "code": parameters["code"][0], "code_verifier": verifier,
+        }).encode(), timeout=15) as response:
+            return json.load(response)["access_token"]
+    except (URLError, TimeoutError, ValueError, KeyError) as error:
+        raise RuntimeError(f"Keycloak token acquisition failed for {username} ({type(error).__name__})") from None
+
+
+def rehearse(identity):
+    # Only this pinned fixture's token provider changes. The owner calls,
+    # persistence assertions and broker recovery checks stay in Backend.
+    sys.path.insert(0, str(Path.cwd() / "tests/integration"))
+    import novamotion_sales_admission as fixture
+
+    passwords = json.loads((identity / "credentials.json").read_text())
+    context = ssl.create_default_context(cafile=identity / "provider/localhost.crt")
+
+    @cache
+    def token(*, subject="synthetic-writer"):
+        return access_token(context, subject, passwords[subject])
+
+    fixture.token = token
+    fixture.main()
+    print("Automation receipt proof passed with separate Keycloak issuer and receiver actors", flush=True)
+
+
+if __name__ == "__main__":
+    match sys.argv[1:]:
+        case ["prepare", seed_identity, identity]:
+            prepare(Path(seed_identity), Path(identity))
+        case ["rehearse", identity]:
+            rehearse(Path(identity))
+        case _:
+            raise SystemExit("Use prepare SEED_IDENTITY IDENTITY or rehearse IDENTITY")
