@@ -1,0 +1,64 @@
+{
+  "disposition": "partial-review-only",
+  "platform_version": "0.1.0-alpha.3-rc.1",
+  "platform": "linux/amd64",
+  "backend": {
+    "revision": "4112be9042d7c22f4c669965d150d5b07f636cfd",
+    "sdk_revision": "b726c8774d8e596ab289e45ea41fd1f0a001bdbb",
+    "producer_run": 48636991501,
+    "producer_attempt": 1,
+    "producer_artifact": 16453683729,
+    "promotion_run": 48648688387,
+    "promotion_attempt": 1,
+    "publication": {
+      "artifact": 16457760726,
+      "sha256": "c518aa9f390874ebe0baefe3bd7da12407abcd8fc819a4d3d61703d067cd556b",
+      "receipt_sha256": "ea3eb5f1aedf554e748a6d78d6170dcedb249f81f04bb34f97408e57f8716841"
+    },
+    "qualification": {
+      "artifact": 16456915524,
+      "sha256": "1da035873822d59f760035495a18b276ee864e954a7ecb6d8bde371ef3acd843"
+    }
+  },
+  "published": {
+    "article-delivery": {
+      "manifest": "sha256:fadeccb1d39567c886177434bc2e2d62d51b65d71507c1227752070edfa4b9",
+      "config": "sha256:fcee4b146208692b495a3b07ade9e304ee9856a23bbd4c71fa4c936ca334db32"
+    },
+    "diagnostics": {
+      "manifest": "sha256:94ca4e5ae48ad031060b3f4385374f2c85fa44e368776e38f0b726b7e4e6b457",
+      "config": "sha256:9bde2fd7a710b5e6dd718234f75c25986a838f0b5ce1b41c71985cd70b7be954"
+    },
+    "inventory": {
+      "manifest": "sha256:5a991a6b3ee25e7807c13b8e9a5109a7c128be3a755ec79844634b65addb4120",
+      "config": "sha256:af43a1a98c3913e2d62deed92bf9fcffd798d7d3adebfc93eb383527cb5dbb0c"
+    },
+    "manufacturing": {
+      "manifest": "sha256:099950a2b5745c4fecc0cd27781638957d4c1fc8aeabfa777f86edc4457a2693",
+      "config": "sha256:88c4dfdf6a2f67e2d56a159bf70933cc225cd1f72f4e73bb578655402b1b6903"
+    },
+    "master-data": {
+      "manifest": "sha256:30efd13bdde23ca11a1d9d861a845071d592cabf20aecdae764ef992cf830b10",
+      "config": "sha256:f46c6f535cd5ebc6ef1f5eec2eeb0bf7edc4ef50cebe3c51bd14f741eb47fdf5"
+    },
+    "procurement": {
+      "manifest": "sha256:08f553b7b9b8b2e86721bdd6dcb104c6d0c14b100a2f2495d1c998c23007e8ba",
+      "config": "sha256:96a39861b44cab413550b83a61536979e77ad2d638028c87b9b894ef6dc34af2"
+    },
+    "sales": {
+      "manifest": "sha256:93b9c071a997a9f2552265ae7e3bcdd777b72367c9aeae3aa871ef4e535a2c4f",
+      "config": "sha256:c1895dbe0d75ce89efa4732f00632e4322b3caa6bb2936c22e0a2e31d6eec03a"
+    },
+    "preview-identity": {
+      "manifest": "sha256:6516ee25d7eb95cc6eaf222eace815333314d8f52ddae74fcbcaf7d6d1cd9520",
+      "config": "sha256:aaeb343608dae2a4ebd3ea0b056bbde588c1bafc94c82405c52308c9c7dbe51e"
+    }
+  },
+  "identity": {
+    "revision": "014ce2eae7cfba52aae415027e45597f6591be14",
+    "backend_pin_sha256": "43ea0df543343bdbc90d728540fd35363d9bd131dbedfea3d6bf02cf36cf9ada",
+    "demo_principal_sha256": "fdfda281cfe55740a33a743393bfdccd413a56c5f0b804bd11c7693594ff7892"
+  },
+  "workspace": null,
+  "upgrade_paths": []
+}
