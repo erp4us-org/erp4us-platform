@@ -8,8 +8,8 @@ from time import monotonic
 from uuid import UUID, uuid5
 
 
-# Exact main CI: Backend 48409812084; UI 48420589496 and 48420589651.
-BACKEND = "6aa1fdfe4fdb1cd5608896b4fd23eef504223178"
+# Exact main CI: Backend 48431454105; UI 48420589496 and 48420589651.
+BACKEND = "9b29b9c91b46829f8bb5290bfe1bcfa93af58235"
 UI = "963a155f5c9ea0eaeddd3d4a728c614fa3de15c9"
 WORKSPACE_HTTPS_PORT = 14201
 WORKSPACE_ORIGIN = f"https://workspace.novamotion.localhost:{WORKSPACE_HTTPS_PORT}"

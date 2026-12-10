@@ -603,7 +603,7 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
 
   if (run.reference) {
     const { prefix, manufacturing, sales } = run.reference;
-    await test.step('Author an Automation BOM and verify the Sales priced-product boundary', async () => {
+    await test.step('Author an Automation BOM and save the priced Sales draft', async () => {
       const index = companies.findIndex(company => company.prefix === prefix);
       const company = companies[index];
       const other = companies.find(company => company.prefix === 'NM2-TIM');
@@ -667,9 +667,48 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
                       product_revision: revision, pieces: '3' };
       expect((await call(orders, foreign, draft)).status()).toBe(403);
       expect((await call(orders, access, draft)).status()).toBe(422);
-      expect((await call(`${orders}/${draft.id}`, access)).status()).toBe(404);
-      console.log(`NovaMotion v2 ${prefix}: ${product.sku}/${revision} × 3 requires 6 EA of ${
-        component.sku}; no priced product, no Sales order`);
+      const orderDetail = `${orders}/${draft.id}`;
+      expect((await call(orderDetail, access)).status()).toBe(404);
+
+      const seedPrice = async () => {
+        try {
+          await exec(docker, [...compose, 'run', '--rm', '-T', '--no-deps',
+            '-e', `ERP4US_SEED_TENANT=${tenant}`, '-e', `ERP4US_SEED_ORGANIZATION=${company.organization}`,
+            'manufacturing-seed', 'seed-preview-automation-product',
+          ], { cwd: run.backend, timeout: 40_000 });
+        } catch {
+          throw new Error('Manufacturing Automation priced-product seed failed');
+        }
+      };
+      await seedPrice();
+      const products = `${manufacturing}/v1/manufacturing/products`;
+      const priced = [{ sku: product.sku, revision, name: product.name, price_eur: '1290.00' }];
+      expect(await read(products, company)).toEqual(priced);
+      expect((await call(products, foreign)).status()).toBe(403);
+
+      const order = await call(orders, access, draft);
+      expect(order.status()).toBe(201);
+      const saved = await order.json();
+      expect(saved).toMatchObject({
+        id: draft.id, status: 'draft', revision: 1,
+        customer: { id: customer.id, code: customer.code, name: customer.name, profile: customer.profile },
+        currency: 'EUR', total: '3870.00',
+        line: {
+          sku: product.sku, product_revision: revision, name: product.name,
+          pieces: '3', unit: 'EA', unit_price: '1290.00',
+        },
+      });
+
+      await seedPrice();
+      expect(await read(products, company)).toEqual(priced);
+      expect(await read(detail, company)).toEqual(expected);
+      const replay = await call(orders, access, draft);
+      expect(replay.status()).toBe(200);
+      expect(await replay.json()).toEqual(saved);
+      expect((await call(orders, access, { ...draft, pieces: '4' })).status()).toBe(409);
+      expect((await call(orders, foreign, draft)).status()).toBe(403);
+      expect((await call(orderDetail, foreign)).status()).toBe(403);
+      expect(await read(orderDetail, company)).toEqual(saved);
     });
   }
 
