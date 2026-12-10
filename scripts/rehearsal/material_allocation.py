@@ -95,8 +95,12 @@ def prepare_spec(ui, backend, supplier_quote, configured_units=False, saved_offe
       }));
     await test.step('Release and complete three exact runs through distinct actors', walkthrough.manufacture);
     await test.step('Ship all ten and reopen the committed posting', walkthrough.dispatch);"""
+    allocation_imports = "verifyMaterialAllocation"
+    if article_search:
+        allocation_imports += ", verifySavedPlanOwner"
     insertions = [
-        ("test.use({ ignoreHTTPSErrors:", "import { verifyMaterialAllocation } from './platform-material-allocation';\n"
+        ("test.use({ ignoreHTTPSErrors:",
+         f"import {{ {allocation_imports} }} from './platform-material-allocation';\n"
          "import { reopenRequestedDate, saveRequestedDate, verifyDeliveryDateReview } from './platform-delivery-date';\n\n"
          "test.use({ ignoreHTTPSErrors:"),
         ("    | 'production'\n", "    | 'material-evidence-planner'\n    | 'production'\n"),
@@ -177,8 +181,7 @@ test('real OIDC: saved offers in the classic browser and Registry', async ({ bro
 """
         shutil.copyfile(HERE / "saved-offers.ts", tests / "platform-saved-offers.ts")
     if article_search:
-        spec = ("import { verifyArticleSearch } from './platform-article-search';\n"
-                "import { verifySavedPlanOwner } from './platform-material-allocation';\n" + spec)
+        spec = "import { verifyArticleSearch } from './platform-article-search';\n" + spec
         insertions.append((
             "      await verifyPlan(reopened);",
             "      await verifyPlan(reopened);\n"
