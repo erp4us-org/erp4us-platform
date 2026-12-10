@@ -106,7 +106,7 @@ jobs:
         run: >-
           python3 scripts/rehearsal/material_allocation.py --qualified-identity
           --company-catalogs 10000 --company-reference
-      - name: Rehearse the same Automation v1 order through receiving, production and dispatch with real OIDC
+      - name: Rehearse the same Automation v1 order through receiving, production, dispatch and saved Workspace review with real OIDC
         env:
           TMPDIR: ${{ runner.temp }}
           COMPOSE_PROJECT_NAME: automation-receiving-${{ github.run_id }}-${{ github.run_attempt }}

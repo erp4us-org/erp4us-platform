@@ -331,7 +331,8 @@ python3 -B scripts/rehearsal/automation_receiving.py --qualified-identity
 ```
 
 The second command requires an empty disposable Compose project on a local
-daemon, free loopback ports (including Workspace on 4200), Node/npm for the
+daemon, free loopback ports (including Workspace on 4200 and 14200 and
+Keycloak on 9443 and 19443), Node/npm for the
 existing Chromium harness, and anonymous access to the qualified image.
 Only the Automation phase enables the Backend receipt, production and
 dispatch runtime opt-ins. The runner tears down the project and checks that
@@ -348,13 +349,24 @@ Keycloak, verifies the live Procurement response and displayed 4/1/3 and
 4/4/0 EA with their projection sequence and time, and checks receiver,
 wrong-tenant and wrong-organization denial.
 
-The Automation receiving step of the existing `material-allocation` job
-pins the [reviewed UI #193 merge at `d56949a1`](https://github.com/erp4us-org/erp4us-ui/tree/d56949a1f238ddf5719d06938152f9c5d43f4d7a).
-It writes the receipt opt-in only to the temporary loopback Workspace config
-and retains the qualified Keycloak image. A passing step logs the two verified
-browser checkpoints, their denials and the final owner assertions.
-Resetting `WORKSPACE_RECEIPT_UI` to `None` in `automation_receiving.py`
-returns the step to owner-only coverage. No installed HTTPS activation is qualified.
+[Platform #165](https://github.com/erp4us-org/erp4us-platform/issues/165)
+uses the [reviewed UI #197 merge at `4402f470`](https://github.com/erp4us-org/erp4us-ui/tree/4402f4703e3ef4d61cddd5aa49635e28ed3b5878)
+for both receipt checkpoints and saved dispatch. After the pinned dispatch
+replay assertions, the runner reads the actual shipped Sales record in the
+original scope. It switches the same qualified Keycloak service, Master Data
+session endpoint, Sales API, and temporary Workspace config to the UI's
+reviewed loopback execution profile; the same Compose project retains the
+original order, dispatch and databases. The two Keycloak realms use separate
+disposable volumes because their fixture subject IDs overlap.
+
+The browser signs in as the distinct Automation confirmer with Sales read,
+uses global Workspace search with the owner order and line IDs, and opens
+the exact dispatch link. It checks 3 EA posted and the owner posting ID and
+UTC time, reopens the exact bookmark after sign-in in a fresh context, and
+checks wrong tenant, wrong organization and receiver-without-Sales-read
+denials. Both browser phases run in the existing `material-allocation` job.
+The saved production review still excludes the Automation SKU; this does not
+qualify an installed environment, carrier delivery or proof of delivery.
 
 ## Base runtime coverage
 

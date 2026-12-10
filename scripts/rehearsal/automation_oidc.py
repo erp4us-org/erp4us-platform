@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import ssl
 import subprocess
 import sys
@@ -24,6 +25,10 @@ ORIGIN = "https://127.0.0.1:9443"
 ISSUER = ORIGIN + "/realms/erp4us-preview"
 CALLBACK = "http://127.0.0.1:4200/auth/callback"
 CLIENT = "erp4us-workspace"
+DISPATCH_REALM = "erp4us-execution"
+DISPATCH_ISSUER = f"https://127.0.0.1:19443/realms/{DISPATCH_REALM}"
+DISPATCH_READER = "synthetic-automation-confirmer"
+DISPATCH_DENIED = "synthetic-automation-receiver"
 EXECUTION_ACTORS = {
     "AUTOMATION_COMPLETER_ACTOR": "synthetic-automation-run-completer",
     "AUTOMATION_DISPATCHER_ACTOR": "synthetic-automation-dispatcher",
@@ -39,19 +44,19 @@ SUBJECTS = (
 )
 
 
-def prepare(seed_identity, identity):
+def prepare(seed_identity, identity, *, realm="erp4us-preview", issuer=ISSUER, subjects=SUBJECTS):
     seed = json.loads((seed_identity / "identity-policy.json").read_text())
     policy_path = identity / "identity-policy.json"
     policy = json.loads(policy_path.read_text())
-    if policy["issuer"] != ISSUER or policy["audience"] != seed["audience"]:
-        raise RuntimeError("The Automation realm must use the qualified Preview issuer and owner audience")
+    if policy["issuer"] != issuer or policy["audience"] != seed["audience"]:
+        raise RuntimeError("The Automation realm must use its loopback issuer and owner audience")
 
-    realm_path = identity / "realm/erp4us-preview-realm.json"
+    realm_path = identity / "realm" / f"{realm}-realm.json"
     realm = json.loads(realm_path.read_text())
     credentials = {}
     realm["users"] = []
     policy["principals"] = {}
-    for name in SUBJECTS:
+    for name in subjects:
         principal = seed["principals"][name]
         subject = principal["actor_id"]
         if subject in policy["principals"]:
@@ -172,23 +177,26 @@ def observe_receipt_checkpoints(fixture, verify):
         fixture.main()
 
 
+def run_browser(ui, spec, env):
+    subprocess.run(
+        ["npm", "run", "test:e2e", "--", "--workers=1", "--trace=off", f"tests/platform-{spec}.spec.ts"],
+        cwd=ui, env=env, check=True, timeout=180,
+    )
+
+
 def workspace_reader(ui):
     def verify(selection, observation):
-        subprocess.run(
-            ["npm", "run", "test:e2e", "--", "--workers=1", "--trace=off",
-             "tests/platform-automation-receipt-status.spec.ts"],
-            cwd=ui, env=os.environ | {
-                "ERP4US_AUTOMATION_RECEIPT_CHECKPOINT": json.dumps({
-                    "selection": selection,
-                    "observation": observation,
-                }),
-            }, check=True, timeout=180,
-        )
+        run_browser(ui, "automation-receipt-status", os.environ | {
+            "ERP4US_AUTOMATION_RECEIPT_CHECKPOINT": json.dumps({
+                "selection": selection,
+                "observation": observation,
+            }),
+        })
 
     return verify
 
 
-def rehearse(identity, verify_receipt=None):
+def rehearse(identity, verify_receipt, evidence):
     # Only this pinned fixture's token provider changes. The owner calls,
     # persistence assertions and broker recovery checks stay in Backend.
     sys.path.insert(0, str(Path.cwd() / "tests/integration"))
@@ -212,20 +220,47 @@ def rehearse(identity, verify_receipt=None):
     fixture.token = token
     for origin in (fixture.INVENTORY, fixture.PROCUREMENT):
         fixture.wait_until_ready(origin)
-    if verify_receipt is None:
-        fixture.main()
-    else:
+
+    verify_dispatch = fixture.verify_dispatch
+    dispatches = []
+
+    def dispatch(plan, production, scope, timber, legacy, buyer):
+        verify_dispatch(plan, production, scope, timber, legacy, buyer)
+        order, line = plan["order_id"], plan["line_id"]
+        record = fixture.call(fixture.SALES, f"{fixture.ORDERS}/{order}/lines/{line}/dispatch",
+                              subject=DISPATCH_READER, scope=scope)
+        if (record["state"], record["order_id"], record["line_id"]) != ("shipped", order, line):
+            raise RuntimeError("Sales did not return the same saved dispatch after replay")
+        dispatches.append({
+            "tenant": scope[0], "organization": scope[1],
+            "foreignTenant": fixture.OTHER_TENANT, "foreignOrganization": timber[1],
+            "record": record,
+        })
+
+    with patch.object(fixture, "verify_dispatch", dispatch):
         observe_receipt_checkpoints(fixture, verify_receipt)
+    if len(dispatches) != 1:
+        raise RuntimeError("Expected one owner-verified saved Automation dispatch")
+    evidence.write_text(json.dumps(dispatches[0]))
     print("Automation receipt, production and dispatch proof passed with distinct Keycloak actors", flush=True)
+
+
+def review_dispatch(ui):
+    identity = Path(os.environ["ERP4US_IDENTITY_DIR"])
+    shutil.copyfile(identity / "demo-oidc.json", ui / "public/demo-oidc.json")
+    run_browser(ui, "automation-saved-dispatch", os.environ)
 
 
 if __name__ == "__main__":
     match sys.argv[1:]:
         case ["prepare", seed_identity, identity]:
             prepare(Path(seed_identity), Path(identity))
-        case ["rehearse", identity]:
-            rehearse(Path(identity))
-        case ["rehearse", identity, ui]:
-            rehearse(Path(identity), workspace_reader(Path(ui)))
+        case ["prepare-dispatch", seed_identity, identity]:
+            prepare(Path(seed_identity), Path(identity), realm=DISPATCH_REALM,
+                    issuer=DISPATCH_ISSUER, subjects=(DISPATCH_READER, DISPATCH_DENIED))
+        case ["rehearse", identity, ui, evidence]:
+            rehearse(Path(identity), workspace_reader(Path(ui)), Path(evidence))
+        case ["review-dispatch", ui]:
+            review_dispatch(Path(ui))
         case _:
-            raise SystemExit("Use prepare SEED_IDENTITY IDENTITY or rehearse IDENTITY [UI_CHECKOUT]")
+            raise SystemExit("Expected prepare, prepare-dispatch, rehearse or review-dispatch")

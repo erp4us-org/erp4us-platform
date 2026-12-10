@@ -18,9 +18,10 @@ from qualified_identity import select_qualified_identity, write_qualified_identi
 
 # Reviewed merge of erp4us #461.
 BACKEND = "15d8f1a6f2807fc3da84693fff93729c76da95ec"
-# Reviewed merge of erp4us-ui #193.
-WORKSPACE_RECEIPT_UI = "d56949a1f238ddf5719d06938152f9c5d43f4d7a"
+# Reviewed merge of erp4us-ui #197; covers both receipt and saved dispatch.
+WORKSPACE_UI = "4402f4703e3ef4d61cddd5aa49635e28ed3b5878"
 HERE = Path(__file__).resolve().parent
+DISPATCH_BROWSER = HERE / "compose.automation-dispatch-browser.yaml"
 V1 = (
     "compose.yaml", "compose.delivery.yaml", "compose.manufacturing.yaml",
     "compose.sales.yaml", "compose.sales-events.yaml", "compose.inventory.yaml",
@@ -75,8 +76,9 @@ def environments(work, backend):
 
 
 def prepare_workspace(work, env):
-    ui = checkout(work, "erp4us-ui", WORKSPACE_RECEIPT_UI)
-    shutil.copyfile(HERE / "automation-receipt-status.ts", ui / "tests/platform-automation-receipt-status.spec.ts")
+    ui = checkout(work, "erp4us-ui", WORKSPACE_UI)
+    for spec in ("automation-receipt-status", "automation-saved-dispatch"):
+        shutil.copyfile(HERE / f"{spec}.ts", ui / f"tests/platform-{spec}.spec.ts")
     (ui / "public/demo-oidc.json").write_text(json.dumps({
         "issuer": ISSUER,
         "clientId": CLIENT,
@@ -89,6 +91,8 @@ def prepare_workspace(work, env):
 def rehearse(work, backend, check_config):
     legacy, automation = environments(work, backend)
     identity = backend / ".erp4us-preview"
+    dispatch_identity = work / "dispatch-identity"
+    evidence = work / "saved-dispatch.json"
     adapter = str(HERE / "automation_oidc.py")
 
     def run(env, *command, timeout=30):
@@ -105,17 +109,26 @@ def rehearse(work, backend, check_config):
     run(legacy, "python3", "scripts/preview-identity.py", "prepare")
     run(legacy, "python3", adapter, "prepare", legacy["ERP4US_IDENTITY_DIR"], str(identity))
     oidc = automation | {"ERP4US_IDENTITY_DIR": str(identity)}
-    for env in (legacy, automation, oidc):
+    dispatch = oidc | {
+        "COMPOSE_FILE": f"{oidc['COMPOSE_FILE']}:{DISPATCH_BROWSER}",
+        "ERP4US_IDENTITY_DIR": str(dispatch_identity),
+        "ERP4US_EXECUTION_E2E": "1",
+        "ERP4US_PREVIEW_BUDGET_APPROVALS": "1",
+        "ERP4US_PREVIEW_PURCHASE_ISSUANCE": "1",
+        "ERP4US_PREVIEW_RECEIVING": "1",
+        "ERP4US_AUTOMATION_SAVED_DISPATCH": str(evidence),
+    }
+    run(dispatch, "python3", "scripts/preview-identity.py", "prepare-execution", str(dispatch_identity))
+    run(dispatch, "python3", adapter, "prepare-dispatch", legacy["ERP4US_IDENTITY_DIR"], str(dispatch_identity))
+    for env in (legacy, automation, oidc, dispatch):
         run(env, *COMPOSE, "config", "--quiet")
     if check_config:
         pin = select_qualified_identity(backend, automation)
-        print(f"Automation receiving, production and dispatch models resolve; qualified Keycloak: {pin['image']}")
+        print(f"Automation owner and browser models resolve; qualified Keycloak: {pin['image']}")
         return
 
     require_unused_project(backend, automation)
-    ports = (*PORTS.values(), "9443")
-    if WORKSPACE_RECEIPT_UI is not None:
-        ports += ("4200",)
+    ports = (*PORTS.values(), "9443", "4200", "19443", "14200")
     for port in ports:
         with socket.socket() as probe:
             probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -124,13 +137,10 @@ def rehearse(work, backend, check_config):
 
     override = work / "qualified-identity.yaml"
     write_qualified_identity_override(backend, oidc, override)
-    oidc["COMPOSE_FILE"] += f":{override}"
-    run(oidc, *COMPOSE, "config", "--quiet")
-    browser = ()
-    if WORKSPACE_RECEIPT_UI is not None:
-        browser = (str(prepare_workspace(work, oidc)),)
-    else:
-        print("Workspace receipt-status check inactive: no reviewed UI pin", flush=True)
+    for env in (oidc, dispatch):
+        env["COMPOSE_FILE"] += f":{override}"
+        run(env, *COMPOSE, "config", "--quiet")
+    ui = prepare_workspace(work, oidc)
 
     try:
         run(automation, *COMPOSE, "build", *LEGACY_APIS, "procurement", "delivery-init", timeout=1800)
@@ -158,18 +168,30 @@ def rehearse(work, backend, check_config):
             *LEGACY_APIS, timeout=120)
         run(oidc, *COMPOSE, "up", "--no-build", "--no-deps", "--force-recreate", "-d",
             "procurement", timeout=120)
-        run(oidc, "python3", adapter, "rehearse", str(identity), *browser,
-            timeout=960 if browser else 600)
+        run(oidc, "python3", adapter, "rehearse", str(identity), str(ui), str(evidence), timeout=960)
+
+        # Switch the loopback client and its two read APIs only after the
+        # pinned owner fixture has finished, preserving the saved Sales state.
+        run(dispatch, *COMPOSE, "up", "--no-build", "-d", "preview-identity", timeout=180)
+        run(dispatch, "python3", "scripts/preview-identity.py", "configure-execution",
+            str(dispatch_identity), timeout=120)
+        run(dispatch, *COMPOSE, "up", "--no-build", "--no-deps", "--force-recreate", "-d",
+            "master-data", "sales", timeout=120)
+        run(dispatch, "python3", adapter, "review-dispatch", str(ui), timeout=240)
     finally:
         try:
+            # Each model references only its own Keycloak volume after the mount override.
+            run(dispatch, *COMPOSE, "down", "--volumes", "--remove-orphans", timeout=180)
             run(oidc, *COMPOSE, "down", "--volumes", "--remove-orphans", timeout=180)
             remaining = subprocess.check_output(
                 ["docker", "volume", "ls", "--quiet", "--filter",
                  f"label=com.docker.compose.project={oidc['COMPOSE_PROJECT_NAME']}"],
                 env=oidc, text=True, timeout=30,
-            )
-            if remaining.strip():
-                raise RuntimeError("Disposable Automation project volumes were not removed")
+            ).split()
+            if remaining:
+                raise RuntimeError(
+                    f"Disposable Automation project volumes were not removed: {', '.join(remaining)}"
+                )
         finally:
             # Remove only images built and named for the checked-empty project.
             images = subprocess.check_output(
