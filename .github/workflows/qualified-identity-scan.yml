@@ -1,0 +1,41 @@
+name: Qualified Preview identity advisories
+
+on:
+  schedule:
+    - cron: '27 3 * * *'
+  workflow_dispatch:
+  pull_request:
+    branches: [migration/platform-snapshot, main]
+    paths:
+      - .github/workflows/qualified-identity-scan.yml
+      - scripts/rehearsal/qualified_identity.py
+      - scripts/rehearsal/scan_qualified_identity.py
+      - scripts/rehearsal/scenario-v1.json
+      - scripts/rehearsal/material_allocation.py
+      - scripts/rehearsal/novamotion_v2.py
+
+permissions:
+  contents: read
+  attestations: read
+
+concurrency:
+  group: qualified-identity-scan-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify provenance and scan the exact rehearsal image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TMPDIR: ${{ runner.temp }}
+        run: python3 -B scripts/rehearsal/scan_qualified_identity.py
+      - name: Alert on qualification failure
+        if: failure()
+        run: |
+          echo "::error::Preview identity qualification failed. Review the failing step and coordinate any applicable fix through the owner security process."
