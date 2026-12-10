@@ -192,4 +192,10 @@ test('real OIDC: buyer reads the scoped Automation receipt checkpoint', async ({
     }
   }
   expect(requestMethods).toEqual(['GET']);
+  console.log(
+    `Workspace verified ordered/received/open 4/${received}/${open} EA at receipt sequence ${sequence}` +
+      (sequence === 1
+        ? '; receiver, wrong tenant and wrong organization denied'
+        : ''),
+  );
 });

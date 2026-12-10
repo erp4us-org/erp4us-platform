@@ -315,9 +315,8 @@ through Inventory intent and posting, two stock movements (1 and 3 EA),
 Procurement's partial 1 received / 3 open and final 4 received / 0 open, and
 receipt event replay after restart. They check role, tenant, organization
 and line denials, unchanged free stock, and preservation of the legacy order
-and separate 12 EA quote draft. The v2 catalog/HTTPS bookmark step above
-stays on its own pins. This lane exercises v1 owner HTTP and real Keycloak
-without a Workspace or exact-v2 receipt client.
+and separate 12 EA quote draft. This lane exercises v1 owner HTTP and real
+Keycloak. The v2 catalog/HTTPS bookmark step above stays on its own pins.
 
 ```sh
 python3 -B scripts/rehearsal/automation_receiving.py --check-config
@@ -325,12 +324,13 @@ python3 -B scripts/rehearsal/automation_receiving.py --qualified-identity
 ```
 
 The second command requires an empty disposable Compose project on a local
-daemon, free loopback ports and anonymous access to the qualified image.
+daemon, free loopback ports (including Workspace on 4200), Node/npm for the
+existing Chromium harness, and anonymous access to the qualified image.
 Only that project enables the receipt build flag, two Inventory runtime
 opt-ins and scoped Procurement observer. The runner tears down its volumes.
 
 [Platform #161](https://github.com/erp4us-org/erp4us-platform/issues/161)
-prepares a Workspace check in that same project. At each observed lot the
+adds a Workspace check in that same project. At each observed lot the
 runner passes the actual scoped plan, batch, purchase order and line IDs to a
 fresh browser. The existing Automation proposal reader serves as the
 read-only buyer (`procurement.purchase-order.read`); the Inventory receiver
@@ -339,14 +339,13 @@ Keycloak, verifies the live Procurement response and displayed 4/1/3 and
 4/4/0 EA with their projection sequence and time, and checks receiver,
 wrong-tenant and wrong-organization denial.
 
-The browser check is dormant: `WORKSPACE_RECEIPT_UI` has no pin while
-[UI #193](https://github.com/erp4us-org/erp4us-ui/pull/193) is unaccepted.
-Once its reviewed merge is available, set that exact commit in
-`automation_receiving.py` and verify the Automation receiving step of the
-existing `material-allocation` job. That step writes the receipt opt-in only
-to the temporary loopback Workspace config; it preserves the same Backend
-and Keycloak pins and owner assertions. Resetting the UI pin to `None` returns
-the step to owner-only coverage. No installed HTTPS activation is qualified.
+The Automation receiving step of the existing `material-allocation` job
+pins the [reviewed UI #193 merge at `d56949a1`](https://github.com/erp4us-org/erp4us-ui/tree/d56949a1f238ddf5719d06938152f9c5d43f4d7a).
+It writes the receipt opt-in only to the temporary loopback Workspace config
+and retains the same Backend and Keycloak pins and owner assertions. The
+step logs the two verified browser checkpoints and the three denials.
+Resetting `WORKSPACE_RECEIPT_UI` to `None` in `automation_receiving.py`
+returns the step to owner-only coverage. No installed HTTPS activation is qualified.
 
 ## Base runtime coverage
 

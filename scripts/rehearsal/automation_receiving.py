@@ -17,8 +17,8 @@ from qualified_identity import select_qualified_identity, write_qualified_identi
 
 
 BACKEND = "d70033723395aaa11552145084db14ff435b21ec"
-# Activate only with the immutable, reviewed merge of erp4us-ui #193.
-WORKSPACE_RECEIPT_UI = None
+# Reviewed merge of erp4us-ui #193.
+WORKSPACE_RECEIPT_UI = "d56949a1f238ddf5719d06938152f9c5d43f4d7a"
 HERE = Path(__file__).resolve().parent
 V1 = (
     "compose.yaml", "compose.delivery.yaml", "compose.manufacturing.yaml",
