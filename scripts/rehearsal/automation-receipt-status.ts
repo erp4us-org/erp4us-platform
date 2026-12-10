@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { fillKeycloakLogin } from './support/preview-browser';
+import { openWorkspaceAccess } from './support/workspace-preferences';
 
 const origin = 'http://127.0.0.1:4200';
 const issuer = 'https://127.0.0.1:9443/realms/erp4us-preview';
@@ -23,7 +24,7 @@ type Checkpoint = {
   observation: { through_receipt_sequence: number; projected_at: string };
 };
 
-test.use({ ignoreHTTPSErrors: true }); // Disposable Keycloak certificate.
+test.use({ ignoreHTTPSErrors: true, actionTimeout: 10_000 }); // Disposable Keycloak certificate.
 
 async function openBookmark(page: Page, bookmark: string, actor: string) {
   const identity = process.env.ERP4US_IDENTITY_DIR;
@@ -37,9 +38,9 @@ async function openBookmark(page: Page, bookmark: string, actor: string) {
     'Sign in to open this issued purchase review.',
   );
   try {
-    await page.getByRole('link', { name: 'Local demo access' }).click();
+    await openWorkspaceAccess(page, { keyboard: true });
     const [session] = await Promise.all([
-      page.waitForResponse(`${origin}/v1/session`),
+      page.waitForResponse(`${origin}/v1/session`, { timeout: 20_000 }),
       fillKeycloakLogin(page, issuer, actor, passwords[actor]),
     ]);
     const bearer = await session.request().headerValue('authorization');
@@ -102,7 +103,7 @@ test('real OIDC: buyer reads the scoped Automation receipt checkpoint', async ({
   });
 
   const [issued, bearer] = await Promise.all([
-    page.waitForResponse(`${origin}${batchPath}`),
+    page.waitForResponse(`${origin}${batchPath}`, { timeout: 60_000 }),
     openBookmark(page, bookmark, buyer),
   ]);
   expect(issued.status()).toBe(200);
@@ -121,7 +122,7 @@ test('real OIDC: buyer reads the scoped Automation receipt checkpoint', async ({
   await expect(check).toBeVisible();
   expect(requestMethods).toEqual([]);
   const [receipt] = await Promise.all([
-    page.waitForResponse(`${origin}${receiptPath}`),
+    page.waitForResponse(`${origin}${receiptPath}`, { timeout: 10_000 }),
     check.press('Enter'),
   ]);
   expect(receipt.status()).toBe(200);
