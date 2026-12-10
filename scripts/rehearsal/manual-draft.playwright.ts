@@ -16,8 +16,11 @@ if (
 const identity = process.env.ERP4US_IDENTITY_DIR;
 if (!identity) throw new Error('Missing disposable Preview identity directory');
 
-export default defineConfig(config, {
+// A single config replaces the loopback webServer instead of appending to it.
+export default defineConfig({
+  ...config,
   use: {
+    ...config.use,
     baseURL: workspace.origin,
     ignoreHTTPSErrors: true, // Disposable local fixture certificate.
   },
