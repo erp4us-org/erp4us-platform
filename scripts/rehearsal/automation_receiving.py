@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""Rehearse the scoped Automation receipt path in a disposable Compose project."""
+
+import argparse
+from pathlib import Path
+import secrets
+import signal
+import socket
+import subprocess
+from tempfile import TemporaryDirectory
+
+from material_allocation import checkout, disposable_environment, require_unused_project
+from qualified_identity import select_qualified_identity, write_qualified_identity_override
+
+
+BACKEND = "d70033723395aaa11552145084db14ff435b21ec"
+HERE = Path(__file__).resolve().parent
+V1 = (
+    "compose.yaml", "compose.delivery.yaml", "compose.manufacturing.yaml",
+    "compose.sales.yaml", "compose.sales-events.yaml", "compose.inventory.yaml",
+    "compose.procurement.yaml", "compose.procurement-approvals.yaml",
+    "compose.preview-identity.yaml",
+)
+AUTOMATION = (
+    "tests/integration/compose.novamotion-v2.yaml",
+    "tests/integration/compose.automation-receipts.yaml",
+    str(HERE / "compose.automation-receiving.yaml"),
+)
+COMPOSE = ["docker", "compose"]
+LEGACY_APIS = ("master-data", "manufacturing", "sales", "inventory")
+PORTS = {
+    "ERP4US_PORT": "18180",
+    "ERP4US_MANUFACTURING_PORT": "18190",
+    "ERP4US_SALES_PORT": "18192",
+    "ERP4US_INVENTORY_PORT": "18193",
+    "ERP4US_PROCUREMENT_PORT": "18194",
+}
+
+
+def environments(work, backend):
+    env = disposable_environment(work)
+    if env["COMPOSE_PROJECT_NAME"] in {"erp4us", "erp4us-preview"}:
+        raise RuntimeError("Automation receiving requires a disposable Compose project")
+    env.update(PORTS)
+    env.update(
+        NO_PROXY="127.0.0.1",
+        no_proxy="127.0.0.1",
+        COMPOSE_ENV_FILES=env["ERP4US_ENV_FILE"],
+        ERP4US_TEST_ENV_FILE=env["ERP4US_ENV_FILE"],
+        ERP4US_TEST_IDENTITY_DIR=str(work / "seed-identity"),
+        ERP4US_TEST_NOVAMOTION_V2="1",
+        ERP4US_PROCUREMENT_BUDGET_POLICY_FILE=str(backend / "contracts/examples/procurement/budget-policy-v1.json"),
+        AUTOMATION_RECEIPT_NATS_CONFIG=str(work / "receipt-nats.conf"),
+        AUTOMATION_RECEIPT_PUBLISH_PASSWORD=secrets.token_hex(32),
+        AUTOMATION_RECEIPT_PULL_PASSWORD=secrets.token_hex(32),
+    )
+    env["ERP4US_IDENTITY_DIR"] = env["ERP4US_TEST_IDENTITY_DIR"]
+    legacy = env | {"COMPOSE_FILE": ":".join(V1)}
+    automation = env | {
+        "COMPOSE_FILE": ":".join((*V1, *AUTOMATION)),
+        "COMPOSE_PROFILES": "automation-receipts",
+    }
+    return legacy, automation
+
+
+def rehearse(work, backend, check_config):
+    legacy, automation = environments(work, backend)
+    identity = backend / ".erp4us-preview"
+    adapter = str(HERE / "automation_oidc.py")
+
+    def run(env, *command, timeout=30):
+        subprocess.run(command, cwd=backend, env=env, check=True, timeout=timeout)
+
+    run(legacy, "sh", "scripts/init-dev.sh")
+    run(automation, "python3", "tests/integration/automation_receipt_broker.py",
+        automation["AUTOMATION_RECEIPT_NATS_CONFIG"])
+    run(legacy, "python3", "tests/integration/identity_fixture.py")
+    run(legacy, "python3", "scripts/preview-identity.py", "prepare")
+    run(legacy, "python3", adapter, "prepare", legacy["ERP4US_IDENTITY_DIR"], str(identity))
+    oidc = automation | {"ERP4US_IDENTITY_DIR": str(identity)}
+    for env in (legacy, automation, oidc):
+        run(env, *COMPOSE, "config", "--quiet")
+    if check_config:
+        pin = select_qualified_identity(backend, automation)
+        print(f"Automation receiving Compose models resolve; qualified Keycloak: {pin['image']}")
+        return
+
+    require_unused_project(backend, automation)
+    for port in (*PORTS.values(), "9443"):
+        with socket.socket() as probe:
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            probe.bind(("127.0.0.1", int(port)))
+            probe.listen(1)
+
+    override = work / "qualified-identity.yaml"
+    write_qualified_identity_override(backend, oidc, override)
+    oidc["COMPOSE_FILE"] += f":{override}"
+    run(oidc, *COMPOSE, "config", "--quiet")
+
+    try:
+        run(automation, *COMPOSE, "build", *LEGACY_APIS, "procurement", "delivery-init", timeout=1800)
+        run(legacy, *COMPOSE, "up", "--no-build", "-d", *LEGACY_APIS, "procurement", "sales-relay",
+            "inventory-worker", "inventory-plan-relay", "procurement-worker", timeout=180)
+        for seed in ("manufacturing-seed", "master-data-seed", "master-data-catalog-seed", "inventory-seed"):
+            run(legacy, *COMPOSE, "run", "--rm", "-T", seed, timeout=120)
+        run(legacy, "python3", "tests/integration/novamotion_scenario.py", timeout=240)
+
+        # Stage the original catalog and saved quotes using the upstream seed
+        # issuer. Retain the legacy order, stock, volumes and worker state.
+        run(automation, *COMPOSE, "up", "--no-build", "--wait", "--wait-timeout", "45", "nats",
+            timeout=90)
+        run(automation, *COMPOSE, "up", "--no-build", "--no-deps", "-d", "procurement")
+        run(automation, *COMPOSE, "run", "--rm", "-T", "--no-deps", "-e",
+            "ERP4US_NOVAMOTION_PROFILE=v2", "master-data-catalog-seed", timeout=120)
+        run(automation, "python3", "tests/integration/novamotion_supplier_quotes.py", "--seed", timeout=180)
+
+        run(oidc, *COMPOSE, "up", "--no-build", "-d", "preview-identity", timeout=180)
+        run(oidc, "python3", "scripts/preview-identity.py", "configure", timeout=120)
+        # Inventory starts in legacy scope; the Backend fixture switches it
+        # and its worker to Automation at the existing checkpoints.
+        legacy_oidc = legacy | {"ERP4US_IDENTITY_DIR": str(identity)}
+        run(legacy_oidc, *COMPOSE, "up", "--no-build", "--no-deps", "--force-recreate", "-d",
+            *LEGACY_APIS, timeout=120)
+        run(oidc, *COMPOSE, "up", "--no-build", "--no-deps", "--force-recreate", "-d",
+            "procurement", timeout=120)
+        run(oidc, "python3", adapter, "rehearse", str(identity), timeout=600)
+    finally:
+        try:
+            run(oidc, *COMPOSE, "down", "--volumes", "--remove-orphans", timeout=180)
+        finally:
+            # Remove only images built and named for the checked-empty project.
+            images = subprocess.check_output(
+                ["docker", "image", "ls", "--filter", f"reference={oidc['COMPOSE_PROJECT_NAME']}-*",
+                 "--format", "{{.Repository}}:{{.Tag}}"], env=oidc, text=True, timeout=30,
+            ).splitlines()
+            if images:
+                run(oidc, "docker", "image", "rm", *images, timeout=60)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--check-config", action="store_true",
+                      help="validate the pinned Compose models without starting services")
+    mode.add_argument("--qualified-identity", action="store_true",
+                      help="run the live rehearsal with the qualified Keycloak digest")
+    args = parser.parse_args()
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
+    with TemporaryDirectory(prefix="erp4us-automation-receiving-") as directory:
+        work = Path(directory)
+        rehearse(work, checkout(work, "erp4us", BACKEND), args.check_config)
+
+
+if __name__ == "__main__":
+    main()
