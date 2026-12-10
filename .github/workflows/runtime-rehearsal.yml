@@ -95,7 +95,7 @@ jobs:
         with:
           node-version: '24.22.3'
           package-manager-cache: false
-      - name: Rehearse NovaMotion execution, quotes, saved offers and Workspace Article search with real OIDC
+      - name: Rehearse NovaMotion execution, saved Workspace outcomes, quotes and Article search with real OIDC
         run: >-
           python3 scripts/rehearsal/material_allocation.py --qualified-identity
           --supplier-quote --configured-units --saved-offers

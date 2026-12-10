@@ -32,9 +32,10 @@ CONFIGURED_UNITS_BACKEND = "8f5d836706a5e6142587720154f8870320a10c98"
 CONFIGURED_UNITS_UI = "86c368bac538f2bc5294ecbae3eda4c4b5de8cad"
 SAVED_OFFERS_BACKEND = "4a7eb325629614b10dfb9e29c8c8030b67da993a"
 SAVED_OFFERS_UI = "c4f841a433677f33aba4a400e8be2d37067f73e8"
-# Joined v1 reference: keep the v2 Automation and HTTPS bookmark pins separate.
+# Joined v1 reference: the UI execution walkthrough also verifies saved outcomes
+# from the Workspace goal. Keep the v2 Automation and HTTPS bookmark pins separate.
 ARTICLE_SEARCH_BACKEND = "f422b30763dc785df15c7b1b6f2d42b52d818b74"
-ARTICLE_SEARCH_UI = "c7c56cb6f9a7caa2477ae007134b506a5492741c"
+ARTICLE_SEARCH_UI = "93ee3a4b74d971ae57f6931130877ad705b9748a"
 EXECUTION_OVERLAY = "tests/integration/compose.execution-proof.yaml"
 PREVIEW_ISSUER = "https://127.0.0.1:9443/realms/erp4us-preview"
 SEED_SERVICES = ("manufacturing-seed", "master-data-seed", "inventory-seed")
@@ -94,7 +95,7 @@ def prepare_spec(ui, backend, supplier_quote, configured_units=False, saved_offe
         },
       }));
     await test.step('Release and complete three exact runs through distinct actors', walkthrough.manufacture);
-    await test.step('Ship all ten and reopen the committed posting', walkthrough.dispatch);"""
+    await test.step('Ship all ten and reopen the saved shipment from Workspace', walkthrough.dispatch);"""
     allocation_imports = "verifyMaterialAllocation"
     if article_search:
         allocation_imports += ", verifySavedPlanOwner"
