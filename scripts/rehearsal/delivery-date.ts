@@ -157,6 +157,29 @@ export async function readIssuedBatch(response: Response) {
   };
 }
 
+export async function reopenIssuedReservation(
+  page: Page,
+  { batch, orders }: Awaited<ReturnType<typeof readIssuedBatch>>,
+  reopen: () => Promise<void>,
+) {
+  await test.step('Finish the reservation owner reads before reviewing delivery dates', async () => {
+    const [issued, proposal] = await Promise.all([
+      waitFor(page, 'GET', orders, ''),
+      waitFor(page, 'GET', `/v1/procurement/proposals/by-plan/${batch.plan_id}`, ''),
+      reopen(),
+    ]);
+    expect(issued.status()).toBe(200);
+    expect(await issued.json()).toEqual(batch);
+    expect(proposal.status()).toBe(200);
+    expect(await proposal.json()).toMatchObject({
+      plan_id: batch.plan_id,
+      proposal_id: batch.proposal_id,
+      order_id: batch.order_id,
+      line_id: batch.line_id,
+    });
+  });
+}
+
 export async function verifyDeliveryDateReview(
   page: Page,
   issued: Locator,

@@ -187,7 +187,8 @@ test('real OIDC: saved offers in the classic browser and Registry', async ({ bro
 """
         shutil.copyfile(HERE / "saved-offers.ts", tests / "platform-saved-offers.ts")
     if article_search:
-        spec = "import { verifyArticleSearch } from './platform-article-search';\n" + spec
+        spec = ("import { verifyArticleSearch } from './platform-article-search';\n"
+                "import { reopenIssuedReservation } from './platform-delivery-date';\n" + spec)
         # Chromium cannot retrieve the first response body after the reload.
         insertions += [
             ("      expect(await response.json()).toMatchObject({\n        id: planId,",
@@ -212,9 +213,9 @@ test('real OIDC: saved offers in the classic browser and Registry', async ({ bro
              "        page.off('request', recordBatch);\n"
              "      }\n"
              "    });\n"
-             "    await page.getByRole('navigation', { name: 'Modules' })\n"
-             "      .getByRole('link', { name: 'Sales orders', exact: true }).click();\n"
-             "    await reopen();"),
+              "    await page.getByRole('navigation', { name: 'Modules' })\n"
+              "      .getByRole('link', { name: 'Sales orders', exact: true }).click();\n"
+              "    await reopenIssuedReservation(page, issuedBatch, reopen);"),
         ]
         spec += """
 test('real OIDC: deterministic Workspace Article search', async ({ page }) => {
