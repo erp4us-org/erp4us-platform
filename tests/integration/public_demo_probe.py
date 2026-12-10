@@ -36,6 +36,9 @@ class Fixture(BaseHTTPRequestHandler):
             return self.respond(200, PROOF.read_bytes()) if PROOF.exists() else self.respond(404)
         return self.respond(200, self.headers["Host"].encode())
 
+    def do_HEAD(self):
+        self.respond(200)
+
     def do_POST(self):
         if self.path != REGISTER:
             return self.respond(200)
@@ -145,6 +148,29 @@ def verify():
         client.close()
 
 
+def verify_demo_routes():
+    ready()
+    request(WORKSPACE, "/administration")
+    request(WORKSPACE, "/administration", "HEAD")
+    request(WORKSPACE, "/administration", "POST", status=405)
+    for path in ("/v1/admin/application-health", "/v1/admin/runtime"):
+        assert request(WORKSPACE, path) == WORKSPACE.encode()
+        for method in ("HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"):
+            request(WORKSPACE, path, method, status=405)
+        request(WORKSPACE, path + "/", status=404)
+    for path in ("/v1/admin/restart", "/v1/admin/diagnostic-logs", "/v1/admin/secrets",
+                 "/v1/admin/workspace-model-health", "/v2/admin/runtime", "/admin"):
+        request(WORKSPACE, path, status=404)
+        request(WORKSPACE, path, "POST", status=404)
+    for path in ("/v1/%61dmin/runtime", "/v1/admin//runtime"):
+        request(WORKSPACE, path, status=400)
+    request(IDENTITY, "/admin/", status=404)
+    request(IDENTITY, "/metrics", status=404)
+    request(WORKSPACE, "/v1/session")
+    request(WORKSPACE, "/v1/manufacturing/products")
+    assert request(WORKSPACE, ARTICLE) == RECORD * 2
+
+
 if __name__ == "__main__":
     mode = sys.argv[1]
     if mode == "verify":
@@ -155,5 +181,7 @@ if __name__ == "__main__":
                 {**JSON_HEADERS, "Transfer-Encoding": "chunked"}, status=413, chunked=True)
         assert request(WORKSPACE, ARTICLE) == RECORD * 2
         assert request(IDENTITY, f"{REALM}/.well-known/openid-configuration") == IDENTITY.encode()
+    elif mode == "verify-demo-routes":
+        verify_demo_routes()
     else:
         serve(mode == "identity")
