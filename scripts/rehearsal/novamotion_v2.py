@@ -8,9 +8,9 @@ from time import monotonic
 from uuid import UUID, uuid5
 
 
-# Exact main CI: Backend 48431454105; UI 48420589496 and 48420589651.
+# Exact main CI: Backend 48431454105; UI 48439597914 and 48439597962.
 BACKEND = "9b29b9c91b46829f8bb5290bfe1bcfa93af58235"
-UI = "963a155f5c9ea0eaeddd3d4a728c614fa3de15c9"
+UI = "c133415bd78e27c0b8ff948d1a72387585e32871"
 WORKSPACE_HTTPS_PORT = 14201
 WORKSPACE_ORIGIN = f"https://workspace.novamotion.localhost:{WORKSPACE_HTTPS_PORT}"
 LOGIN_ORIGIN = "https://login.novamotion.localhost:9443"
@@ -27,6 +27,7 @@ REFERENCE_PERMISSIONS = [
     "manufacturing.plan.read",
     "sales.order.draft.create",
     "sales.order.read",
+    "sales.order.confirm",
 ]
 PERMISSIONS = [
     "master-data.article.read",

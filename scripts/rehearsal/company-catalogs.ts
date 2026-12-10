@@ -603,7 +603,7 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
 
   if (run.reference) {
     const { prefix, manufacturing, sales } = run.reference;
-    await test.step('Author an Automation BOM and save the priced Sales draft', async () => {
+    await test.step('Author the Automation BOM and verify the priced Sales order lifecycle', async () => {
       const index = companies.findIndex(company => company.prefix === prefix);
       const company = companies[index];
       const other = companies.find(company => company.prefix === 'NM2-TIM');
@@ -657,7 +657,8 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
         sku: product.sku, revision, pieces: '3',
       });
       expect(requirements.status()).toBe(200);
-      expect(await requirements.json()).toMatchObject({
+      const originalRequirements = await requirements.json();
+      expect(originalRequirements).toMatchObject({
         materials: [{ sku: component.sku, name: component.name, pieces: '6', unit: 'EA' }],
       });
       // The authored BOM supplies requirements but never adds a priced Sales product.
@@ -691,7 +692,10 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
       const saved = await order.json();
       expect(saved).toMatchObject({
         id: draft.id, status: 'draft', revision: 1,
-        customer: { id: customer.id, code: customer.code, name: customer.name, profile: customer.profile },
+        customer: {
+          id: customer.id, revision: customer.revision, code: customer.code,
+          name: customer.name, profile: customer.profile,
+        },
         currency: 'EUR', total: '3870.00',
         line: {
           sku: product.sku, product_revision: revision, name: product.name,
@@ -709,6 +713,38 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
       expect((await call(orders, foreign, draft)).status()).toBe(403);
       expect((await call(orderDetail, foreign)).status()).toBe(403);
       expect(await read(orderDetail, company)).toEqual(saved);
+
+      const confirmationPath = `${orderDetail}/confirmation`;
+      const confirmation = { command_id: randomUUID(), expected_revision: 1 };
+      expect((await call(confirmationPath, foreign, confirmation)).status()).toBe(403);
+      const accepted = await call(confirmationPath, access, confirmation);
+      expect(accepted.status(), 'Sales confirmation of the Automation draft').toBe(200);
+      const confirmed = await accepted.json();
+      expect(confirmed).toEqual({
+        ...saved, revision: 2, status: 'confirmed',
+        confirmed_at: expect.any(String),
+        confirmation_event_id: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      });
+      const repeated = await call(confirmationPath, access, confirmation);
+      expect(repeated.status()).toBe(200);
+      expect(await repeated.json()).toEqual(confirmed);
+      expect((await call(confirmationPath, access, { ...confirmation, command_id: randomUUID() })).status())
+        .toBe(409);
+      expect(await read(orderDetail, company)).toEqual(confirmed);
+      expect(await read(orders, company)).toEqual({ items: [confirmed], next_after: null });
+      expect((await call(orderDetail, foreign)).status()).toBe(403);
+
+      const demand = {
+        sku: confirmed.line.sku, revision: confirmed.line.product_revision, pieces: confirmed.line.pieces,
+      };
+      const preview = `${manufacturing}/v1/manufacturing/requirements:preview`;
+      expect((await call(preview, foreign, demand)).status()).toBe(403);
+      const planned = await call(preview, access, demand);
+      expect(planned.status(), 'Manufacturing requirements for the confirmed Automation line').toBe(200);
+      expect(await planned.json()).toEqual(originalRequirements);
+      console.log(`NovaMotion v2 ${prefix}: confirmed ${product.sku}/${revision} × 3 at EUR 1290.00/EA; `
+        + `Manufacturing previews 6 EA of ${component.sku}. First downstream gap: the pinned Inventory `
+        + 'execution proof only accepts the legacy warehouse scope; no Automation reservation or saved material plan.');
     });
   }
 
