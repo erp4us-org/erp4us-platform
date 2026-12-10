@@ -139,6 +139,8 @@ def rehearse(identity):
         return access_token(context, subject, passwords[subject])
 
     fixture.token = token
+    for origin in (fixture.INVENTORY, fixture.PROCUREMENT):
+        fixture.wait_until_ready(origin)
     fixture.main()
     print("Automation receipt proof passed with separate Keycloak issuer and receiver actors", flush=True)
 

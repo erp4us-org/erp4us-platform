@@ -295,6 +295,40 @@ scope. The v2 rehearsal does not activate the internal exact path.
 [sales-bookmark-ui]: https://github.com/erp4us-org/erp4us-ui/pull/178
 [sales-bookmark-compatibility]: https://github.com/erp4us-org/erp4us-ui/actions/runs/48448035009/job/148817242838
 
+### Scoped Automation receiving over v1 with real OIDC
+
+The existing `material-allocation` job runs a separate disposable source
+rehearsal for [Platform #159](https://github.com/erp4us-org/erp4us-platform/issues/159).
+It uses [Backend #456 at `d7003372`](https://github.com/erp4us-org/erp4us/tree/d70033723395aaa11552145084db14ff435b21ec)
+and that revision's qualified Preview Keycloak digest. The
+[Backend CI](https://github.com/erp4us-org/erp4us/actions/runs/48518145517)
+proved the combined Automation flow with synthetic tokens. The Platform
+runner uses synthetic tokens to stage the legacy reference and catalog/quote
+fixtures, then recreates the APIs with only the local Keycloak issuer and
+JWKS. Its isolated realm maps the pinned fixture grants to distinct Keycloak
+subjects. The Automation owner commands use real TLS-verified Authorization
+Code + PKCE access tokens, including separate purchase issuance and receipt
+posting actors.
+
+The pinned Backend assertions follow the issued `NM2-AUT-00001` line
+through Inventory intent and posting, two stock movements (1 and 3 EA),
+Procurement's partial 1 received / 3 open and final 4 received / 0 open, and
+receipt event replay after restart. They check role, tenant, organization
+and line denials, unchanged free stock, and preservation of the legacy order
+and separate 12 EA quote draft. The v2 catalog/HTTPS bookmark step above
+stays on its own pins. This lane exercises v1 owner HTTP and real Keycloak
+without a Workspace or exact-v2 receipt client.
+
+```sh
+python3 -B scripts/rehearsal/automation_receiving.py --check-config
+python3 -B scripts/rehearsal/automation_receiving.py --qualified-identity
+```
+
+The second command requires an empty disposable Compose project on a local
+daemon, free loopback ports and anonymous access to the qualified image.
+Only that project enables the receipt build flag, two Inventory runtime
+opt-ins and scoped Procurement observer. The runner tears down its volumes.
+
 ## Base runtime coverage
 
 The runner builds seven local owner images from that checkout and runs the **Platform**
@@ -402,7 +436,7 @@ An input mismatch, failed pull, digest mismatch or wrong platform fails the job.
 
 | Lane | Identity path |
 | --- | --- |
-| `material-allocation` (joined v1 and v2/HTTPS) | Compose override removes the identity build and runs the digest with `pull_policy: never`. |
+| `material-allocation` (joined v1, v2/HTTPS and scoped Automation receiving) | Compose override removes the identity build and runs the digest with `pull_policy: never`. |
 | `reset-reseed`, `operator-entry` | Tag the exact image locally on the dedicated runner and start it with `--no-build --pull never` in a temporary copy of `demo-start.sh`. This preserves the byte-pinned Compose file list in ownership labels. Both verify the running image ID against the pulled digest. The owner build, configuration, seed, reset and browser assertions still run in their respective lanes. |
 | `rehearsal`, `exact-plan-grants`, `alpha-bundle`, Platform CI syntax, diagnostics and public-edge fixtures | No Keycloak/Maven build: synthetic identity data, broker- or registry-only checks, inactive services, or fixture images. |
 | Local source launcher, explicit source material allocation, optional `keycloak-theme` | Source evidence for the development recipe or theme inputs. The development recipe retains its checksum-verified Maven transport fallback. Backend `compose-oidc` still exercises changed identity source, and its independent advisory workflow builds and scans the development recipe. |
