@@ -207,23 +207,33 @@ def prepare_qualified_launcher(backend):
     return launcher
 
 
+def stage_qualified_launcher(backend, env, inventory):
+    launcher = prepare_qualified_launcher(backend)
+    image = pull_qualified_identity(backend, env)
+    identity_id = inventory.docker("image", "inspect", "--format", "{{.Id}}", image).strip()
+    # Keep the byte-pinned Compose files and their ownership labels unchanged.
+    service = compose_model(backend, env)["services"]["preview-identity"]
+    inventory.docker("image", "tag", identity_id, service["image"])
+    return launcher, identity_id
+
+
+def require_qualified_identity_running(inventory, identity_id):
+    actual_id = inventory.docker("container", "inspect", "--format", "{{.Image}}",
+                                 f"{PROJECT}-preview-identity-1").strip()
+    require(actual_id == identity_id, "Preview identity container did not use the qualified image")
+    print(f"Running Preview identity matches pulled image ID: {identity_id}", flush=True)
+
+
 def rehearse(backend, env):
     inventory = Inventory(backend, env)
     require_empty(inventory)
     services = compose_model(backend, env)["services"]
     mongo_image = services["mongo"]["image"]
-    launcher = prepare_qualified_launcher(backend)
-    image = pull_qualified_identity(backend, env)
-    identity_id = inventory.docker("image", "inspect", "--format", "{{.Id}}", image).strip()
-    # This tag is local to the dedicated hosted runner. Keep the pinned Compose model
-    # and check the actual container image ID after each startup.
-    inventory.docker("image", "tag", identity_id, services["preview-identity"]["image"])
+    launcher, identity_id = stage_qualified_launcher(backend, env, inventory)
     for cycle in (1, 2):
         start = time.monotonic()
         start_preview(backend, env, inventory, cold=cycle == 1, launcher=launcher)
-        actual_id = inventory.docker("container", "inspect", "--format", "{{.Image}}",
-                                     f"{PROJECT}-preview-identity-1").strip()
-        require(actual_id == identity_id, "Preview identity container did not use the qualified image")
+        require_qualified_identity_running(inventory, identity_id)
         smoke(backend, env)
         preflight(backend, PROJECT, "default")
         require_denied(backend, PROJECT + "-wrong", "select project")

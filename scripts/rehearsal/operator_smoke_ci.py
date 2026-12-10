@@ -21,7 +21,10 @@ from material_allocation import BACKEND, UI, checkout
 from operator_preflight import ORIGIN, check_running, container_stats, listeners, preflight, verify_browser_metadata
 from operator_resources import measure
 from reset_preflight import FILES, PROJECT, Inventory, clean_environment
-from reset_reseed_ci import CURL, ISSUER, require, require_empty, start_preview
+from reset_reseed_ci import (
+    CURL, ISSUER, require, require_empty, require_qualified_identity_running,
+    stage_qualified_launcher, start_preview,
+)
 
 
 SSH_PORT = 22222
@@ -267,11 +270,14 @@ def rehearse(work, ssh_directory, env):
     ssh_commands = prepare_ssh(ssh_directory, env)
     verify_ssh_fixture(work, env, ssh_commands)
     try:
+        with measure_phase("qualified-identity-pull", work, docker_root):
+            launcher, identity_id = stage_qualified_launcher(backend, env, inventory)
         with measure_phase("cold-launcher-build-and-seed", work, docker_root):
             # Keep BuildKit vertices in the private launcher stream so a
-            # source failure can be attributed without retrying the build.
+            # backend build failure can be attributed without retrying it.
             start_preview(backend, dict(env, BUILDKIT_PROGRESS="plain", COMPOSE_PROGRESS="plain"),
-                          inventory, cold=False, diagnose=True)
+                          inventory, cold=False, launcher=launcher, diagnose=True)
+        require_qualified_identity_running(inventory, identity_id)
         smoke_ui(work, backend, ui, env, docker_root, inventory, ssh_commands)
     finally:
         if (backend / ".erp4us-preview/compose.env").is_file():
