@@ -382,32 +382,51 @@ lane does not qualify published artifacts, production trust or OIDC sign-in.
 ## Preview identity source and artifact checks
 
 [Backend #279](https://github.com/erp4us-org/erp4us/pull/279) separates the
-development recipe from the publisher inputs. Hosted `material-allocation`
-and `reset-reseed` verify the publisher input blobs using the exact Backend
-checkout's `identity-image-pin.py`, then anonymously pull its qualified
-Linux amd64 digest from [the Backend publisher][keycloak-publisher]. Material
-allocation uses a Compose override to remove the identity build and run the
-digest with `pull_policy: never`. Reset/reseed gives the pulled image the
-pinned Compose service's local tag on its dedicated runner. A temporary copy
-of `demo-start.sh` starts identity without building or pulling, preserving the
-exact Compose file list in the container's ownership labels. Both cycles
-check the running identity image ID against the pulled digest's local image
-ID and run the byte-pinned ownership preflight and upstream reset command.
-An input mismatch, failed pull or wrong platform fails the job.
+development recipe from the publisher inputs. Hosted `material-allocation`,
+`reset-reseed` and `operator-entry` verify the publisher input blobs using
+their exact Backend checkout's `identity-image-pin.py`, then anonymously
+pull its qualified Linux amd64 digest from [the Backend publisher][keycloak-publisher].
+An input mismatch, failed pull, digest mismatch or wrong platform fails the job.
 
-`operator-entry` keeps the ordinary cold source launcher because it measures
-that operator journey, including build and seed. Local material allocation
-also defaults to the development recipe. This preserves source evidence for
-that recipe, including its bounded Maven transport fallback and checksum
-verification. Backend's separate provenance and scan gates still qualify the
-published bytes. The theme rehearsal still builds its own changed theme inputs.
-On launcher failure, operator entry reports the recognized failure stage and
-whether an HTTP 429 was observed in the last 32 KiB of output, using fixed
-labels. Raw output is discarded. An early build failure with HTTP 429 permits
-one retry within the original startup budget, only before public OIDC metadata
-exists and after verifying the fixture is still empty. The cold-start timing
-includes both attempts if retried. An observed status alone does not establish
-why the launcher exited.
+| Lane | Identity path |
+| --- | --- |
+| `material-allocation` (joined v1 and v2/HTTPS) | Compose override removes the identity build and runs the digest with `pull_policy: never`. |
+| `reset-reseed`, `operator-entry` | Tag the exact image locally on the dedicated runner and start it with `--no-build --pull never` in a temporary copy of `demo-start.sh`. This preserves the byte-pinned Compose file list in ownership labels. Both verify the running image ID against the pulled digest. The owner build, configuration, seed, reset and browser assertions still run in their respective lanes. |
+| `rehearsal`, `exact-plan-grants`, `alpha-bundle`, Platform CI syntax, diagnostics and public-edge fixtures | No Keycloak/Maven build: synthetic identity data, broker- or registry-only checks, inactive services, or fixture images. |
+| Local source launcher, explicit source material allocation, optional `keycloak-theme` | Source evidence for the development recipe or theme inputs. The development recipe retains its checksum-verified Maven transport fallback. Backend `compose-oidc` still exercises changed identity source, and its independent advisory workflow builds and scans the development recipe. |
+
+Operator entry reports the qualified image pull and verification separately
+from the cold owner build and seed so they can be compared with the
+[passing #151 source baseline](https://github.com/erp4us-org/erp4us-platform/actions/runs/48449232129/job/148820961802)
+(26:41 job duration). Compare both phases together for cold startup, and keep
+browser setup and total job time separate. On launcher failure, operator
+entry reports only recognized stages and whether HTTP 429 was observed in
+the last 32 KiB; the disposable launcher output is discarded.
+
+### Nightly advisories and candidate updates
+
+[Qualified Preview identity advisories](../../.github/workflows/qualified-identity-scan.yml)
+runs daily at 03:27 UTC on the default branch, on demand, and on PRs that
+change its inputs. To detect newly disclosed vulnerabilities without
+rebuilding unchanged bytes, it selects the same pins as the hosted lanes
+above, deduplicates matching pins, verifies the Backend publisher's
+attestation against the producer commit on `main`, and pulls the exact
+Linux amd64 digest. It runs the pinned Backend scanner with freshly downloaded
+advisory databases and the existing fixable HIGH/CRITICAL failure policy.
+The workflow uses read-only GitHub access for attestation verification and
+anonymous GHCR pulls. Check failed-run notifications in GitHub Actions;
+investigate infrastructure failures and handle findings via [SECURITY.md](../../SECURITY.md).
+
+The [owner requalification task](https://github.com/erp4us-org/erp4us/issues/444)
+tracks the post-publication step: reviewed identity source/dependency/base
+or builder pin updates (including applicable fixes) trigger the existing
+owner publisher, which verifies the Java/Maven builder and uses its scoped
+cache. A new digest requires matching source and platform, verified provenance,
+a current passing exact-image scan and real OIDC on that exact digest before
+reviewed adoption. Keep the prior pin and its source revision for rollback;
+rescan it before restoring it. Nightly failures do not update a pin or dispatch
+a build. This CI evidence is for synthetic Preview, separate from release,
+pull-only installation and public exposure acceptance.
 
 ## Build reuse and baseline
 
