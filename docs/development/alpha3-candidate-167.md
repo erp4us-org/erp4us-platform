@@ -62,11 +62,31 @@ references for review; they contain CI image tags and are not installer inputs.
 
 | Input | Exact next handoff |
 |---|---|
-| Workspace | [UI #206 / PR #207](https://github.com/erp4us-org/erp4us-ui/pull/207) is still source preparation as of Dec 10. After merge, the UI owner supplies the exact UI main SHA and package version; passing UI CI and pinned compatibility run/attempts including static runtime HTTPS/OIDC; candidate, runtime and scan artifact IDs/ZIP SHA-256s; and the successful protected [UI #81 publication](https://github.com/erp4us-org/erp4us-ui/issues/81) run/attempt with `publication.json`, evidence ZIP ID/SHA-256, immutable direct Linux amd64 `ghcr.io/erp4us-org/workspace-ui@sha256:…` and config digest. The compatibility Backend must be `4112be9042d7c22f4c669965d150d5b07f636cfd`. Match the published config revision, nginx/routing/health contract and digest-bound provenance, SBOM and scan against the receipt and anonymous registry readback. A PR artifact, dry run or Alpha.2 image cannot fill the role. |
-| Installed Automation | The [standard runtime build action](https://github.com/erp4us-org/erp4us/blob/4112be9042d7c22f4c669965d150d5b07f636cfd/.github/actions/runtime-image/action.yml) does not enable proof build arguments. The [separate CI build steps](https://github.com/erp4us-org/erp4us/blob/4112be9042d7c22f4c669965d150d5b07f636cfd/.github/workflows/ci.yml#L428-L464) build Inventory with `ERP4US_INVENTORY_RECEIVING_PROOF_BUILD=1` and `ERP4US_EXECUTION_PROOF_BUILD=1`, and Manufacturing and Sales with `ERP4US_EXECUTION_PROOF_BUILD=1`. Owners must provide reviewed digest-preserving Linux amd64 publication and exact-image qualification for those three capability-bearing roles, or evidence of equivalent installed capabilities in a compatible published set. Environment flags cannot add features to the standard binaries. Reuse unchanged role evidence; confirm Workspace compatibility with the final capability set. |
+| Workspace | [UI #209](https://github.com/erp4us-org/erp4us-ui/pull/209) merged the [reviewed promotion inputs](https://github.com/erp4us-org/erp4us-ui/blob/ac18ad52510d6c211b5920a1cd6a2a12dae40fed/runtime/promotion-review.json) for UI `f4d96a54b381d2876a61596b48c191b614f020cd` and the selected Backend. Protected [UI #81 publication](https://github.com/erp4us-org/erp4us-ui/issues/81) is pending. The first required ZIP expires **2026-12-12 21:44:23 UTC**. The expected pair below is a comparison target until the actual receipt and registry readback agree. |
+| Installed Automation | The [standard runtime build action](https://github.com/erp4us-org/erp4us/blob/4112be9042d7c22f4c669965d150d5b07f636cfd/.github/actions/runtime-image/action.yml) does not enable proof build arguments. The [separate CI build steps](https://github.com/erp4us-org/erp4us/blob/4112be9042d7c22f4c669965d150d5b07f636cfd/.github/workflows/ci.yml#L428-L464) build Inventory with `ERP4US_INVENTORY_RECEIVING_PROOF_BUILD=1` and `ERP4US_EXECUTION_PROOF_BUILD=1`, and Manufacturing and Sales with `ERP4US_EXECUTION_PROOF_BUILD=1`. Environment flags cannot add features to the standard binaries. [Backend #476](https://github.com/erp4us-org/erp4us/issues/476) owns the exact-image capability disposition and any targeted qualification; proof builds are source evidence only. Keep the standard pins and scope operator acceptance to the reviewed supported paths. |
 | Exact install model | Translate the pinned NovaMotion v2 seed and receipt, production and dispatch opt-ins into the reviewed pull-only model. Bind image-backed initializers, receipt/completion/dispatch relays and workers, per-role NATS subjects and ACLs, actor bindings, seed bytes/version, and owner-derived schema/API/event versions. Record fresh initialization and `upgrade_paths: []`. The base model and `owner_inputs` in the [evidence collector](../../scripts/restricted-alpha-evidence.py) cover the default v1 seed and metadata; use them as a starting point and derive the Automation additions from the exact owner inputs. |
 | Store disposition | The [Mongo and NATS rehearsal dispositions](restricted-development-alpha.md#store-risk-review) match the candidate pins and expire **2026-12-14 00:00 UTC**. The material difference is reachability from browser-facing/worker containers and the Automation broker model, including pre-authentication traffic and monitor reachability from peers. Reuse the digest-bound reports where fresh; get a scoped decision on those call paths, listeners, ACLs, no published store/monitor ports, and the named operator/remediation before signing. Stop before the approved expiry; refresh review and evidence as applicable before resume. An expired or materially mismatched review cannot be reused as approval. |
 | Private ingress and Demo | Agree on the two private browser-visible HTTPS origins and the free loopback bind (see below). Bind the [exact Demo principal and route/grant contract](https://github.com/erp4us-org/erp4us/blob/4112be9042d7c22f4c669965d150d5b07f636cfd/docs/development/alpha3-scoped-demo.md) to the final issuer, JWKS and verified subject. Confirm the actual Workspace login/role-switch behavior and signed edge route matrix, including classification, the non-binding Sales draft and only the permitted administration reads. The existing route fixture uses the Preview realm and an Article write; it is not the installed Demo configuration. Filtered logs and observation data are outside the base Demo contract. |
+
+### Workspace receipt comparison
+
+The expected direct Linux amd64 manifest is
+`sha256:8e68c9dc6962d3c4f8323eab2ad831d4233400f66e299f1a11ffd1a90a1e6d9b`;
+its config is
+`sha256:5550bde8ff4397277633e5cc0cab58efbd28183f28b2303ab462ba43985bf778`.
+The reviewed UI CI and pinned compatibility are `48654562055/1` and
+`48654562009/1`, with candidate `16460326980`, runtime `16458669089`
+and scan `16460750826` (original archive hashes in the promotion inputs).
+
+After publication, obtain the successful protected `main` run/attempt,
+publication evidence ZIP ID and GitHub SHA-256, and check `publication.json`
+and its hash-bound `preflight.json`. Match the selected UI and Backend
+revisions, producer attempts, artifact IDs/hashes and digest-bound
+provenance, SBOM and scan to the reviewed inputs. Independently read the
+direct digest from `ghcr.io/erp4us-org/workspace-ui` and verify the manifest
+and config bytes, linkage, platform, OCI revision and nginx routing/health
+contract. Only an actual matching receipt plus readback can fill Workspace
+and edge; the frozen #169 packet leaves both unresolved.
 
 ## Executable Demo route and assembly fixture
 
