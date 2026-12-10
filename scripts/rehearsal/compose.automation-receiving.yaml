@@ -1,0 +1,9 @@
+# Disposable source build; reuse the project Inventory image for both phases.
+services:
+  inventory:
+    image: ${COMPOSE_PROJECT_NAME:?Use a disposable project}-inventory
+    build:
+      args:
+        ERP4US_INVENTORY_RECEIVING_PROOF_BUILD: "1"
+  inventory-receipt-relay:
+    image: ${COMPOSE_PROJECT_NAME:?Use a disposable project}-inventory
