@@ -127,8 +127,8 @@ loopback OIDC and HTTPS identity Compose models without starting services. Use t
 
 The existing `material-allocation` job runs the scale command with
 `--company-reference` in its own disposable project after the v1 reference execution. The source pair is pinned
-in [`novamotion_v2.py`](novamotion_v2.py): [Backend #418 main CI][v2-backend-ci]
-and [UI #172][manual-bookmark-ui] with [main UI CI][partner-ui-ci] and
+in [`novamotion_v2.py`](novamotion_v2.py): [Backend #422 main CI][v2-backend-ci]
+and [UI #176][v2-ui] with [main UI CI][partner-ui-ci] and
 [main pinned backend compatibility][partner-ui-compatibility]. The local Master Data image supplies
 both the API and the catalog seed binary. The pinned Backend quote driver
 imports supplier bindings and previews, saves and reads the sample through
@@ -211,7 +211,7 @@ execution establish separate scopes. The sample does not cover bulk quotes,
 issued documents, stock or multi-company transaction history
 ([erp4us#152][owner-scale]).
 
-### Automation v2 reference: authored BOM and Sales admission
+### Automation v2 reference: authored BOM and priced customer order
 
 ```sh
 python3 scripts/rehearsal/material_allocation.py --qualified-identity --company-catalogs --company-reference
@@ -221,7 +221,7 @@ This opt-in extends the same v2 seed, replay and OIDC checks. It requires at
 least seven Articles (two in Automation) and two additional free loopback ports,
 18190 and 18192. It starts Manufacturing and Sales after the transition to
 Keycloak. The disposable `production` account receives BOM create, planning
-read and Sales draft create/read grants only in **NovaMotion Automation**.
+read and Sales draft create/read/confirm grants only in **NovaMotion Automation**.
 
 The test uses the seeded EA Article `NM2-AUT-00002` as output and the seeded EA
 Article `NM2-AUT-00001` as a component. The earlier Procurement read checks
@@ -234,20 +234,33 @@ verifies that three lifts require six actuators through
 `POST /v1/manufacturing/requirements:preview`. The same bearer has catalog
 access in Timber but is denied the reference commands there.
 
-The first order-to-delivery gap is the scoped **priced product** contract.
-Sales `POST /v1/sales/orders` resolves the customer through Master Data and
-requires the exact output SKU/revision and EUR price from Manufacturing's
-`GET /v1/manufacturing/products`. BOM authoring writes a recipe, not an entry
-in that list. The probe asserts that the list is empty, the draft returns
-`422`, and the draft ID returns `404` in Automation. Nothing is posted to stock.
+BOM authoring alone still leaves the Manufacturing product list empty: Sales
+rejects the unpriced line with `422` and a read of its order ID returns `404`.
+The runner then invokes Manufacturing's opt-in
+`seed-preview-automation-product` command in the existing Compose project. The
+owner registers `NM2-AUT-00002/A` from the saved BOM at EUR 1,290.00 per EA.
+Using the real OIDC bearer, Sales saves and reads back the same customer
+profile, quantity of 3 EA and EUR 3,870.00 total. The rehearsal replays the
+price command and draft request in the same store and checks the unchanged
+BOM, price and order; a changed command for the same order ID returns `409`.
 
-The v2 path therefore stops before creating an order: confirmation and
-reservation/shortage, purchase approval and issuance, partial and remaining
-receipt, production posting and delivery remain unverified in v2. The existing
-v1 reference still exercises these stages for its legacy organization,
-warehouse and ship-complete `NM-1000/A` line; its seed and execution gates do
-not make those records available in Automation. This rehearsal does not
-activate the internal exact-contract fixtures or change either pin.
+The test confirms revision 1 explicitly and checks the persisted revision-2
+receipt, confirmation event ID and unchanged commercial snapshot. An exact
+confirmation replay returns the same receipt, a different command conflicts,
+and the scoped list contains one order. Timber denies the price read, BOM
+operations, Sales create/read/confirm and requirements preview. The Sales
+proof uses real owner HTTP with the browser's Keycloak bearer. [UI #178][sales-bookmark-ui]
+is outside these checks because its [exact main compatibility run][sales-bookmark-compatibility]
+reported a failed job; the selected UI pin retains the manual purchase draft bookmark.
+
+Manufacturing previews six EA of the component using the confirmed line's
+SKU, revision and quantity. The first downstream gap is Inventory admitting
+that confirmation for reservation in Automation: the pinned
+[execution warehouse check][v2-inventory-scope] only accepts the legacy
+NovaMotion organization and warehouse. The preview is a calculation; it
+does not reserve stock, persist a material plan or establish event delivery.
+The existing v1 reference still exercises downstream stages in the legacy
+scope. The v2 rehearsal does not activate the internal exact path.
 
 [scale]: https://github.com/erp4us-org/erp4us-platform/issues/132
 [profile-pr]: https://github.com/erp4us-org/erp4us-platform/pull/133
@@ -261,11 +274,14 @@ activate the internal exact-contract fixtures or change either pin.
 [seed-v2-ui]: https://github.com/erp4us-org/erp4us-ui/pull/158
 [previous-scale]: https://github.com/erp4us-org/erp4us-platform/pull/137
 [scope-label]: https://github.com/erp4us-org/erp4us-ui/blob/3ab59827e028290dc971cafc67523889e771ad36/src/article-api.ts#L250-L255
-[v2-backend-ci]: https://github.com/erp4us-org/erp4us/actions/runs/48409812084
+[v2-backend-ci]: https://github.com/erp4us-org/erp4us/actions/runs/48431454105
+[v2-inventory-scope]: https://github.com/erp4us-org/erp4us/blob/9b29b9c91b46829f8bb5290bfe1bcfa93af58235/services/inventory/src/preview.rs#L48-L82
+[v2-ui]: https://github.com/erp4us-org/erp4us-ui/pull/176
 [manual-bookmark]: https://github.com/erp4us-org/erp4us-platform/issues/148
-[manual-bookmark-ui]: https://github.com/erp4us-org/erp4us-ui/pull/172
-[partner-ui-ci]: https://github.com/erp4us-org/erp4us-ui/actions/runs/48420589496
-[partner-ui-compatibility]: https://github.com/erp4us-org/erp4us-ui/actions/runs/48420589651
+[partner-ui-ci]: https://github.com/erp4us-org/erp4us-ui/actions/runs/48439597914
+[partner-ui-compatibility]: https://github.com/erp4us-org/erp4us-ui/actions/runs/48439597962
+[sales-bookmark-ui]: https://github.com/erp4us-org/erp4us-ui/pull/178
+[sales-bookmark-compatibility]: https://github.com/erp4us-org/erp4us-ui/actions/runs/48448035009/job/148817242838
 
 ## Base runtime coverage
 

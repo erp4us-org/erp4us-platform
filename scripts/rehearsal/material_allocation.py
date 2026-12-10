@@ -895,7 +895,7 @@ def main():
                         type=novamotion_v2.article_count, metavar="6..10000",
                         help="run the standalone v2 catalog and quote proof (default: 120 Articles)")
     parser.add_argument("--company-reference", action="store_true",
-                        help="also author one v2 BOM and verify the Sales priced-product boundary")
+                        help="also author one v2 BOM and verify the priced Sales order and requirements")
     args = parser.parse_args()
     if args.company_catalogs is not None and any((
         args.supplier_quote, args.configured_units, args.saved_offers, args.identity_transition_only,
