@@ -6,9 +6,11 @@ from hashlib import sha256
 from html.parser import HTMLParser
 from http.cookiejar import CookieJar
 import json
+import os
 from pathlib import Path
 import secrets
 import ssl
+import subprocess
 import sys
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
@@ -164,6 +166,22 @@ def observe_receipt_checkpoints(fixture, verify):
         fixture.main()
 
 
+def workspace_reader(ui):
+    def verify(selection, observation):
+        subprocess.run(
+            ["npm", "run", "test:e2e", "--", "--workers=1", "--trace=off",
+             "tests/platform-automation-receipt-status.spec.ts"],
+            cwd=ui, env=os.environ | {
+                "ERP4US_AUTOMATION_RECEIPT_CHECKPOINT": json.dumps({
+                    "selection": selection,
+                    "observation": observation,
+                }),
+            }, check=True, timeout=180,
+        )
+
+    return verify
+
+
 def rehearse(identity, verify_receipt=None):
     # Only this pinned fixture's token provider changes. The owner calls,
     # persistence assertions and broker recovery checks stay in Backend.
@@ -193,5 +211,7 @@ if __name__ == "__main__":
             prepare(Path(seed_identity), Path(identity))
         case ["rehearse", identity]:
             rehearse(Path(identity))
+        case ["rehearse", identity, ui]:
+            rehearse(Path(identity), workspace_reader(Path(ui)))
         case _:
-            raise SystemExit("Use prepare SEED_IDENTITY IDENTITY or rehearse IDENTITY")
+            raise SystemExit("Use prepare SEED_IDENTITY IDENTITY or rehearse IDENTITY [UI_CHECKOUT]")

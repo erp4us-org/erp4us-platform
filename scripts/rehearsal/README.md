@@ -329,6 +329,25 @@ daemon, free loopback ports and anonymous access to the qualified image.
 Only that project enables the receipt build flag, two Inventory runtime
 opt-ins and scoped Procurement observer. The runner tears down its volumes.
 
+[Platform #161](https://github.com/erp4us-org/erp4us-platform/issues/161)
+prepares a Workspace check in that same project. At each observed lot the
+runner passes the actual scoped plan, batch, purchase order and line IDs to a
+fresh browser. The existing Automation proposal reader serves as the
+read-only buyer (`procurement.purchase-order.read`); the Inventory receiver
+has no such grant. The browser test opens the saved purchase bookmark via
+Keycloak, verifies the live Procurement response and displayed 4/1/3 and
+4/4/0 EA with their projection sequence and time, and checks receiver,
+wrong-tenant and wrong-organization denial.
+
+The browser check is dormant: `WORKSPACE_RECEIPT_UI` has no pin while
+[UI #193](https://github.com/erp4us-org/erp4us-ui/pull/193) is unaccepted.
+Once its reviewed merge is available, set that exact commit in
+`automation_receiving.py` and verify the Automation receiving step of the
+existing `material-allocation` job. That step writes the receipt opt-in only
+to the temporary loopback Workspace config; it preserves the same Backend
+and Keycloak pins and owner assertions. Resetting the UI pin to `None` returns
+the step to owner-only coverage. No installed HTTPS activation is qualified.
+
 ## Base runtime coverage
 
 The runner builds seven local owner images from that checkout and runs the **Platform**
