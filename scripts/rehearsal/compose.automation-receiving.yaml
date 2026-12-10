@@ -1,9 +1,42 @@
-# Disposable source build; reuse the project Inventory image for both phases.
+# Reuse the project source images in legacy and Automation. Only the Backend
+# Automation overlays opt into the additional runtime operations.
+x-inventory: &inventory ${COMPOSE_PROJECT_NAME:?Use a disposable project}-inventory
+x-manufacturing: &manufacturing ${COMPOSE_PROJECT_NAME:?Use a disposable project}-manufacturing
+x-sales: &sales ${COMPOSE_PROJECT_NAME:?Use a disposable project}-sales
 services:
   inventory:
-    image: ${COMPOSE_PROJECT_NAME:?Use a disposable project}-inventory
+    image: *inventory
     build:
       args:
+        ERP4US_EXECUTION_PROOF_BUILD: "1"
         ERP4US_INVENTORY_RECEIVING_PROOF_BUILD: "1"
   inventory-receipt-relay:
-    image: ${COMPOSE_PROJECT_NAME:?Use a disposable project}-inventory
+    image: *inventory
+  inventory-production-init:
+    image: *inventory
+  inventory-production-worker:
+    image: *inventory
+  inventory-execution-init:
+    image: *inventory
+  inventory-dispatch-worker:
+    image: *inventory
+  inventory-dispatch-result-relay:
+    image: *inventory
+  manufacturing:
+    image: *manufacturing
+    build:
+      args:
+        ERP4US_EXECUTION_PROOF_BUILD: "1"
+  manufacturing-completion-relay:
+    image: *manufacturing
+  sales:
+    image: *sales
+    build:
+      args:
+        ERP4US_EXECUTION_PROOF_BUILD: "1"
+  sales-execution-init:
+    image: *sales
+  sales-dispatch-relay:
+    image: *sales
+  sales-dispatch-result-worker:
+    image: *sales
