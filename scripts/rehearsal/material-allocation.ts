@@ -32,10 +32,10 @@ function responseFor(page: Page, method: 'GET' | 'POST', path: string) {
 
 export async function verifySavedPlanOwner(
   page: Page,
-  opened: Response,
+  plan: { materials: { sku: string }[] },
+  reopenedPlan: unknown,
   reopened: Response,
 ) {
-  const plan = await opened.json();
   expect(plan).toMatchObject({
     sku: 'NM-1000',
     product_revision: 'A',
@@ -46,7 +46,7 @@ export async function verifySavedPlanOwner(
     .toEqual([
       expect.objectContaining({ requested: '20', reserved: '8', uncovered: '12' }),
     ]);
-  expect(await reopened.json()).toEqual(plan);
+  expect(reopenedPlan).toEqual(plan);
 
   const authorization = await reopened.request().headerValue('authorization');
   if (!authorization?.startsWith('Bearer '))

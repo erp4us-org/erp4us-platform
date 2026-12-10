@@ -182,12 +182,20 @@ test('real OIDC: saved offers in the classic browser and Registry', async ({ bro
         shutil.copyfile(HERE / "saved-offers.ts", tests / "platform-saved-offers.ts")
     if article_search:
         spec = "import { verifyArticleSearch } from './platform-article-search';\n" + spec
-        insertions.append((
-            "      await verifyPlan(reopened);",
-            "      await verifyPlan(reopened);\n"
-            "      await test.step('Verify the persisted legacy plan and both scope denials', () =>\n"
-            "        verifySavedPlanOwner(page, opened, reopened));",
-        ))
+        # Chromium cannot retrieve the first response body after the reload.
+        insertions += [
+            ("      expect(await response.json()).toMatchObject({\n        id: planId,",
+             "      const plan = await response.json();\n"
+             "      expect(plan).toMatchObject({\n        id: planId,"),
+            ("      ).toHaveText(['20 EA', '8 EA', '12 EA']);\n    };",
+             "      ).toHaveText(['20 EA', '8 EA', '12 EA']);\n      return plan;\n    };"),
+            ("      await verifyPlan(opened);",
+             "      const openedPlan = await verifyPlan(opened);"),
+            ("      await verifyPlan(reopened);",
+             "      const reopenedPlan = await verifyPlan(reopened);\n"
+             "      await test.step('Verify the persisted legacy plan and both scope denials', () =>\n"
+             "        verifySavedPlanOwner(page, openedPlan, reopenedPlan, reopened));"),
+        ]
         spec += """
 test('real OIDC: deterministic Workspace Article search', async ({ page }) => {
   test.setTimeout(120000);
