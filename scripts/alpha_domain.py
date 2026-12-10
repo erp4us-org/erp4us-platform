@@ -57,8 +57,23 @@ def configure_model(model, domain):
     model["volumes"]["domain-edge"] = {}
 
 
-def public_workspace_locations():
-    return r"""        location = /v1/articles:register {
+def public_workspace_locations(demo_route_fixture):
+    demo_locations = ""
+    if demo_route_fixture:
+        demo_locations = """        location = /administration {
+            if ($request_method !~ ^(GET|HEAD)$) { return 405; }
+            proxy_pass $ui;
+        }
+        location = /v1/admin/application-health {
+            if ($request_method != GET) { return 405; }
+            proxy_pass $ui;
+        }
+        location = /v1/admin/runtime {
+            if ($request_method != GET) { return 405; }
+            proxy_pass $ui;
+        }
+"""
+    return demo_locations + r"""        location = /v1/articles:register {
             if ($request_method != POST) { return 405; }
             if ($http_content_type !~* "^application/json([ ]*;|$)") { return 415; }
             if ($http_content_encoding != "") { return 415; }
@@ -79,8 +94,11 @@ def public_workspace_locations():
 """
 
 
-def edge_config(domain, *, public_synthetic=False):
+def edge_config(domain, *, public_synthetic=False, demo_route_fixture=False):
     workspace, identity = (origin.removeprefix("https://") for origin in origins(domain))
+    if demo_route_fixture and (not public_synthetic or
+                               not all(host.endswith(".test") for host in (workspace, identity))):
+        raise ValueError("the Demo route fixture requires two .test origins and the public edge model")
     public_limits = public_server = identity_methods = ""
     identity_login_path = f"location /realms/{REALM}/login-actions/"
     identity_assets = "proxy_pass $keycloak;"
@@ -133,7 +151,7 @@ def edge_config(domain, *, public_synthetic=False):
 """
         workspace_locations = (f"        proxy_set_header Host {workspace};\n"
                                "        set $ui http://workspace-ui:8080;\n"
-                               + public_workspace_locations())
+                               + public_workspace_locations(demo_route_fixture))
         identity_methods = "        if ($request_method !~ ^(GET|HEAD|POST|OPTIONS)$) { return 405; }\n"
         identity_login_path = f"location ~ ^/realms/{REALM}/login-actions/(authenticate|restart|required-action)$"
         identity_assets = "if ($request_method !~ ^(GET|HEAD)$) { return 405; } proxy_pass $keycloak;"

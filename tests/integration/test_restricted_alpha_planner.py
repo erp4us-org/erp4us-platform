@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 PLAN = runpy.run_path(str(ROOT / "scripts/plan-alpha-candidate.py"))
 RUNNER = runpy.run_path(str(ROOT / "scripts/rehearse-alpha-product.py"))
-from alpha_domain import DOMAIN_ALPHA, DOMAIN_PRIVATE, configure_identity, origins
+from alpha_domain import DOMAIN_ALPHA, DOMAIN_PRIVATE, configure_identity, edge_config, origins
 from alpha_product import alpha2_intake
 
 
@@ -218,6 +218,30 @@ class RestrictedAlphaPlanner(unittest.TestCase):
         self.assertEqual(client["redirectUris"], [workspace + "/auth/callback"])
         self.assertEqual(client["webOrigins"], [workspace])
         self.assertEqual(client["attributes"]["post.logout.redirect.uris"], workspace + "/local-access")
+
+    def test_demo_route_fixture_reuses_alpha2_pins_without_a_release_manifest(self):
+        assemble = runpy.run_path(str(ROOT / "scripts/assemble-alpha2-candidate.py"))["assemble"]
+        baseline = assemble()
+        fixture = assemble(demo_route_fixture=True)
+        self.assertEqual(set(fixture), {"compose.json", "inventory.json", "demo-oidc.json", "edge.conf"})
+        inventory = json.loads(fixture["inventory.json"])
+        self.assertEqual(inventory["profile"], "alpha3-demo-route-fixture")
+        self.assertEqual(inventory["platform_version"], "0.1.0-alpha.2")
+        self.assertEqual(inventory["components"], json.loads(baseline["inventory.json"])["components"])
+        config = json.loads(fixture["demo-oidc.json"])
+        self.assertEqual(config["workspaceOrigin"], "https://workspace.example.test")
+        self.assertEqual(config["issuer"], "https://identity.example.test/realms/erp4us-preview")
+        services = json.loads(fixture["compose.json"])["services"]
+        self.assertEqual([name for name, spec in services.items() if "ports" in spec], ["domain-edge"])
+        self.assertEqual(services["domain-edge"]["ports"][0]["host_ip"], "127.0.0.1")
+        self.assertTrue(all("build" not in spec for spec in services.values()))
+        self.assertEqual({spec["image"] for spec in services.values()},
+                         {pin["image"] for pin in inventory["components"].values()})
+        with self.assertRaisesRegex(ValueError, "requires two .test origins"):
+            edge_config(json.loads(baseline["inventory.json"])["origins"],
+                        public_synthetic=True, demo_route_fixture=True)
+        with self.assertRaisesRegex(ValueError, "public edge model"):
+            edge_config(inventory["origins"], demo_route_fixture=True)
 
     def test_exact_private_plan_rejects_candidate_substitution_before_evidence_loading(self):
         intake, _, stores = alpha2_intake()

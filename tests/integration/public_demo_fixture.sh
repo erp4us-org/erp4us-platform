@@ -62,3 +62,12 @@ test -z "$("${compose[@]}" ps --status running -q)"
 "${compose[@]}" "${start[@]}" "${services[@]}"
 "${compose[@]}" exec -T probe python /fixture/public_demo_probe.py retained
 echo 'Public edge fixture: TLS/Host, route denials, rate/body limits, retained writes passed.'
+
+python3 -B "$root/scripts/assemble-alpha2-candidate.py" \
+    --demo-route-fixture --out "$work/demo-packet"
+"${compose[@]}" stop domain-edge
+cp "$work/demo-packet/edge.conf" "$tls/nginx.conf"
+tar -C "$work" -cf - etc/erp4us/edge/nginx.conf | "${compose[@]}" run --rm --no-deps -T stage
+"${compose[@]}" "${start[@]}" domain-edge
+"${compose[@]}" exec -T probe python /fixture/public_demo_probe.py verify-demo-routes
+echo 'Opt-in Alpha.3 route fixture: allowed reads, admin denials and retained fixture data passed.'
