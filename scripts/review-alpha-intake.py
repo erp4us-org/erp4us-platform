@@ -10,6 +10,7 @@ import re
 import sys
 from zipfile import BadZipFile, ZipFile
 
+from alpha_domain import AUDIENCE, CLIENT, origins
 from alpha_product import BACKEND_ROLES, PRODUCT_ROLES, STATIC_INPUTS, STORE_ROLES
 
 
@@ -20,6 +21,8 @@ ALPHA3_INTAKE = INTAKE.with_name("alpha3-intake-169.json")
 STORE_REVIEW = INTAKE.with_name("restricted-development-alpha.json")
 IDENTITY = "preview-identity"
 WORKSPACE = "workspace-ui"
+SCOPED_DEMO_REALM = "erp4us-alpha3-demo"
+SCOPED_DEMO_PRINCIPAL = "contracts/examples/identity/alpha3-scoped-demo-principal.json"
 PACKAGES = {IDENTITY: "preview-keycloak", WORKSPACE: WORKSPACE}
 STATEMENTS = {
     "provenance.intoto.json": "https://slsa.dev/provenance/v1",
@@ -222,7 +225,53 @@ def verify(intake, evidence):
         check_workspace(intake, archive, configs[WORKSPACE])
 
 
-def alpha3_report(intake, evidence):
+def alpha3_operator_plan(profile, observed, stores, principal, parameters):
+    """Project the hashed base topology into an unsigned review record, never Compose."""
+    workspace_origin, identity_origin, port = parameters
+    workspace, identity = origins({"workspace": workspace_origin, "identity": identity_origin})
+    require(re.fullmatch(r"[1-9][0-9]{0,4}", port) and int(port) <= 65535, "edge loopback port")
+    issuer = f"{identity}/realms/{SCOPED_DEMO_REALM}"
+    services = profile["services"]
+    one_shots = {
+        dependency for spec in services.values()
+        for dependency, rule in spec.get("depends_on", {}).items()
+        if rule["condition"] == "service_completed_successfully"
+    }
+    image_pairs = {**observed, **{
+        role: {"image": store["image"], "config_digest": store["config_digest"]}
+        for role, store in stores.items()
+    }}
+    return {
+        "disposition": "unsigned-review-only",
+        "upgrade_paths": [],
+        "private_edge": {
+            "proposed_tcp_bind": f"127.0.0.1:{port}",
+            "container_port": 8443,
+            "workspace_upstream": "http://workspace-ui:8080",
+            "identity_upstream": "https://preview-identity:8443",
+            "pending_workspace_services": ["domain-edge", WORKSPACE],
+            "admin_reads": ["GET /v1/admin/application-health", "GET /v1/admin/runtime"],
+        },
+        "scoped_demo_oidc": {
+            "public_config": {"workspaceOrigin": workspace, "issuer": issuer, "clientId": CLIENT},
+            "audience": AUDIENCE,
+            "callback": f"{workspace}/auth/callback",
+            "post_logout": f"{workspace}/local-access",
+            "principals": {principal["actor_id"]: principal},
+        },
+        "base_services": {
+            name: {
+                **image_pairs[spec["image_role"]],
+                "base_command": spec.get("command"),
+                "one_shot": name in one_shots,
+            }
+            for name, spec in services.items() if spec["image_role"] != WORKSPACE
+        },
+        "base_store_review_applies_to_candidate": False,
+    }
+
+
+def alpha3_report(intake, evidence, operator_parameters=None):
     require(intake["disposition"] == "partial-review-only" and intake["platform"] == "linux/amd64"
             and intake["workspace"] is None and intake["upgrade_paths"] == [], "Alpha.3 partial intake")
     backend = intake["backend"]
@@ -271,11 +320,11 @@ def alpha3_report(intake, evidence):
         **intake["static_inputs"], **intake["automation_source_references"],
         "Cargo.lock": backend["lock_sha256"],
         "infrastructure/preview-identity-image.json": intake["identity"]["backend_pin_sha256"],
-        "contracts/examples/identity/alpha3-scoped-demo-principal.json":
-            intake["identity"]["demo_principal_sha256"],
     }.items():
         checked((evidence / "source" / path).read_bytes(), expected, path)
-    return {
+    principal = checked((evidence / "source" / SCOPED_DEMO_PRINCIPAL).read_bytes(),
+                        intake["identity"]["demo_principal_sha256"], SCOPED_DEMO_PRINCIPAL)
+    report = {
         "disposition": intake["disposition"],
         "observed_base_services": {
             name: observed[spec["image_role"]] for name, spec in profile["services"].items()
@@ -284,16 +333,25 @@ def alpha3_report(intake, evidence):
         "pending_workspace_services": ["domain-edge", WORKSPACE],
         "rehearsal_store_pins_not_approved_for_install": stores,
     }
+    if operator_parameters is not None:
+        report["operator_plan"] = alpha3_operator_plan(
+            profile, observed, stores, json.loads(principal), operator_parameters)
+    return report
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--evidence-dir", required=True, type=Path)
     parser.add_argument("--alpha3", action="store_true", help="review the partial #169 intake")
+    parser.add_argument("--operator-plan", nargs=3, metavar=("WORKSPACE_ORIGIN", "IDENTITY_ORIGIN", "PORT"),
+                        help="include unsigned private bindings; requires --alpha3")
     args = parser.parse_args()
+    if args.operator_plan and not args.alpha3:
+        parser.error("--operator-plan requires --alpha3")
     try:
         if args.alpha3:
-            report = alpha3_report(json.loads(ALPHA3_INTAKE.read_bytes()), args.evidence_dir)
+            report = alpha3_report(json.loads(ALPHA3_INTAKE.read_bytes()), args.evidence_dir,
+                                   args.operator_plan)
         else:
             intake = json.loads(INTAKE.read_bytes())
             services = bindings(intake, json.loads(PROFILE.read_bytes()))

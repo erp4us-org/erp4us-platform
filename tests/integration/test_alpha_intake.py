@@ -56,6 +56,54 @@ class PartialAlphaIntake(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Alpha.3 partial intake"):
             INTAKE_REPLAY["alpha3_report"](intake, ROOT)
 
+    def test_alpha3_plan_projects_standard_roles_without_making_a_bundle(self):
+        intake = json.loads(INTAKE_REPLAY["ALPHA3_INTAKE"].read_bytes())
+        observed = {
+            role: {"image": "example.test/" + role + "@" + pair["manifest"],
+                   "config_digest": pair["config"]}
+            for role, pair in intake["published"].items()
+        }
+        stores = json.loads(INTAKE_REPLAY["STORE_REVIEW"].read_bytes())["stores"]
+        principal = {"actor_id": "demo-subject", "platform_permissions": ["platform.health.read"]}
+        plan = INTAKE_REPLAY["alpha3_operator_plan"](
+            self.profile, observed, stores, principal, ["https://workspace.test", "https://auth.test", "18443"])
+        self.assertEqual(plan["disposition"], "unsigned-review-only")
+        self.assertEqual(plan["upgrade_paths"], [])
+        self.assertFalse(plan["base_store_review_applies_to_candidate"])
+        self.assertEqual(plan["private_edge"]["proposed_tcp_bind"], "127.0.0.1:18443")
+        self.assertEqual(plan["private_edge"]["pending_workspace_services"], ["domain-edge", "workspace-ui"])
+        self.assertEqual(plan["scoped_demo_oidc"]["public_config"], {
+            "workspaceOrigin": "https://workspace.test",
+            "issuer": "https://auth.test/realms/erp4us-alpha3-demo",
+            "clientId": "erp4us-workspace",
+        })
+        self.assertEqual(plan["scoped_demo_oidc"]["principals"], {"demo-subject": principal})
+        services = plan["base_services"]
+        self.assertEqual(services.keys(), self.profile["services"].keys() - {"workspace-ui"})
+        self.assertEqual(services["mongo"]["image"], stores["mongo"]["image"])
+        self.assertEqual(services["inventory-worker"]["config_digest"],
+                         intake["published"]["inventory"]["config"])
+        self.assertEqual(services["inventory-worker"]["base_command"], ["consume"])
+        self.assertFalse(services["inventory-worker"]["one_shot"])
+        self.assertTrue(services["inventory-seed"]["one_shot"])
+        self.assertTrue(services["procurement-consumer-init"]["one_shot"])
+        self.assertNotIn("environment", services["inventory-worker"])
+        document = json.dumps(plan).encode()
+        with self.assertRaisesRegex(ValueError, "review schema"):
+            PLANNER["read_review"](document, INTAKE_REPLAY["digest"](document),
+                                   ROOT, INTAKE_REPLAY["PRODUCT_ROLES"])
+
+    def test_alpha3_plan_rejects_invalid_private_bindings(self):
+        workspace, identity = "https://workspace.test", "https://auth.test"
+        for parameters, message in (
+            ([workspace, workspace, "18443"], "must be distinct"),
+            ([workspace, identity + ":18443", "18443"], "canonical HTTPS DNS origin"),
+            ([workspace, identity, "0.0.0.0:18443"], "edge loopback port"),
+            ([workspace, identity, "65536"], "edge loopback port"),
+        ):
+            with self.subTest(parameters=parameters), self.assertRaisesRegex(ValueError, message):
+                INTAKE_REPLAY["alpha3_operator_plan"](self.profile, {}, {}, {}, parameters)
+
     def test_fixed_version_finding_blocks_intake(self):
         report = {"Results": [{"Vulnerabilities": [{"FixedVersion": ""}]}]}
         INTAKE_REPLAY["check_scan"](report)
