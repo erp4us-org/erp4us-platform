@@ -50,11 +50,11 @@ class PartialAlphaIntake(unittest.TestCase):
                 PLANNER["read_review"](document, INTAKE_REPLAY["digest"](document),
                                        ROOT, INTAKE_REPLAY["PRODUCT_ROLES"])
 
-    def test_alpha3_partial_report_rejects_a_workspace_fallback(self):
+    def test_alpha3_rejects_a_workspace_for_a_different_backend(self):
         intake = json.loads(INTAKE_REPLAY["ALPHA3_INTAKE"].read_bytes())
         intake["workspace"] = self.intake["workspace"]
-        with self.assertRaisesRegex(ValueError, "Alpha.3 partial intake"):
-            INTAKE_REPLAY["alpha3_report"](intake, ROOT)
+        with self.assertRaisesRegex(ValueError, "Workspace Backend revision"):
+            INTAKE_REPLAY["check_alpha3_workspace"](intake, ROOT, self.profile)
 
     def test_alpha3_plan_projects_standard_roles_without_making_a_bundle(self):
         intake = json.loads(INTAKE_REPLAY["ALPHA3_INTAKE"].read_bytes())
@@ -71,7 +71,7 @@ class PartialAlphaIntake(unittest.TestCase):
         self.assertEqual(plan["upgrade_paths"], [])
         self.assertFalse(plan["base_store_review_applies_to_candidate"])
         self.assertEqual(plan["private_edge"]["proposed_tcp_bind"], "127.0.0.1:18443")
-        self.assertEqual(plan["private_edge"]["pending_workspace_services"], ["domain-edge", "workspace-ui"])
+        self.assertEqual(plan["private_edge"]["image_binding"], observed["workspace-ui"])
         self.assertEqual(plan["scoped_demo_oidc"]["public_config"], {
             "workspaceOrigin": "https://workspace.test",
             "issuer": "https://auth.test/realms/erp4us-alpha3-demo",
@@ -79,7 +79,8 @@ class PartialAlphaIntake(unittest.TestCase):
         })
         self.assertEqual(plan["scoped_demo_oidc"]["principals"], {"demo-subject": principal})
         services = plan["base_services"]
-        self.assertEqual(services.keys(), self.profile["services"].keys() - {"workspace-ui"})
+        self.assertEqual(services.keys(), self.profile["services"].keys())
+        self.assertEqual(services["workspace-ui"]["image"], plan["private_edge"]["image_binding"]["image"])
         self.assertEqual(services["mongo"]["image"], stores["mongo"]["image"])
         self.assertEqual(services["inventory-worker"]["config_digest"],
                          intake["published"]["inventory"]["config"])
