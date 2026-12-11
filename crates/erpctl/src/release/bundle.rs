@@ -83,6 +83,7 @@ enum BundleProfile {
     RestrictedDevelopmentAlpha,
     DomainAlphaRehearsal,
     DomainAlphaPrivate,
+    Alpha3RestrictedPrivate,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -101,6 +102,15 @@ pub(super) fn read_binding<'de, D: Deserializer<'de>>(
 impl Binding {
     pub(super) fn validate(&self, manifest: &Manifest) -> Result<(), ReleaseError> {
         let version = &manifest.platform_version;
+        let alpha_version = if self.profile == Some(BundleProfile::Alpha3RestrictedPrivate) {
+            version.pre.as_str() == "alpha.3-rc.1" && version.build.is_empty()
+        } else {
+            version
+                .pre
+                .as_str()
+                .strip_prefix("alpha.")
+                .is_some_and(|number| number.parse::<u64>().is_ok_and(|number| number > 0))
+        };
         if !matches!(self.schema_version, 1 | 2) {
             return Err(ReleaseError::UnsupportedSchema);
         }
@@ -111,11 +121,7 @@ impl Binding {
         }
         if manifest.channel != Channel::Nightly
             || (version.major, version.minor, version.patch) != (0, 1, 0)
-            || !version
-                .pre
-                .as_str()
-                .strip_prefix("alpha.")
-                .is_some_and(|number| number.parse::<u64>().is_ok_and(|number| number > 0))
+            || !alpha_version
             || manifest.compatible_architectures != [Architecture::Amd64]
             || !manifest.upgrade_paths.is_empty()
             || self.minimum_free_bytes == 0

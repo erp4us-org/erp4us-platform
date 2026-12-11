@@ -260,11 +260,11 @@ http {{
 """.encode()
 
 
-def configure_identity(realm, policy, domain):
+def configure_identity(realm, policy, domain, *, realm_name=REALM):
     workspace, identity = origins(domain)
-    issuer = f"{identity}/realms/{REALM}"
+    issuer = f"{identity}/realms/{realm_name}"
     if (realm["realm"], policy["issuer"], policy["audience"]) != (
-            REALM, "https://127.0.0.1:9443/realms/erp4us-preview", AUDIENCE):
+            realm_name, f"https://127.0.0.1:9443/realms/{realm_name}", AUDIENCE):
         raise ValueError("unexpected synthetic identity policy")
     client, = realm["clients"]
     if (client["clientId"] != CLIENT or client["publicClient"] is not True
