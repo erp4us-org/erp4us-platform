@@ -19,6 +19,11 @@ DEFAULT_ARTICLES = 120
 MAX_ARTICLES = 10_000
 CUSTOMERS = 500
 SUPPLIERS = 250
+DEVELOPMENT_PROFILES = {
+    # Total Articles, customers, suppliers across the six owner organizations.
+    "quick": (48, 24, 24),
+    "rich": (10_000, 300, 150),
+}
 QUOTES_PER_COMPANY = 4
 REFERENCE_COMPANY = "NM2-AUT"
 MANUAL_DRAFT_COMPANY = "NM2-TRD"
@@ -44,12 +49,12 @@ def article_count(value):
     return total
 
 
-def seed_command(compose, total):
+def seed_command(compose, total, customers=CUSTOMERS, suppliers=SUPPLIERS):
     return [*compose, "run", "--rm", "-T", "--no-deps",
             "-e", "ERP4US_NOVAMOTION_PROFILE=v2",
             "-e", f"ERP4US_NOVAMOTION_ARTICLES={total}",
-            "-e", f"ERP4US_NOVAMOTION_CUSTOMERS={CUSTOMERS}",
-            "-e", f"ERP4US_NOVAMOTION_SUPPLIERS={SUPPLIERS}",
+            "-e", f"ERP4US_NOVAMOTION_CUSTOMERS={customers}",
+            "-e", f"ERP4US_NOVAMOTION_SUPPLIERS={suppliers}",
             "master-data-catalog-seed"]
 
 
