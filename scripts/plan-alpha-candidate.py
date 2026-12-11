@@ -320,8 +320,10 @@ def product_images(components, versions):
     return images
 
 
-def alpha3_plan(decision, evidence, erpctl, minimum_free_bytes, platform_sha, *, propose, now):
-    intake, store_review, components = alpha3.frozen_inputs()
+def alpha3_plan(decision, evidence, erpctl, minimum_free_bytes, platform_sha, *,
+                propose, now, version=alpha3.RC1):
+    intake, store_review, components = alpha3.frozen_inputs(version)
+    corrected = version == alpha3.RC2
     alpha3.validate_decision(decision, store_review)
     require(matches(r"[0-9a-f]{40}", platform_sha), "Alpha.3 Platform revision")
     expires = datetime.fromisoformat(decision["expires_at"])
@@ -331,7 +333,7 @@ def alpha3_plan(decision, evidence, erpctl, minimum_free_bytes, platform_sha, *,
     require(decision["decision"] == ("review-only" if propose else "approved-private")
             and (not propose or decision["candidate_sha256"] is None), "Alpha.3 review disposition")
     domain = decision["origins"]
-    edge = edge_config(domain, restricted=True)
+    edge = edge_config(domain, restricted=True, multi_company=corrected)
     compose = alpha3.compose_model(intake, domain, decision["edge_port"])
     services = [{"service": name, "image_role": service.pop("image_role")}
                 for name, service in sorted(compose["services"].items())]
@@ -345,8 +347,15 @@ def alpha3_plan(decision, evidence, erpctl, minimum_free_bytes, platform_sha, *,
         repository, digest = component["image"].split("@")
         images.append({"service": role, "service_version": versions[role],
                        "repository": repository, "digest": digest})
-    for name, pin in {**intake["static_inputs"],
-                      alpha3.PRINCIPAL: intake["identity"]["demo_principal_sha256"]}.items():
+    staged = dict(intake["static_inputs"])
+    if corrected:
+        staged.update(alpha3.SEED["source_sha256"])
+        pin = intake["published"]["preview-identity"]
+        require(check_platform_manifest(evidence, pin["manifest"]) == pin["config"],
+                "Alpha.3 qualified Keycloak config")
+    else:
+        staged[alpha3.PRINCIPAL] = intake["identity"]["demo_principal_sha256"]
+    for name, pin in staged.items():
         require(digest_file(evidence / "source" / name) == pin, "Alpha.3 static input hash")
     for role, risk in store_review["stores"].items():
         require(check_platform_manifest(evidence, risk["image"].split("@")[1]) == risk["config_digest"],
@@ -354,7 +363,7 @@ def alpha3_plan(decision, evidence, erpctl, minimum_free_bytes, platform_sha, *,
         store_scan(evidence / f"{role}.json", risk, registry_document(evidence, risk["config_digest"]))
 
     identity = alpha3.identity_binding(intake, domain)
-    rehearsal = json_bytes({
+    rehearsal = {
         "profile": ALPHA3_PRIVATE, "origins": domain, "edge_port": decision["edge_port"],
         "edge_sha256": alpha3.sha256(edge), "identity": identity, "seed": alpha3.SEED,
         "components": components, "static_inputs": intake["static_inputs"],
@@ -364,7 +373,10 @@ def alpha3_plan(decision, evidence, erpctl, minimum_free_bytes, platform_sha, *,
         "sdk_revision": intake["backend"]["sdk_revision"], "owner_source_sha256": metadata["source_sha256"],
         "store_evidence_sha256": intake["rehearsal_store_review_sha256"],
         "disabled_capabilities": ["receipt-proof", "production-proof", "dispatch-proof", "receipt-projection"],
-    })
+    }
+    if corrected:
+        rehearsal["identity_qualification"] = intake["identity"]["qualification"]
+    rehearsal = json_bytes(rehearsal)
     inventory = {
         "profile": ALPHA3_PRIVATE, "reviewed_at": store_review["reviewed_at"],
         "stores": {role: {**{key: risk[key] for key in ("image", "scan_sha256", "remediation")},
@@ -384,7 +396,9 @@ def alpha3_plan(decision, evidence, erpctl, minimum_free_bytes, platform_sha, *,
         "created_at": decision["created_at"], "demo_dataset_version": "2.0.0",
         "min_erpctl_version": "0.1.0", "database_schemas": metadata["database_schemas"],
         "protocol_versions": metadata["protocol_versions"],
-        "release_notes": "Restricted private Alpha.3 candidate, synthetic scoped reads and non-binding Sales draft; clean install only.",
+        "release_notes": ("Restricted private Alpha.3 candidate, six-company scoped reads, read-only Administration "
+                          "and Automation-only non-binding Sales draft; clean install only." if corrected else
+                          "Restricted private Alpha.3 candidate, synthetic scoped reads and non-binding Sales draft; clean install only."),
     }, manifest_inputs)
     # The reviewed digest is independent of the approval document that refers to it.
     proposal = json_bytes({
@@ -394,6 +408,8 @@ def alpha3_plan(decision, evidence, erpctl, minimum_free_bytes, platform_sha, *,
     })
     files.update({"edge.conf": edge, "rehearsal.json": rehearsal, "proposal.json": proposal,
                   "demo-oidc.json": json_bytes(identity["public_config"])})
+    if corrected:
+        files[alpha3.CORRECTED_PRINCIPAL] = alpha3.corrected_principal(intake)
     if propose:
         return files
     require(decision["candidate_sha256"] == alpha3.sha256(proposal), "Alpha.3 approved proposal digest")
@@ -760,6 +776,8 @@ def main():
     parser.add_argument("--backend-qualification", type=Path)
     parser.add_argument("--workspace-receipt", type=Path)
     parser.add_argument("--platform-sha", help="reviewed Platform revision for the frozen Alpha.3 candidate")
+    parser.add_argument("--candidate-version", choices=(alpha3.RC1, alpha3.RC2),
+                        help="exact Alpha.3 candidate version (defaults to RC.1)")
     parser.add_argument("--release", type=Path, help="release metadata for the selected rehearsal")
     parser.add_argument("--propose-domain-review", action="store_true",
                         help="render a review and its topology without producing a signable manifest")
@@ -777,6 +795,7 @@ def main():
         require(bool(args.profile and not is_alpha3) == (args.release is not None),
                 "--release is specific to a rehearsal profile")
         require(is_alpha3 == (args.platform_sha is not None), "--platform-sha is required only for Alpha.3")
+        require(is_alpha3 or args.candidate_version is None, "--candidate-version requires Alpha.3")
         require(not args.propose_domain_review or args.profile in (*DOMAIN_PROFILES, ALPHA3_PRIVATE),
                 "--propose-domain-review requires a domain profile")
         require(not args.exact_alpha2 or args.profile == DOMAIN_PRIVATE,
@@ -795,7 +814,8 @@ def main():
                     "Alpha.3 decision SHA-256")
             documents = alpha3_plan(json.loads(review, object_pairs_hook=unique_object), args.evidence_dir,
                                     args.erpctl, args.minimum_free_bytes, args.platform_sha,
-                                    propose=args.propose_domain_review, now=datetime.now(timezone.utc))
+                                    propose=args.propose_domain_review, now=datetime.now(timezone.utc),
+                                    version=args.candidate_version or alpha3.RC1)
         elif args.profile:
             release = json.loads(read_document(args.release), object_pairs_hook=unique_object)
             documents = restricted_plan(review, args.review_sha256, args.evidence_dir,

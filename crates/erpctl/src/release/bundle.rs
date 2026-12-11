@@ -103,7 +103,8 @@ impl Binding {
     pub(super) fn validate(&self, manifest: &Manifest) -> Result<(), ReleaseError> {
         let version = &manifest.platform_version;
         let alpha_version = if self.profile == Some(BundleProfile::Alpha3RestrictedPrivate) {
-            version.pre.as_str() == "alpha.3-rc.1" && version.build.is_empty()
+            matches!(version.pre.as_str(), "alpha.3-rc.1" | "alpha.3-rc.2")
+                && version.build.is_empty()
         } else {
             version
                 .pre

@@ -11,6 +11,12 @@ from alpha_product import PRODUCT_ROLES, STORE_ROLES
 
 ALPHA = Path(__file__).resolve().parents[1] / "infrastructure/alpha"
 PRINCIPAL = "contracts/examples/identity/alpha3-scoped-demo-principal.json"
+RC1 = "0.1.0-alpha.3-rc.1"
+RC2 = "0.1.0-alpha.3-rc.2"
+FROZEN_INTAKE = ALPHA / "alpha3-intake-169.json"
+CORRECTED_INTAKE = ALPHA / "alpha3-intake-195.json"
+CORRECTED_PRINCIPAL = "multi-company-demo-principal.json"
+QUALIFIED_PIN = "qualified-keycloak-pin.json"
 SCOPE = "scoped-reads-read-only-admin-sales-draft"
 BOM_AUTHOR = "60ce9553-ef7c-4c96-b7e8-5499755409fc"
 TENANT = "ddcae139-c1e8-47d2-8b48-349cb6f30ce5"
@@ -43,8 +49,16 @@ def pinned_document(name, pin):
     return json.loads(data)
 
 
-def frozen_inputs():
-    intake = json.loads((ALPHA / "alpha3-intake-169.json").read_bytes())
+def frozen_inputs(version=RC1):
+    intake = json.loads(FROZEN_INTAKE.read_bytes())
+    if version == RC2:
+        corrected = json.loads(CORRECTED_INTAKE.read_bytes())
+        intake["platform_version"] = corrected["platform_version"]
+        intake["published"]["preview-identity"] = corrected["preview_identity"]
+        intake["identity"].update(demo_principal_sha256=corrected["demo_principal_sha256"],
+                                  qualification=corrected["identity_qualification"])
+    if intake["platform_version"] != version:
+        raise ValueError("unknown Alpha.3 candidate revision")
     store_review = pinned_document("restricted-development-alpha.json",
                                    intake["rehearsal_store_review_sha256"])
     stores = store_review["stores"]
@@ -59,6 +73,13 @@ def frozen_inputs():
     components.update({role: {key: store[key] for key in ("image", "config_digest")}
                        for role, store in stores.items()})
     return intake, store_review, components
+
+
+def corrected_principal(intake):
+    data = (ALPHA / CORRECTED_PRINCIPAL).read_bytes()
+    if sha256(data) != intake["identity"]["demo_principal_sha256"]:
+        raise ValueError("Alpha.3 Demo principal hash mismatch")
+    return data
 
 
 def compose_model(intake, domain, port):

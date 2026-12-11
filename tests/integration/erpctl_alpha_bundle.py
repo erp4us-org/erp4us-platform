@@ -243,7 +243,7 @@ def restricted_development_checks(work, cli, profile="restricted-development-alp
     print(f"Signed {profile}: opt-in, expiry, digest and store-port checks passed")
 
 
-def alpha3_checks(work, cli):
+def alpha3_checks(work, cli, *, corrected=False):
     import runpy
 
     sys.path.insert(0, str(ROOT / "scripts"))
@@ -252,7 +252,8 @@ def alpha3_checks(work, cli):
 
     planner = runpy.run_path(str(ROOT / "scripts/plan-alpha-candidate.py"))
     plan = planner["alpha3_plan"]
-    _, store_review, components = alpha3.frozen_inputs()
+    version = alpha3.RC2 if corrected else alpha3.RC1
+    intake, store_review, components = alpha3.frozen_inputs(version)
     refs = {role: entry["image"] for role, entry in components.items()}
     fixture = Fixture(work, cli, {**refs, "store": refs["mongo"], "api": refs["workspace-ui"]}, [])
     review = {
@@ -266,8 +267,11 @@ def alpha3_checks(work, cli):
             "reachability": "Synthetic decision for a digest-pinned store",
         } for role, store in store_review["stores"].items()},
     }
-    intake, _, _ = alpha3.frozen_inputs()
-    staged_hashes = {**intake["static_inputs"], alpha3.PRINCIPAL: intake["identity"]["demo_principal_sha256"]}
+    staged_hashes = dict(intake["static_inputs"])
+    if corrected:
+        staged_hashes.update(alpha3.SEED["source_sha256"])
+    else:
+        staged_hashes[alpha3.PRINCIPAL] = intake["identity"]["demo_principal_sha256"]
     config_ids = {entry["image"].split("@")[1]: entry["config_digest"] for entry in components.values()}
     real_digest = plan.__globals__["digest_file"]
 
@@ -280,7 +284,8 @@ def alpha3_checks(work, cli):
             "check_platform_manifest": lambda _directory, ref: config_ids[ref],
             "store_scan": lambda *_: None, "registry_document": lambda *_: {},
         }):
-            return plan(decision, work, cli, 64 * 1024 * 1024, "1" * 40, propose=propose, now=now)
+            return plan(decision, work, cli, 64 * 1024 * 1024, "1" * 40,
+                        propose=propose, now=now, version=version)
 
     def reject(decision, **kwargs):
         try:
@@ -291,6 +296,17 @@ def alpha3_checks(work, cli):
 
     draft = render(review, propose=True)
     assert "manifest.json" not in draft
+    if corrected:
+        original, _, frozen = alpha3.frozen_inputs()
+        assert {k for k in refs if components[k] != frozen[k]} == {"preview-identity"}
+        principal = json.loads(draft[alpha3.CORRECTED_PRINCIPAL])
+        assert len(principal["grants"]) == 6
+        assert [grant["organization_id"] for grant in principal["grants"]
+                if "sales.order.draft.create" in grant["permissions"]] == [alpha3.ORGANIZATION]
+        assert principal["platform_permissions"] == ["platform.health.read", "platform.runtime.read"]
+        assert original["identity"]["demo_principal_sha256"] != alpha3.sha256(draft[alpha3.CORRECTED_PRINCIPAL])
+    else:
+        assert alpha3.CORRECTED_PRINCIPAL not in draft
     model = json.loads(draft["compose.json"])
     services = model["services"]
     assert {name: service["ports"] for name, service in services.items() if "ports" in service} == {
@@ -319,6 +335,10 @@ def alpha3_checks(work, cli):
             raise AssertionError("unapproved candidate was rendered as a manifest")
     finished = render(approval, propose=False)
     assert json.loads(finished["manifest.json"])["upgrade_paths"] == []
+    assert json.loads(finished["manifest.json"])["platform_version"] == version
+    fixture.manifest.write_bytes(finished["manifest.json"])
+    subprocess.run((cli, "release", "validate", fixture.manifest, "--channel", "nightly"),
+                   check=True, stdout=subprocess.DEVNULL, timeout=20)
 
     def verify(files, *, option=f"--{ALPHA3_PRIVATE}", accepted=False):
         for name, data in files.items():
@@ -363,7 +383,10 @@ def alpha3_checks(work, cli):
     verify(finished, option="--domain-alpha-private")
     for name in ("edge.conf", "rehearsal.json", "access-review.json", "proposal.json", "compose.json"):
         verify({**finished, name: b"substituted"})
-    print("Signed Alpha.3 fixture: frozen render, approved proposal, Compose syntax and substitution denials passed")
+    if corrected:
+        verify({**finished, alpha3.CORRECTED_PRINCIPAL: b"substituted"})
+        return
+    print("Signed Alpha.3 RC.1 fixture: render, approved proposal, Compose syntax and substitution denials passed")
 
     runner = load_product_runner()
     runtime = Mock()
@@ -1684,6 +1707,10 @@ if __name__ == "__main__":
                 work = Path(directory) / name
                 work.mkdir()
                 check(work, args.erpctl.resolve())
+            corrected = Path(directory) / "alpha3-rc2"
+            corrected.mkdir()
+            alpha3_checks(corrected, args.erpctl.resolve(), corrected=True)
+            print("Signed Alpha.3 RC.2 fixture: corrected pins, scoped principal, Compose syntax and substitution denials passed")
             for profile in ("domain-alpha-rehearsal", "domain-alpha-private"):
                 domain = Path(directory) / profile
                 domain.mkdir()
