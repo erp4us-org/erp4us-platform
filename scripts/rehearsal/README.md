@@ -21,8 +21,9 @@ inventory and the runner together when changing a pin or the exercised scope.
 
 The existing `rehearsal` job covers the
 [joined catalog filter](https://github.com/erp4us-org/erp4us-platform/pull/178),
-[Article assignment with historical readback](https://github.com/erp4us-org/erp4us-platform/pull/180)
-and [exact numeric and boolean facets](https://github.com/erp4us-org/erp4us-platform/issues/187):
+[Article assignment with historical readback](https://github.com/erp4us-org/erp4us-platform/pull/180),
+[exact numeric and boolean facets](https://github.com/erp4us-org/erp4us-platform/issues/187),
+and [reusable class authoring](https://github.com/erp4us-org/erp4us-platform/issues/189):
 
 ```sh
 python3 -B scripts/rehearsal/classified_catalog.py
@@ -35,8 +36,8 @@ The live runner removes its containers and volumes on exit.
 
 The [development source pins](classified_catalog.py) use
 [Backend #492](https://github.com/erp4us-org/erp4us/pull/492) at `7269a058bfb1c5b594832034c6e101782b6b02d4`
-and [Workspace #226](https://github.com/erp4us-org/erp4us-ui/pull/226) at
-`3042b8db41d23f7cc596d598bbf1645ecd648d19`. The Workspace's pinned Article
+and [Workspace #228](https://github.com/erp4us-org/erp4us-ui/pull/228) at
+`dc737912ee055d4a371c11346b4478b9efd272bb`. The Workspace's pinned Article
 owner lane uses the same Backend.
 Two passes of the existing v1 Article and classification seeds run against
 the same isolated Master Data store. The owner fixture verifies the
@@ -80,16 +81,30 @@ finds the corrected fastener through the same typed conjunction. Master Data
 rejects an incompatible unit and nominal values outside the inclusive bounds
 without appending a revision. The steward also uses the supported Workspace
 review and apply flow to publish and reopen a reusable bounded decimal
-definition. Class revision composition comes from the seed's owner API:
-Workspace #226 does not provide that authoring screen. The bounded
-definitions constrain assignment authoring; the catalog filters are exact
-equalities.
+definition. The bounded definitions constrain assignment authoring; the
+catalog filters are exact equalities.
+
+From the signed-in, scoped Article classes catalog, the steward opens the
+composer and selects existing bounded integer and decimal definitions. The
+test checks the reviewed payload and absence of owner writes until explicit
+publication, then opens the exact revision 1. A separate synthetic Article
+is assigned to that revision through the owner API using the same real
+steward session. From the exact class page the steward composes revision 2:
+the integer becomes optional and the optional decimal is replaced with a
+required boolean. Scope, payload, immutable history and continued pinning to
+revision 1 are checked. The steward cannot publish in a foreign tenant or
+organization. Direct authoring links across sign-in are separate acceptance
+work tracked by [Workspace #229](https://github.com/erp4us-org/erp4us-ui/issues/229)
+and [#230](https://github.com/erp4us-org/erp4us-ui/pull/230).
 
 After restarting Master Data with the same store, the reader signs in at the
 original assignment bookmark, sees its original class and values, then
 reopens the saved typed revision. The reader has no edit control, and the
-owner denies the reader's next-revision write and wrong-scope reads. This
-source rehearsal uses a loopback Workspace development server, real Keycloak
+owner denies the reader's next-revision write and wrong-scope reads. The
+reader also verifies both authored class revisions and follows the exact
+revision 1 link from the independent Article's persisted assignment. The
+reader has no successor control and cannot publish revision 3. This source
+rehearsal uses a loopback Workspace development server, real Keycloak
 and the Master Data owner. It does not establish stock or price facts or
 acceptance of installed Alpha.3 artifacts.
 

@@ -52,7 +52,7 @@ async function ownerRequest(
   authorization: string,
   path: string,
   scope = novaMotion,
-  command?: Assignment | AttributeDefinition,
+  command?: Assignment | AttributeDefinition | ClassDefinition,
   headers: Record<string, string> = booleanTypes,
 ) {
   return page.evaluate(
@@ -107,6 +107,7 @@ interface SeedReceipt {
   articles: CatalogArticle[];
   motor_class_id: string;
   motors: CatalogArticle[];
+  authoring_article_id: string;
 }
 
 function rehearsalFixture() {
@@ -356,6 +357,11 @@ interface AttributeDefinition {
   };
 }
 
+interface ClassDefinition {
+  name: string;
+  attributes: { attribute_id: string; required: boolean }[];
+}
+
 const mass = '9007199254740993.000001';
 const neighbor = '9007199254740993.000002';
 
@@ -578,7 +584,7 @@ async function checkNominalValues(page: Page) {
   ]);
 }
 
-function observeAssignment(page: Page, method: 'PUT' | 'GET', path: string) {
+function observeOwner(page: Page, method: 'PUT' | 'GET', path: string) {
   return page.waitForResponse(
     (response) =>
       response.request().method() === method &&
@@ -647,7 +653,7 @@ test('real OIDC: a scoped steward reviews and appends exactly one typed assignme
   expect((await ownerRequest(page, authorization, exact)).status).toBe(404);
 
   const [saved] = await Promise.all([
-    observeAssignment(page, 'PUT', exact),
+    observeOwner(page, 'PUT', exact),
     page.getByRole('button', { name: 'Apply assignment' }).click(),
   ]);
   expect(saved.status()).toBe(201);
@@ -663,7 +669,7 @@ test('real OIDC: a scoped steward reviews and appends exactly one typed assignme
   });
   await expect(link).toHaveAttribute('href', bookmark);
   const [read] = await Promise.all([
-    observeAssignment(page, 'GET', exact),
+    observeOwner(page, 'GET', exact),
     link.click(),
   ]);
   expect(read.status()).toBe(200);
@@ -864,6 +870,339 @@ test('real OIDC: the scoped steward reviews, publishes and reopens inclusive dec
     ).toBe(403);
 });
 
+const classes = '/products/classifications';
+const ownerClasses = '/v1/classification/classes';
+
+function classAuthoringFixture(seed: SeedReceipt) {
+  const count = { id: seed.count_id, name: 'Nominal count' };
+  const weight = { id: seed.mass_id, name: 'Nominal mass' };
+  const inspection = { id: seed.inspected_id, name: 'Inspection passed' };
+  const original: ClassDefinition = {
+    name: 'NovaMotion composed motor class',
+    attributes: [
+      { attribute_id: count.id, required: true },
+      { attribute_id: weight.id, required: false },
+    ],
+  };
+  const successor: ClassDefinition = {
+    name: 'NovaMotion composed motor inspection class',
+    attributes: [
+      { attribute_id: count.id, required: false },
+      { attribute_id: inspection.id, required: true },
+    ],
+  };
+  const article = `/products/${seed.authoring_article_id}?${scopeQuery()}`;
+  const current = `/v1/articles/${seed.authoring_article_id}/classification`;
+  const assignment = (classId: string): Assignment => ({
+    class_id: classId,
+    class_revision: 1,
+    values: [
+      { attribute_id: count.id, nominal: { type: 'integer', value: 0 } },
+      {
+        attribute_id: weight.id,
+        nominal: { type: 'decimal', value: mass, unit: 'G' },
+      },
+    ],
+  });
+  return {
+    count,
+    weight,
+    inspection,
+    original,
+    successor,
+    article,
+    current,
+    assignment,
+  };
+}
+
+async function addReusableDefinition(
+  page: Page,
+  definition: { id: string; name: string },
+) {
+  await page.getByLabel('Exact term').fill(definition.name);
+  const [lookup] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.request().method() === 'GET' &&
+        new URL(response.url()).pathname ===
+          '/v1/classification/attributes/resolve',
+      { timeout: 10_000 },
+    ),
+    page
+      .getByRole('button', { name: 'Find definitions', exact: true })
+      .press('Enter'),
+  ]);
+  expect(lookup.status()).toBe(200);
+  const query = new URL(lookup.url()).searchParams;
+  expect(query.get('locale')).toBe('en');
+  expect(query.get('term')).toBe(definition.name);
+  for (const [header, expected] of Object.entries({
+    ...novaMotion,
+    ...numericRange,
+    ...booleanTypes,
+  }))
+    expect(await lookup.request().headerValue(header), header).toBe(expected);
+  expect(await lookup.json()).toEqual({
+    outcome: 'unique',
+    matches: [{ id: definition.id, revision: 1, label: definition.name }],
+  });
+  await page
+    .getByRole('button', {
+      name: `Add definition: ${definition.name} (${definition.id})`,
+      exact: true,
+    })
+    .click();
+  const required = page.getByRole('checkbox', {
+    name: `Required: ${definition.name}`,
+    exact: true,
+  });
+  await expect(required).toBeVisible();
+  await expect(required).not.toBeChecked();
+  return required;
+}
+
+test('real OIDC: the steward publishes a class and its successor only after review', async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const { seed, identity } = rehearsalFixture();
+  const {
+    count,
+    weight,
+    inspection,
+    original,
+    successor,
+    current,
+    assignment,
+  } = classAuthoringFixture(seed);
+  const writes: string[] = [];
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (
+      url.origin === origin &&
+      url.pathname.startsWith('/v1/') &&
+      ['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method())
+    )
+      writes.push(url.pathname);
+  });
+  const catalog = `${classes}?${scopeQuery()}`;
+  const authorization = await login(page, identity, 'catalog-steward', catalog);
+  await page
+    .getByLabel('Company and organization')
+    .selectOption({ label: 'NovaMotion' });
+  await expect(page).toHaveURL(`${origin}${catalog}`);
+  const compose = page.getByRole('link', {
+    name: 'Compose an Article class',
+    exact: true,
+  });
+  await compose.click();
+  await expect(
+    page.getByRole('heading', { name: 'Find reusable definitions' }),
+  ).toBeVisible();
+  expect(writes).toEqual([]);
+
+  const review = page.getByRole('region', { name: 'Review class revision' });
+  const checkReview = async (proposal: ClassDefinition) => {
+    await page.getByLabel('Canonical name').fill(proposal.name);
+    await page
+      .getByRole('button', { name: 'Review class revision', exact: true })
+      .click();
+    await expect(review).toBeVisible();
+    expect(JSON.parse(await review.locator('pre').innerText())).toEqual(
+      proposal,
+    );
+    await expect(review).toContainText('NovaMotion');
+  };
+  const publish = async (path: string, proposal: ClassDefinition) => {
+    expect(await ownerRequest(page, authorization, path)).toEqual({
+      status: 404,
+      body: null,
+    });
+    const [saved] = await Promise.all([
+      observeOwner(page, 'PUT', path),
+      review
+        .getByRole('button', { name: 'Publish class revision', exact: true })
+        .click(),
+    ]);
+    expect(saved.status()).toBe(201);
+    for (const [header, expected] of Object.entries({
+      ...novaMotion,
+      ...booleanTypes,
+    }))
+      expect(await saved.request().headerValue(header), header).toBe(expected);
+    expect(saved.request().postDataJSON()).toEqual(proposal);
+    expect(await saved.json()).toEqual(proposal);
+    await expect(
+      review.getByText('Master Data confirms the reviewed class revision.'),
+    ).toBeVisible();
+    const exact = review.getByRole('link', {
+      name: 'Open exact class revision',
+    });
+    const bookmark = `${path.replace(ownerClasses, classes)}?${scopeQuery()}`;
+    await expect(exact).toHaveAttribute('href', bookmark);
+    await exact.click();
+    await expect(page).toHaveURL(`${origin}${bookmark}`);
+  };
+
+  await (await addReusableDefinition(page, count)).check();
+  await addReusableDefinition(page, weight);
+  const slots = page.getByRole('region', { name: 'Class slots' });
+  await expect(
+    slots.getByRole('listitem').filter({ hasText: count.name }),
+  ).toContainText(/Integer.*0.*8/);
+  await expect(
+    slots.getByRole('listitem').filter({ hasText: weight.name }),
+  ).toContainText(
+    `Exact decimal · G · Lower bound: ${mass}, Upper bound: ${neighbor}`,
+  );
+  await checkReview(original);
+  expect(writes).toEqual([]);
+  const classId = await review
+    .locator('p')
+    .filter({ hasText: 'Class ID:' })
+    .locator('code')
+    .innerText();
+  expect(classId).toMatch(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/);
+  const firstPath = `${ownerClasses}/${classId}/revisions/1`;
+  const assignmentPath = `${current}/revisions/1`;
+  await publish(firstPath, original);
+  expect(writes).toEqual([firstPath]);
+
+  // Give the independent Article an assignment to the browser-authored class before it has a successor.
+  const pinned = assignment(classId);
+  expect(
+    await ownerRequest(page, authorization, assignmentPath, novaMotion, pinned),
+  ).toEqual({
+    status: 201,
+    body: pinned,
+  });
+
+  const [source] = await Promise.all([
+    observeOwner(page, 'GET', firstPath),
+    page.getByRole('link', { name: 'Compose the next class revision' }).click(),
+  ]);
+  expect(source.status()).toBe(200);
+  expect(await source.json()).toEqual(original);
+  for (const [header, expected] of Object.entries(novaMotion))
+    expect(await source.request().headerValue(header), header).toBe(expected);
+  await expect(page.getByLabel('Canonical name')).toHaveValue(original.name);
+  const requiredCount = page.getByRole('checkbox', {
+    name: `Required: ${count.name}`,
+  });
+  await expect(requiredCount).toBeChecked();
+  await expect(
+    page.getByRole('checkbox', { name: `Required: ${weight.name}` }),
+  ).not.toBeChecked();
+  expect(writes).toEqual([firstPath, assignmentPath]);
+  await requiredCount.uncheck();
+  await page
+    .getByRole('button', { name: `Remove slot: ${weight.name}` })
+    .click();
+  await (await addReusableDefinition(page, inspection)).check();
+  await checkReview(successor);
+  expect(writes).toEqual([firstPath, assignmentPath]);
+  const secondPath = `${ownerClasses}/${classId}/revisions/2`;
+  await publish(secondPath, successor);
+  await expect(
+    page.getByRole('heading', {
+      name: `${successor.name} · Revision 2 · NovaMotion`,
+    }),
+  ).toBeVisible();
+  await expect(page.getByRole('row', { name: /Nominal count/ })).toContainText(
+    /Optional.*Integer/,
+  );
+  await expect(
+    page.getByRole('row', { name: /Inspection passed/ }),
+  ).toContainText(/Required.*Boolean/);
+  await expect(page.getByRole('row', { name: /Nominal mass/ })).toHaveCount(0);
+  expect(writes).toEqual([firstPath, assignmentPath, secondPath]);
+
+  const nextPath = `${ownerClasses}/${classId}/revisions/3`;
+  for (const scope of foreignScopes)
+    expect(
+      (await ownerRequest(page, authorization, nextPath, scope, successor))
+        .status,
+    ).toBe(403);
+  expect((await ownerRequest(page, authorization, nextPath)).status).toBe(404);
+  expect(await ownerRequest(page, authorization, firstPath)).toEqual({
+    status: 200,
+    body: original,
+  });
+  expect(await ownerRequest(page, authorization, current)).toEqual({
+    status: 200,
+    body: pinned,
+  });
+});
+
+test(
+  'real OIDC: the reader reopens the authored class history after Master Data restart',
+  {
+    tag: '@owner-restart',
+  },
+  async ({ page }) => {
+    test.setTimeout(90_000);
+    const { seed, identity } = rehearsalFixture();
+    const { article, current, assignment, original, successor } =
+      classAuthoringFixture(seed);
+    const exactAssignment = `${current}/revisions/1`;
+    const bookmark = `${article}&assignment=1`;
+    const [read, authorization] = await Promise.all([
+      observeOwner(page, 'GET', exactAssignment),
+      login(page, identity, 'production', bookmark),
+    ]);
+    await expect(page).toHaveURL(`${origin}${bookmark}`);
+    expect(read.status()).toBe(200);
+    expect(await read.headerValue('content-location')).toBe(exactAssignment);
+    const pinned: Assignment = await read.json();
+    const classId = pinned.class_id;
+    expect(pinned).toEqual(assignment(classId));
+    expect(await ownerRequest(page, authorization, current)).toEqual({
+      status: 200,
+      body: assignment(classId),
+    });
+    await expect(
+      page.locator('erp-article-assignment').locator('dt, dd'),
+    ).toHaveText(['Nominal count', '0', 'Nominal mass', `${mass} G`]);
+
+    const history = `${ownerClasses}/${classId}/revisions`;
+    for (const [revision, body] of [
+      [1, original],
+      [2, successor],
+    ] as const)
+      expect(
+        await ownerRequest(page, authorization, `${history}/${revision}`),
+      ).toEqual({ status: 200, body });
+    const originalLink = page.getByRole('link', {
+      name: 'Published class revision: 1',
+      exact: true,
+    });
+    const classBookmark = `${classes}/${classId}/revisions/1?${scopeQuery()}`;
+    await expect(originalLink).toHaveAttribute('href', classBookmark);
+    await originalLink.click();
+    await expect(page).toHaveURL(`${origin}${classBookmark}`);
+    await expect(
+      page.getByRole('heading', {
+        name: `${original.name} · Revision 1 · NovaMotion`,
+      }),
+    ).toBeVisible();
+    await expect(page.getByRole('row', { name: /Nominal mass/ })).toContainText(
+      /Optional.*Exact decimal/,
+    );
+    await expect(
+      page.getByRole('link', { name: 'Compose the next class revision' }),
+    ).toHaveCount(0);
+    const nextPath = `${history}/3`;
+    expect(
+      (await ownerRequest(page, authorization, nextPath, novaMotion, successor))
+        .status,
+    ).toBe(403);
+    expect((await ownerRequest(page, authorization, nextPath)).status).toBe(
+      404,
+    );
+  },
+);
+
 test(
   'real OIDC: the scoped reader reopens the saved and original revisions after Master Data restart',
   {
@@ -885,7 +1224,7 @@ test(
     const originalBookmark = `${detail}&assignment=${screw.assignment_revision}`;
     const originalPath = `${current}/revisions/${screw.assignment_revision}`;
     const [original, authorization] = await Promise.all([
-      observeAssignment(page, 'GET', originalPath),
+      observeOwner(page, 'GET', originalPath),
       login(page, identity, 'production', originalBookmark),
     ]);
     await expect(page).toHaveURL(`${origin}${originalBookmark}`);
@@ -952,7 +1291,7 @@ test(
     });
     await expect(link).toHaveAttribute('href', bookmark);
     const [read] = await Promise.all([
-      observeAssignment(page, 'GET', exact),
+      observeOwner(page, 'GET', exact),
       link.click(),
     ]);
     await expect(page).toHaveURL(`${origin}${bookmark}`);

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rehearse the NovaMotion classified catalog and assignment in disposable Compose."""
+"""Rehearse the NovaMotion classified catalog, assignment and authoring in disposable Compose."""
 
 import argparse
 import json
@@ -107,11 +107,7 @@ receipt['motors'] = []
 publish(f'{CLASSES}/{receipt["motor_class_id"]}/revisions/1', {
     'name': 'NovaMotion motor inspection', 'attributes': facet_slots[:3],
 }, headers=BOOLEAN_TYPES)
-for sku, name, amount, count, inspected in (
-    ('NM-MOTOR', 'Servo motor', mass, 0, False),
-    ('NM-CLASS-MOTOR-UPPER', 'Servo motor, upper boundary', neighbor, 8, True),
-    ('NM-CLASS-MOTOR-UNKNOWN', 'Servo motor, inspection unrecorded', mass, None, None),
-):
+def seed_article(sku, name):
     path = f'/v1/articles:find-by-sku?sku={sku}'
     status, _, article = request(path, bearer=reader)
     if status == 404 and sku != 'NM-MOTOR':
@@ -120,6 +116,14 @@ for sku, name, amount, count, inspected in (
         assert status == 201, (sku, status)
         status, _, article = request(path, bearer=reader)
     assert status == 200 and article['name'] == name and article['revision'] == 1, (sku, status)
+    return article
+
+for sku, name, amount, count, inspected in (
+    ('NM-MOTOR', 'Servo motor', mass, 0, False),
+    ('NM-CLASS-MOTOR-UPPER', 'Servo motor, upper boundary', neighbor, 8, True),
+    ('NM-CLASS-MOTOR-UNKNOWN', 'Servo motor, inspection unrecorded', mass, None, None),
+):
+    article = seed_article(sku, name)
     values = [{'attribute_id': receipt['mass_id'], 'nominal': {'type': 'decimal', 'value': amount, 'unit': 'G'}}]
     if count is not None:
         values.append({'attribute_id': receipt['count_id'], 'nominal': {'type': 'integer', 'value': count}})
@@ -131,6 +135,10 @@ for sku, name, amount, count, inspected in (
     receipt['motors'].append({
         **{key: article[key] for key in ('id', 'sku', 'name', 'revision')}, 'assignment_revision': 1,
     })
+article = seed_article('NM-CLASS-AUTHORING', 'Motor for class authoring')
+receipt['authoring_article_id'] = article['id']
+status, _, _ = request(f'/v1/articles/{article["id"]}/classification', bearer=reader)
+assert status == 404, 'The composition proof must start with an unassigned Article'
 print(json.dumps(receipt))
 """
     receipts = []
