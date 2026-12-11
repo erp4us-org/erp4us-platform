@@ -11,7 +11,8 @@ import subprocess
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-from material_allocation import checkout, require_unused_project
+from material_allocation import require_unused_project
+from source_checkout import checkout
 
 
 HERE = Path(__file__).resolve().parent

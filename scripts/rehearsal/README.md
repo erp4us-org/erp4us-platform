@@ -465,7 +465,7 @@ scope. The v2 rehearsal does not activate the internal exact path.
 The existing `material-allocation` job extends the disposable Automation
 receiving project ([Platform #163](https://github.com/erp4us-org/erp4us-platform/issues/163)).
 It uses [Backend #461 at `15d8f1a6`](https://github.com/erp4us-org/erp4us/pull/461)
-and the unchanged qualified Preview Keycloak digest. The
+and the [shared qualified Preview Keycloak image](#preview-identity-source-and-artifact-checks). The
 [Backend CI](https://github.com/erp4us-org/erp4us/actions/runs/48553782613)
 proved the combined Automation flow with synthetic tokens. The Platform
 runner uses synthetic tokens to stage the legacy reference and catalog/quote
@@ -632,17 +632,22 @@ lane does not qualify published artifacts, production trust or OIDC sign-in.
 ## Preview identity source and artifact checks
 
 [Backend #279](https://github.com/erp4us-org/erp4us/pull/279) separates the
-development recipe from the publisher inputs. Hosted `material-allocation`,
-`reset-reseed` and `operator-entry` verify the publisher input blobs using
-their exact Backend checkout's `identity-image-pin.py`, then anonymously
-pull its qualified Linux amd64 digest from [the Backend publisher][keycloak-publisher].
+development recipe from the publisher inputs. Hosted rehearsals check out
+[Backend #508](https://github.com/erp4us-org/erp4us/pull/508) at the
+development identity revision in [`qualified_identity.py`](qualified_identity.py).
+That checkout's `identity-image-pin.py` matches the publisher inputs before
+the runner anonymously pulls the exact Linux amd64 digest. The historical
+business Backend and UI pins still supply Compose and the realm fixtures:
+the shared `compose.preview-identity.yaml` is identical at those Backend
+revisions, and the replacement keeps the Keycloak version, entrypoint and
+realm mounts. Existing real-OIDC jobs exercise their own realm and owner flows.
 An input mismatch, failed pull, digest mismatch or wrong platform fails the job.
 
 | Lane | Identity path |
 | --- | --- |
-| `material-allocation` lanes (execution/quotes/search, v2/HTTPS catalogs, and scoped Automation receiving) | Each lane's Compose override removes the identity build and runs the digest with `pull_policy: never`. |
+| `material-allocation` lanes (execution/quotes/search, v2/HTTPS catalogs, and scoped Automation receiving), classified catalog OIDC | Each lane's Compose override removes the identity build and runs the digest with `pull_policy: never`. |
 | `reset-reseed`, `operator-entry` | Tag the exact image locally on the dedicated runner and start it with `--no-build --pull never` in a temporary copy of `demo-start.sh`. This preserves the byte-pinned Compose file list in ownership labels. Both verify the running image ID against the pulled digest. The owner build, configuration, seed, reset and browser assertions still run in their respective lanes. |
-| `rehearsal`, `exact-plan-grants`, `alpha-bundle`, Platform CI syntax, diagnostics and public-edge fixtures | No Keycloak/Maven build: synthetic identity data, broker- or registry-only checks, inactive services, or fixture images. |
+| Base `runtime.sh` step, `exact-plan-grants`, `alpha-bundle`, Platform CI syntax, diagnostics and public-edge fixtures | No Keycloak/Maven build: synthetic identity data, broker- or registry-only checks, inactive services, or fixture images. |
 | Local source launcher, explicit source material allocation, optional `keycloak-theme` | Source evidence for the development recipe or theme inputs. The development recipe retains its checksum-verified Maven transport fallback. Backend `compose-oidc` still exercises changed identity source, and its independent advisory workflow builds and scans the development recipe. |
 
 Operator entry reports the qualified image pull and verification separately
@@ -658,8 +663,8 @@ the last 32 KiB; the disposable launcher output is discarded.
 [Qualified Preview identity advisories](../../.github/workflows/qualified-identity-scan.yml)
 runs daily at 03:27 UTC on the default branch, on demand, and on PRs that
 change its inputs. To detect newly disclosed vulnerabilities without
-rebuilding unchanged bytes, it selects the same pins as the hosted lanes
-above, deduplicates matching pins, verifies the Backend publisher's
+rebuilding unchanged bytes, it selects the same qualified pin as the hosted
+lanes above, verifies the Backend publisher's
 attestation against the producer commit on `main`, and pulls the exact
 Linux amd64 digest. It runs the pinned Backend scanner with freshly downloaded
 advisory databases and the existing fixable HIGH/CRITICAL failure policy.

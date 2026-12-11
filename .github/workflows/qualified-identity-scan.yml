@@ -10,6 +10,7 @@ on:
       - .github/workflows/qualified-identity-scan.yml
       - scripts/rehearsal/qualified_identity.py
       - scripts/rehearsal/scan_qualified_identity.py
+      - scripts/rehearsal/source_checkout.py
       - scripts/rehearsal/scenario-v1.json
       - scripts/rehearsal/material_allocation.py
       - scripts/rehearsal/novamotion_v2.py

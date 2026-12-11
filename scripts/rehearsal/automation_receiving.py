@@ -12,8 +12,11 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 from automation_oidc import CLIENT, EXECUTION_ACTORS, ISSUER
-from material_allocation import checkout, disposable_environment, install_browser, require_unused_project
-from qualified_identity import select_qualified_identity, write_qualified_identity_override
+from material_allocation import disposable_environment, install_browser, require_unused_project
+from qualified_identity import (
+    checkout_identity_source, select_qualified_identity, write_qualified_identity_override,
+)
+from source_checkout import checkout
 
 
 # Reviewed merge of erp4us #461.
@@ -123,7 +126,7 @@ def rehearse(work, backend, check_config):
     for env in (legacy, automation, oidc, dispatch):
         run(env, *COMPOSE, "config", "--quiet")
     if check_config:
-        pin = select_qualified_identity(backend, automation)
+        pin = select_qualified_identity(checkout_identity_source(work), automation)
         print(f"Automation owner and browser models resolve; qualified Keycloak: {pin['image']}")
         return
 
@@ -136,7 +139,7 @@ def rehearse(work, backend, check_config):
             probe.listen(1)
 
     override = work / "qualified-identity.yaml"
-    write_qualified_identity_override(backend, oidc, override)
+    write_qualified_identity_override(work, oidc, override)
     for env in (oidc, dispatch):
         env["COMPOSE_FILE"] += f":{override}"
         run(env, *COMPOSE, "config", "--quiet")

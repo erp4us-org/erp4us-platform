@@ -1,8 +1,19 @@
-"""Use the pinned Backend's qualified Preview identity in disposable CI only."""
+"""Use the Backend owner's qualified Preview identity in disposable rehearsals."""
 
 import re
 import subprocess
 from time import monotonic
+
+from source_checkout import checkout
+
+
+# Backend #508 updates the independent Preview publisher pin. Keep the
+# business source checkouts and their matching UI fixtures at their own pins.
+IDENTITY_BACKEND = "0094eef223e9636c2d87c5c8911b74f569828d2d"
+
+
+def checkout_identity_source(work):
+    return checkout(work / "identity-source", "erp4us", IDENTITY_BACKEND)
 
 
 def select_qualified_identity(backend, env):
@@ -51,12 +62,13 @@ def pull_identity(pin, env):
     return image
 
 
-def pull_qualified_identity(backend, env):
-    return pull_identity(select_qualified_identity(backend, env), env)
+def pull_qualified_identity(work, env):
+    source = checkout_identity_source(work)
+    return pull_identity(select_qualified_identity(source, env), env)
 
 
-def write_qualified_identity_override(backend, env, override):
-    image = pull_qualified_identity(backend, env)
+def write_qualified_identity_override(work, env, override):
+    image = pull_qualified_identity(work, env)
     override.write_text(
         f"services:\n  preview-identity:\n    image: {image}\n"
         "    pull_policy: never\n    build: !reset null\n",

@@ -20,6 +20,7 @@ from uuid import uuid4
 import novamotion_v2
 import quote_model
 from qualified_identity import write_qualified_identity_override
+from source_checkout import checkout
 
 
 HERE = Path(__file__).resolve().parent
@@ -57,24 +58,6 @@ def load_seed_profile(path):
     if counts["companies"] != 1:
         raise ValueError("novamotion-v1 seeds exactly one company")
     return profile
-
-
-def checkout(work, repo, revision):
-    dest = work / repo
-    git_env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
-    git_env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull, GIT_TERMINAL_PROMPT="0")
-    commands = [
-        ["git", "init", "--quiet", str(dest)],
-        ["git", "-C", str(dest), "fetch", "--quiet", "--depth=1",
-         f"https://github.com/erp4us-org/{repo}.git", revision],
-        ["git", "-C", str(dest), "checkout", "--quiet", "--detach", "FETCH_HEAD"],
-    ]
-    for command in commands:
-        subprocess.run(command, env=git_env, check=True, timeout=120)
-    if subprocess.check_output(["git", "-C", dest, "rev-parse", "HEAD"], text=True).strip() != revision:
-        raise RuntimeError(f"Unexpected {repo} checkout revision")
-    print(f"Public {repo}: {revision}", flush=True)
-    return dest
 
 
 def prepare_spec(ui, backend, supplier_quote, configured_units=False, saved_offers=False,
@@ -698,7 +681,7 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
 
     install_browser(ui, env)
     if use_qualified_identity:
-        write_qualified_identity_override(backend, env, override)
+        write_qualified_identity_override(work, env, override)
         compose += ["-f", str(override)]
     https_compose = [*compose, *https_overlay]
     try:
@@ -832,7 +815,7 @@ def rehearse(work, backend, ui, check_config, use_qualified_identity, supplier_q
                 quote_compose += ["-f", path]
     override = work / "identity-image.yaml"
     if use_qualified_identity:
-        write_qualified_identity_override(backend, env, override)
+        write_qualified_identity_override(work, env, override)
         compose += ["-f", str(override)]
         execution.run([*compose, "config", "--quiet"], env, timeout=30)
     elif supplier_quote:

@@ -10,12 +10,12 @@ import subprocess
 from tempfile import TemporaryDirectory, TemporaryFile
 import time
 
-from material_allocation import checkout
 from qualified_identity import pull_qualified_identity
 from reset_preflight import (
     BACKEND, DOCKER, LABEL, PROJECT, Inventory, Refused, clean_environment,
     compose_model, preflight,
 )
+from source_checkout import checkout
 
 
 ISSUER = "https://127.0.0.1:9443/realms/erp4us-preview"
@@ -207,9 +207,9 @@ def prepare_qualified_launcher(backend):
     return launcher
 
 
-def stage_qualified_launcher(backend, env, inventory):
+def stage_qualified_launcher(work, backend, env, inventory):
     launcher = prepare_qualified_launcher(backend)
-    image = pull_qualified_identity(backend, env)
+    image = pull_qualified_identity(work, env)
     identity_id = inventory.docker("image", "inspect", "--format", "{{.Id}}", image).strip()
     # Keep the byte-pinned Compose files and their ownership labels unchanged.
     service = compose_model(backend, env)["services"]["preview-identity"]
@@ -224,12 +224,12 @@ def require_qualified_identity_running(inventory, identity_id):
     print(f"Running Preview identity matches pulled image ID: {identity_id}", flush=True)
 
 
-def rehearse(backend, env):
+def rehearse(work, backend, env):
     inventory = Inventory(backend, env)
     require_empty(inventory)
     services = compose_model(backend, env)["services"]
     mongo_image = services["mongo"]["image"]
-    launcher, identity_id = stage_qualified_launcher(backend, env, inventory)
+    launcher, identity_id = stage_qualified_launcher(work, backend, env, inventory)
     for cycle in (1, 2):
         start = time.monotonic()
         start_preview(backend, env, inventory, cold=cycle == 1, launcher=launcher)
@@ -274,7 +274,7 @@ def main():
         backend = checkout(work, "erp4us", BACKEND)
         env = dict(clean_environment(), DOCKER_HOST=DOCKER[-1], DOCKER_CONFIG=str(work / "docker"),
                    COMPOSE_PARALLEL_LIMIT="2")
-        rehearse(backend, env)
+        rehearse(work, backend, env)
 
 
 if __name__ == "__main__":
