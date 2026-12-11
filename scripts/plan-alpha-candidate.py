@@ -10,12 +10,15 @@ import re
 import subprocess
 import sys
 import tempfile
+from zipfile import BadZipFile
 
 import alpha3_candidate as alpha3
 from alpha_domain import (ALPHA3_PRIVATE, DOMAIN_ALPHA, DOMAIN_PRIVATE, DOMAIN_PROFILES,
-                          configure_model, edge_config)
+                           configure_model, edge_config)
 from alpha_product import (BACKEND_ROLES, PRODUCT_ROLES, RESTRICTED_DEVELOPMENT_ALPHA,
                            STATIC_INPUTS, STORE_ROLES, alpha2_intake)
+from candidate_receipts import (Archive, InvalidReceipt, backend_receipt, check_identity_evidence,
+                                timestamp, unique_object, workspace_receipt)
 
 
 PROFILE = Path(__file__).resolve().parents[1] / "infrastructure/alpha/restricted-compose.json"
@@ -41,14 +44,6 @@ class InvalidIntake(ValueError):
 def require(condition, field):
     if not condition:
         raise InvalidIntake(field)
-
-
-def unique_object(pairs):
-    result = {}
-    for key, value in pairs:
-        require(key not in result, "duplicate JSON key")
-        result[key] = value
-    return result
 
 
 def read_document(path):
@@ -280,8 +275,8 @@ def plan(review, pin, evidence_dir, erpctl, minimum_free_bytes):
     return {**bundle_files, "manifest.json": json_bytes(manifest), "review.json": review}
 
 
-def compose_profile(domain=None):
-    compose = json.loads(PROFILE.read_bytes(), object_pairs_hook=unique_object)
+def compose_profile(domain=None, *, source=None):
+    compose = json.loads(PROFILE.read_bytes() if source is None else source, object_pairs_hook=unique_object)
     if domain is not None:
         configure_model(compose, domain)
     services = [
@@ -313,6 +308,16 @@ def product_manifest(release, manifest_inputs):
         **release, **manifest_inputs, "schema_version": 2, "channel": "nightly",
         "compatible_architectures": ["amd64"], "upgrade_paths": [],
     }
+
+
+def product_images(components, versions):
+    images = []
+    for role, component in sorted(components.items()):
+        repository, digest = component["image"].split("@")
+        require(valid_version(versions[role]), "restricted service version")
+        images.append({"service": role, "service_version": versions[role],
+                       "repository": repository, "digest": digest})
+    return images
 
 
 def alpha3_plan(decision, evidence, erpctl, minimum_free_bytes, platform_sha, *, propose, now):
@@ -441,6 +446,177 @@ def store_scan(scan, store, config):
     return hashlib.sha256(raw).hexdigest()
 
 
+def reviewed_document(evidence, pin):
+    require(matches(HEX, pin), "reviewed evidence SHA-256")
+    path = evidence / pin
+    require(path.is_file() and not path.is_symlink(), "missing regular evidence file")
+    data = read_document(path)
+    require(data and hashlib.sha256(data).hexdigest() == pin, "reviewed evidence SHA-256")
+    return data
+
+
+def candidate_identity(review, evidence, config_reader):
+    fields(review, "manifest", "config", "backend_pin_sha256", "scan_sha256", "sbom_sha256",
+           "verified_provenance_sha256")
+    config = config_reader(review["manifest"], review["config"])
+    reference = "ghcr.io/erp4us-org/preview-keycloak@" + review["manifest"]
+
+    def document(key):
+        return json.loads(reviewed_document(evidence, review[key]), object_pairs_hook=unique_object)
+
+    pin = document("backend_pin_sha256")
+    labels = config["config"]["Labels"]
+    require(pin["image"] == reference and pin["source"] == labels["org.opencontainers.image.revision"],
+            "reviewed Backend identity image")
+    check_identity_evidence(reference, review["manifest"], review["config"], config, document("scan_sha256"),
+                            document("sbom_sha256"), document("verified_provenance_sha256"))
+    return {"image": reference, "config_digest": review["config"]}, labels["org.opencontainers.image.version"]
+
+
+def candidate_stores(stores, access, evidence, config_reader, reviewed, now):
+    fields(stores, *STORE_ROLES)
+    fields(access["store_reachability"], *STORE_ROLES)
+    expires = timestamp(access["expires_at"])
+    require(reviewed <= now < expires <= reviewed + timedelta(days=7), "candidate access expiry")
+    components, versions, inventory = {}, {}, {}
+    for role, store in stores.items():
+        fields(store, "image", "config_digest", "service_version", "scan_sha256", "expires_at", "remediation")
+        risk = access["store_reachability"][role]
+        fields(risk, "scan_sha256", "disposition", "reachability")
+        require(risk["scan_sha256"] == store["scan_sha256"]
+                and risk["disposition"] == "accept-restricted-reachability"
+                and isinstance(risk["reachability"], str) and risk["reachability"].strip(),
+                "candidate store reachability disposition")
+        require(expires <= timestamp(store["expires_at"]) <= reviewed + timedelta(days=7)
+                and matches(r"https://github\.com/erp4us-org/[a-z0-9-]+/issues/[1-9][0-9]*",
+                            store["remediation"]), "candidate store expiry or remediation")
+        ref = matches(rf"docker\.io/library/{role}@(sha256:{HEX})", store["image"])
+        require(ref, "candidate store image reference")
+        config = config_reader(ref[1], store["config_digest"])
+        store_scan(evidence / f"{role}.json", store, config)
+        components[role] = {key: store[key] for key in ("image", "config_digest")}
+        versions[role] = store["service_version"]
+        inventory[role] = {key: store[key] for key in ("image", "scan_sha256", "remediation")}
+        inventory[role]["expires_at"] = access["expires_at"]
+    return components, versions, inventory
+
+
+def development_plan(review, pin, evidence, receipt_paths, erpctl, minimum_free_bytes, *, now):
+    require(matches(HEX, pin) and hashlib.sha256(review).hexdigest() == pin, "candidate review SHA-256")
+    review = json.loads(review, object_pairs_hook=unique_object)
+    fields(review, "schema_version", "decision", "candidate_sha256", "receipts", "release", "backend_lock_sha256",
+           "backend_revision", "ui_revision", "sdk_revision", "compose_sha256", "static_inputs",
+           "migration", "migrations_sha256", "seed_sha256", "identity", "stores", "access", "reviewed_at",
+           "signing_policy_sha256")
+    require(type(review["schema_version"]) is int and review["schema_version"] == 1, "candidate review schema")
+    proposal_only = review["decision"] == "review-only"
+    require((proposal_only and review["candidate_sha256"] is None)
+            or (review["decision"] == "approved-private" and matches(HEX, review["candidate_sha256"])),
+            "candidate review disposition")
+    require(review["migration"] == "clean-install-only", "candidate migration must be clean-install-only")
+    reviewed_document(evidence, review["migrations_sha256"])
+    seed = json.loads(reviewed_document(evidence, review["seed_sha256"]), object_pairs_hook=unique_object)
+    base = read_document(PROFILE)
+    require(review["compose_sha256"] == hashlib.sha256(base).hexdigest(), "reviewed base Compose SHA-256")
+    inputs = review["static_inputs"]
+    fields(inputs, *STATIC_INPUTS)
+    for name, digest in inputs.items():
+        require(matches(HEX, digest) and digest_file(evidence / "static" / name) == digest,
+                "candidate static input SHA-256")
+
+    def config_reader(manifest, config):
+        require(check_platform_manifest(evidence, manifest) == config, "candidate image config digest")
+        return registry_document(evidence, config)
+
+    receipts = review["receipts"]
+    fields(receipts, "backend", "qualification", "workspace")
+    backend_path, qualification_path, workspace_path = receipt_paths
+    with (Archive(backend_path, receipts["backend"]) as publication,
+          Archive(qualification_path, receipts["qualification"]) as qualification,
+          Archive(workspace_path, receipts["workspace"]) as workspace):
+        backend = backend_receipt(publication, qualification, config_reader, now)
+        ui = workspace_receipt(workspace, config_reader, now)
+    require(backend["selection"]["commit"] == review["backend_revision"] == ui["compatibility_backend"]["commit"]
+            and ui["build"]["commit"] == review["ui_revision"], "Workspace and Backend compatibility")
+    sdk = review["sdk_revision"]
+    require(matches(r"[0-9a-f]{40}", sdk)
+            and f"https://github.com/erp4us-org/erp4us-sdk?rev={sdk}#{sdk}\"".encode()
+            in reviewed_document(evidence, review["backend_lock_sha256"]), "selected Backend SDK lock")
+
+    access = review["access"]
+    fields(access, "origins", "stop_owner", "private_access", "expires_at", "store_reachability")
+    require(all(isinstance(access[key], str) and access[key].strip() for key in ("stop_owner", "private_access")),
+            "actual private access and named stop owner required")
+    policy_bytes = reviewed_document(evidence, review["signing_policy_sha256"])
+    require(len(policy_bytes) <= 64 * 1024, "signing policy size")
+    policy = json.loads(policy_bytes, object_pairs_hook=unique_object)
+    fields(policy, "schema_version", "valid_from", "expires_at", "signers")
+    require(type(policy["schema_version"]) is int and policy["schema_version"] == 1
+            and timestamp(policy["valid_from"]) <= now < timestamp(policy["expires_at"])
+            and any(signer["channel"] == "nightly" and signer["revoked"] is False
+                    for signer in policy["signers"]), "current nightly signing policy")
+    reviewed = timestamp(review["reviewed_at"])
+    components, store_versions, store_inventory = candidate_stores(
+        review["stores"], access, evidence, config_reader, reviewed, now)
+    components["preview-identity"], identity_version = candidate_identity(review["identity"], evidence, config_reader)
+    components["workspace-ui"] = ui["component"]
+    components.update({role: {key: item[key] for key in ("image", "config_digest")}
+                       for role, item in backend["components"].items()})
+
+    release = dict(review["release"])
+    fields(release, "platform_version", "git_commit", "created_at", "database_schemas", "protocol_versions",
+           "demo_dataset_version", "min_erpctl_version", "release_notes", "published_service_versions")
+    require(matches(r"0\.1\.0-alpha\.[1-9][0-9]*", release["platform_version"])
+            and reviewed <= timestamp(release["created_at"]) <= now
+            and valid_version(release["demo_dataset_version"]), "development release metadata")
+    require(positive_int(seed["version"], 64) and release["demo_dataset_version"] == f"{seed['version']}.0.0",
+            "reviewed seed dataset version")
+    versions = release.pop("published_service_versions")
+    fields(versions, *(PRODUCT_ROLES - STORE_ROLES))
+    require(versions["preview-identity"] == identity_version, "reviewed identity version")
+    versions = {**versions, **store_versions}
+    domain = access["origins"]
+    edge = edge_config(domain)
+    compose, services, roles = compose_profile(domain, source=base)
+    require(roles == components.keys() == PRODUCT_ROLES, "candidate deployment roles")
+    images = product_images(components, versions)
+    rehearsal = json_bytes({
+        "profile": DOMAIN_PRIVATE, "origins": domain, "edge_sha256": hashlib.sha256(edge).hexdigest(),
+        "components": components, "static_inputs": inputs, "ui_revision": review["ui_revision"],
+        "backend_revision": review["backend_revision"], "sdk_revision": review["sdk_revision"],
+        "backend_lock_sha256": review["backend_lock_sha256"],
+        "seed_sha256": review["seed_sha256"], "migrations_sha256": review["migrations_sha256"],
+        "migration": review["migration"], "producer_receipts": receipts, "backend": backend, "workspace": ui,
+        "identity": review["identity"], "signing_policy_sha256": review["signing_policy_sha256"],
+    })
+    inventory = {"profile": DOMAIN_PRIVATE, "stores": store_inventory, "reviewed_at": review["reviewed_at"],
+                 "rehearsal_sha256": hashlib.sha256(rehearsal).hexdigest()}
+    files, manifest_inputs = bind_bundle(compose, services, images, inventory, erpctl, minimum_free_bytes)
+    binding = manifest_inputs["alpha_bundle"]
+    binding["profile"] = DOMAIN_PRIVATE
+    inventory["compose_sha256"] = binding["compose_sha256"]
+    files["inventory.json"] = json_bytes(inventory)
+    binding["inventory_sha256"] = hashlib.sha256(files["inventory.json"]).hexdigest()
+    manifest = product_manifest(release, manifest_inputs)
+    proposal = json_bytes({
+        "disposition": "review-only", "manifest": manifest, "inventory": inventory,
+        "inputs": {key: value for key, value in review.items() if key not in ("decision", "candidate_sha256")},
+    })
+    files.update({"proposal.json": proposal, "rehearsal.json": rehearsal, "edge.conf": edge})
+    if proposal_only:
+        return files, manifest
+    require(review["candidate_sha256"] == hashlib.sha256(proposal).hexdigest(), "approved candidate proposal SHA-256")
+    # Keep the existing private bundle's bound access-review filename.
+    files["access-review.md"] = json_bytes({"decision": review["decision"], "access": access,
+                                           "candidate_sha256": review["candidate_sha256"],
+                                           "review_sha256": pin})
+    inventory["access_review_sha256"] = hashlib.sha256(files["access-review.md"]).hexdigest()
+    files["inventory.json"] = json_bytes(inventory)
+    binding["inventory_sha256"] = hashlib.sha256(files["inventory.json"]).hexdigest()
+    files["manifest.json"] = json_bytes(manifest)
+    return files, manifest
+
+
 def domain_workspace(workspace, published, evidence):
     fields(workspace, "manifest", "config", "revision", "backend_revision", "service_version",
            *EVIDENCE)
@@ -527,12 +703,7 @@ def restricted_plan(document, pin, evidence, erpctl, minimum_free_bytes, release
 
     compose, services, roles = compose_profile(domain)
     require(roles == components.keys() == PRODUCT_ROLES, "restricted deployment roles")
-    images = []
-    for role, component in sorted(components.items()):
-        repository, digest = component["image"].split("@")
-        require(valid_version(versions[role]), "restricted service version")
-        images.append({"service": role, "service_version": versions[role],
-                       "repository": repository, "digest": digest})
+    images = product_images(components, versions)
     rehearsal = json_bytes({
         "profile": profile,
         "components": components,
@@ -583,6 +754,11 @@ def main():
                           const=DOMAIN_PRIVATE)
     profiles.add_argument("--alpha3-restricted-private", dest="profile", action="store_const",
                           const=ALPHA3_PRIVATE)
+    profiles.add_argument("--development-candidate", action="store_true",
+                          help="assemble a private candidate from explicitly selected producer receipts")
+    parser.add_argument("--backend-receipt", type=Path)
+    parser.add_argument("--backend-qualification", type=Path)
+    parser.add_argument("--workspace-receipt", type=Path)
     parser.add_argument("--platform-sha", help="reviewed Platform revision for the frozen Alpha.3 candidate")
     parser.add_argument("--release", type=Path, help="release metadata for the selected rehearsal")
     parser.add_argument("--propose-domain-review", action="store_true",
@@ -605,8 +781,16 @@ def main():
                 "--propose-domain-review requires a domain profile")
         require(not args.exact_alpha2 or args.profile == DOMAIN_PRIVATE,
                 "--exact-alpha2 requires --domain-alpha-private")
+        paths = (args.backend_receipt, args.backend_qualification, args.workspace_receipt)
+        require(all(paths) if args.development_candidate else not any(paths),
+                "development candidate requires all three explicit producer archive paths")
         review = read_document(args.review)
-        if is_alpha3:
+        draft = None
+        if args.development_candidate:
+            documents, draft = development_plan(
+                review, args.review_sha256, args.evidence_dir, paths, args.erpctl, args.minimum_free_bytes,
+                now=datetime.now(timezone.utc))
+        elif is_alpha3:
             require(matches(HEX, args.review_sha256) and alpha3.sha256(review) == args.review_sha256,
                     "Alpha.3 decision SHA-256")
             documents = alpha3_plan(json.loads(review, object_pairs_hook=unique_object), args.evidence_dir,
@@ -620,12 +804,12 @@ def main():
         else:
             documents = plan(review, args.review_sha256, args.evidence_dir,
                              args.erpctl, args.minimum_free_bytes)
-        if "manifest.json" in documents:
+        if "manifest.json" in documents or draft is not None:
             require(args.verifier is not None and args.verifier.is_absolute(),
                     "product intake requires an absolute --verifier path")
             # Validate the completed manifest before publishing a completed plan.
             with tempfile.NamedTemporaryFile() as candidate:
-                candidate.write(documents["manifest.json"])
+                candidate.write(documents.get("manifest.json") or json_bytes(draft))
                 candidate.flush()
                 verified = subprocess.run(
                     [args.verifier, "release", "validate", candidate.name, "--channel", "nightly"],
@@ -636,9 +820,10 @@ def main():
         for name, data in documents.items():
             with (args.output_dir / name).open("xb") as stream:
                 stream.write(data)
-    except InvalidIntake as error:
+    except (InvalidIntake, InvalidReceipt) as error:
         sys.exit(f"Invalid candidate intake: {error}")
-    except (OSError, ValueError, KeyError, TypeError, RecursionError, subprocess.TimeoutExpired):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, BadZipFile, RecursionError,
+            subprocess.TimeoutExpired):
         sys.exit("Cannot read or write candidate intake documents")
 
 

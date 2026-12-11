@@ -12,6 +12,7 @@ from zipfile import BadZipFile, ZipFile
 
 from alpha_domain import AUDIENCE, CLIENT, origins
 from alpha_product import BACKEND_ROLES, PRODUCT_ROLES, STATIC_INPUTS, STORE_ROLES
+from candidate_receipts import STATEMENTS, check_identity_evidence, check_scan, check_subject
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,10 +25,6 @@ WORKSPACE = "workspace-ui"
 SCOPED_DEMO_REALM = "erp4us-alpha3-demo"
 SCOPED_DEMO_PRINCIPAL = "contracts/examples/identity/alpha3-scoped-demo-principal.json"
 PACKAGES = {IDENTITY: "preview-keycloak", WORKSPACE: WORKSPACE}
-STATEMENTS = {
-    "provenance.intoto.json": "https://slsa.dev/provenance/v1",
-    "sbom.spdx.intoto.json": "https://spdx.dev/Document",
-}
 
 
 def require(condition, field):
@@ -79,18 +76,6 @@ def registry_config(evidence, pins):
     config = json.loads(checked((evidence / config_hash).read_bytes(), config_hash, "config"))
     require((config["os"], config["architecture"]) == ("linux", "amd64"), "image platform")
     return config
-
-
-def check_scan(report):
-    require(report["Results"], "scan results")
-    require(not any(finding.get("FixedVersion") for target in report["Results"]
-                    for finding in (target.get("Vulnerabilities") or [])), "fixed-version gate")
-
-
-def check_subject(statement, kind, manifest):
-    require(statement["predicateType"] == STATEMENTS[kind]
-            and {subject["digest"]["sha256"] for subject in statement["subject"]}
-            == {manifest.removeprefix("sha256:")}, f"{kind} subject")
 
 
 def check_backend(intake, publication, archive, configs):
@@ -193,16 +178,8 @@ def check_identity(intake, evidence, config):
         filename = f"keycloak-{kind.replace('_', '-')}.json"
         reviews[kind] = json.loads(checked((evidence / filename).read_bytes(),
                                            identity[f"{kind}_sha256"], filename))
-    scan = reviews["scan"]
-    require(scan["ArtifactName"] == reference and scan["Metadata"]["ImageID"] == pins["config"]
-            and scan["Metadata"]["DiffIDs"] == config["rootfs"]["diff_ids"], "Keycloak scan identity")
-    check_scan(scan)
-    locator = f"pkg:oci/preview-keycloak@{pins['manifest']}?arch=amd64&"
-    require(any(entry["referenceType"] == "purl" and entry["referenceLocator"].startswith(locator)
-                for package in reviews["sbom"]["packages"] if package["name"] == reference
-                for entry in package.get("externalRefs", [])), "Keycloak SPDX subject")
-    provenance, = reviews["verified_provenance"]
-    check_subject(provenance["verificationResult"]["statement"], "provenance.intoto.json", pins["manifest"])
+    check_identity_evidence(reference, pins["manifest"], pins["config"], config,
+                            reviews["scan"], reviews["sbom"], reviews["verified_provenance"])
 
 
 def verify(intake, evidence):

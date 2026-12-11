@@ -13,6 +13,8 @@ for the operator boundary.
 
 For the separately signed, disposable official-store rehearsal, see
 [restricted development alpha (#99)](restricted-development-alpha.md).
+For future private development candidates, use the
+[receipt-driven assembly runbook](development-candidate.md).
 Its store risk review does not satisfy this guide's production candidate intake.
 
 ## Producer intake
