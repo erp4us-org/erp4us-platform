@@ -78,9 +78,10 @@ import sys
 from alpha_domain import edge_config
 
 sys.stdout.buffer.write(edge_config({"workspace": "https://workspace.example.test",
-                                    "identity": "https://identity.example.test"}, restricted=True))
+                                    "identity": "https://identity.example.test"},
+                                    restricted=True, multi_company=True))
 PY
 tar -C "$work" -cf - etc/erp4us/edge/nginx.conf | "${compose[@]}" run --rm --no-deps -T stage
 "${compose[@]}" "${start[@]}" domain-edge
 "${compose[@]}" exec -T probe python /fixture/public_demo_probe.py verify-restricted-alpha3
-echo 'Restricted Alpha.3 edge: scoped paths and methods, TLS and realm isolation passed.'
+echo 'Restricted Alpha.3 RC.2 edge: scoped paths and methods, TLS and realm isolation passed.'

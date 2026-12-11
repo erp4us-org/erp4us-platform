@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from alpha3_candidate import ALPHA, ORGANIZATION, PRINCIPAL, SEED, TENANT, sha256
+from alpha3_candidate import ALPHA, FROZEN_INTAKE, ORGANIZATION, PRINCIPAL, SEED, TENANT, sha256
 
 SCOPES = ALPHA / "alpha3-multi-company-demo.json"
 CATALOG = "services/master-data/src/novamotion-companies-v2.json"
@@ -18,7 +18,7 @@ def checked_json(source, name, digest):
 
 
 def render_principal(source):
-    intake = json.loads((ALPHA / "alpha3-intake-169.json").read_bytes())
+    intake = json.loads(FROZEN_INTAKE.read_bytes())
     principal = checked_json(source, PRINCIPAL, intake["identity"]["demo_principal_sha256"])
     catalog = checked_json(source, CATALOG, SEED["source_sha256"][CATALOG])
     scopes = json.loads(SCOPES.read_bytes())["read_only_organizations"]

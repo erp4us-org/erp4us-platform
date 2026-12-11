@@ -98,8 +98,8 @@ def completion_jobs(services):
             if spec["condition"] == "service_completed_successfully"}
 
 
-def check_alpha3_inputs(args, inventory, product, model):
-    intake, store_review, components = alpha3.frozen_inputs()
+def check_alpha3_inputs(args, inventory, product, model, version):
+    intake, store_review, components = alpha3.frozen_inputs(version)
     access = json.loads(verified_bytes(args.bundle / "access-review.json", inventory["access_review_sha256"]))
     alpha3.validate_decision(access, store_review)
     domain, port = access["origins"], access["edge_port"]
@@ -110,11 +110,14 @@ def check_alpha3_inputs(args, inventory, product, model):
             and product["origins"] == domain and product["edge_port"] == port
             and product["edge_sha256"] == inventory["edge_sha256"]
             and product["identity"] == alpha3.identity_binding(intake, domain)
-            and product["seed"] == alpha3.SEED and product["static_inputs"] == intake["static_inputs"],
+            and product["seed"] == alpha3.SEED and product["static_inputs"] == intake["static_inputs"]
+            and product.get("identity_qualification") == intake["identity"].get("qualification"),
             "signed candidate differs from the frozen Alpha.3 topology")
     principal = args.work / alpha3.PRINCIPAL
     principal.parent.mkdir(parents=True)
-    principal.write_bytes(verified_bytes(args.inputs / alpha3.PRINCIPAL, product["identity"]["demo_principal_sha256"]))
+    source = (args.bundle / alpha3.CORRECTED_PRINCIPAL if version == alpha3.RC2
+              else args.inputs / alpha3.PRINCIPAL)
+    principal.write_bytes(verified_bytes(source, product["identity"]["demo_principal_sha256"]))
 
 
 def prepare_inputs(args):
@@ -148,11 +151,12 @@ def prepare_inputs(args):
             require(product["signing_policy_sha256"] == args.trust_sha256,
                     "candidate signing policy differs from the independently pinned policy")
         if args.profile == ALPHA3_PRIVATE:
-            check_alpha3_inputs(args, inventory, product, model)
+            check_alpha3_inputs(args, inventory, product, model, manifest["platform_version"])
         if args.profile in HTTPS_PROFILES:
             _, identity = origins(product["origins"])
             edge = verified_bytes(args.bundle / "edge.conf", product["edge_sha256"])
-            require(edge == edge_config(product["origins"], restricted=args.profile == ALPHA3_PRIVATE)
+            require(edge == edge_config(product["origins"], restricted=args.profile == ALPHA3_PRIVATE,
+                                        multi_company=manifest["platform_version"] == alpha3.RC2)
                     and f"--hostname={identity}" in model["services"]["preview-identity"]["command"],
                     "domain edge or issuer differs from the signed topology")
             (args.work / "nginx.conf").write_bytes(edge)

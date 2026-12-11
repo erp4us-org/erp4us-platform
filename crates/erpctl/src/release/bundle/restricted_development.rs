@@ -85,6 +85,7 @@ struct Reachability {
 
 #[derive(Deserialize)]
 struct FrozenPins {
+    platform_version: Version,
     #[serde(deserialize_with = "super::unique_map")]
     published: BTreeMap<String, PublishedPin>,
 }
@@ -92,6 +93,13 @@ struct FrozenPins {
 #[derive(Deserialize)]
 struct PublishedPin {
     manifest: String,
+}
+
+#[derive(Deserialize)]
+struct CorrectedPins {
+    platform_version: Version,
+    preview_identity: PublishedPin,
+    demo_principal_sha256: String,
 }
 
 fn verify_alpha3(
@@ -155,10 +163,25 @@ fn verify_alpha3(
     {
         return Err(invalid());
     }
-    let pins: FrozenPins = serde_json::from_str(include_str!(
+    let mut pins: FrozenPins = serde_json::from_str(include_str!(
         "../../../../../infrastructure/alpha/alpha3-intake-169.json"
     ))
     .map_err(|_| invalid())?;
+    let corrected: CorrectedPins = serde_json::from_str(include_str!(
+        "../../../../../infrastructure/alpha/alpha3-intake-195.json"
+    ))
+    .map_err(|_| invalid())?;
+    let corrected_principal = if manifest.platform_version == corrected.platform_version {
+        *pins
+            .published
+            .get_mut("preview-identity")
+            .ok_or_else(invalid)? = corrected.preview_identity;
+        Some(corrected.demo_principal_sha256)
+    } else if manifest.platform_version == pins.platform_version {
+        None
+    } else {
+        return Err(invalid());
+    };
     for (role, pin) in pins.published {
         let package = match role.as_str() {
             "preview-identity" => "preview-keycloak".into(),
@@ -174,12 +197,24 @@ fn verify_alpha3(
         }
     }
     read_bound(directory, "edge.conf", edge, DOCUMENT_LIMIT)?;
-    read_bound(
+    let rehearsal = read_bound(
         directory,
         "rehearsal.json",
         &review.rehearsal_sha256,
         DOCUMENT_LIMIT,
     )?;
+    if let Some(principal) = corrected_principal {
+        let rehearsal: Value = serde_json::from_slice(&rehearsal).map_err(|_| invalid())?;
+        if rehearsal["identity"]["demo_principal_sha256"].as_str() != Some(&principal) {
+            return Err(invalid());
+        }
+        read_bound(
+            directory,
+            "multi-company-demo-principal.json",
+            &principal,
+            DOCUMENT_LIMIT,
+        )?;
+    }
     let proposal: Value = serde_json::from_slice(&read_bound(
         directory,
         "proposal.json",

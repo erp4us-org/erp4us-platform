@@ -1,0 +1,148 @@
+{
+  "actor_id": "80125f68-0e91-4486-ac10-511857d3b533",
+  "grants": [
+    {
+      "tenant_id": "ddcae139-c1e8-47d2-8b48-349cb6f30ce5",
+      "organization_id": "feb9ba8d-4caa-458d-9f07-fa3aa38e2ea1",
+      "permissions": [
+        "master-data.article.read",
+        "master-data.article-unit-roles.read",
+        "master-data.classification.read",
+        "master-data.partner.read",
+        "master-data.supplier-catalog.read",
+        "master-data.unit.read",
+        "sales.order.read",
+        "sales.order.draft.create",
+        "manufacturing.plan.read",
+        "manufacturing.production-run.read",
+        "inventory.reservation.read",
+        "inventory.material-plan.read",
+        "inventory.production-readiness.read",
+        "inventory.stock-threshold.read",
+        "procurement.proposal.read",
+        "procurement.purchase-order.read",
+        "procurement.manual-draft.read",
+        "procurement.supplier-quote-draft.read"
+      ]
+    },
+    {
+      "tenant_id": "ddcae139-c1e8-47d2-8b48-349cb6f30ce5",
+      "organization_id": "b7b2c2d5-0d18-4044-af54-dbedf96a9b70",
+      "permissions": [
+        "master-data.article.read",
+        "master-data.article-unit-roles.read",
+        "master-data.classification.read",
+        "master-data.partner.read",
+        "master-data.supplier-catalog.read",
+        "master-data.unit.read",
+        "sales.order.read",
+        "manufacturing.plan.read",
+        "manufacturing.production-run.read",
+        "inventory.reservation.read",
+        "inventory.material-plan.read",
+        "inventory.production-readiness.read",
+        "inventory.stock-threshold.read",
+        "procurement.proposal.read",
+        "procurement.purchase-order.read",
+        "procurement.manual-draft.read",
+        "procurement.supplier-quote-draft.read"
+      ]
+    },
+    {
+      "tenant_id": "ddcae139-c1e8-47d2-8b48-349cb6f30ce5",
+      "organization_id": "c1b107cc-d753-47a3-b7ea-8453083bb526",
+      "permissions": [
+        "master-data.article.read",
+        "master-data.article-unit-roles.read",
+        "master-data.classification.read",
+        "master-data.partner.read",
+        "master-data.supplier-catalog.read",
+        "master-data.unit.read",
+        "sales.order.read",
+        "manufacturing.plan.read",
+        "manufacturing.production-run.read",
+        "inventory.reservation.read",
+        "inventory.material-plan.read",
+        "inventory.production-readiness.read",
+        "inventory.stock-threshold.read",
+        "procurement.proposal.read",
+        "procurement.purchase-order.read",
+        "procurement.manual-draft.read",
+        "procurement.supplier-quote-draft.read"
+      ]
+    },
+    {
+      "tenant_id": "ddcae139-c1e8-47d2-8b48-349cb6f30ce5",
+      "organization_id": "d6af805a-6747-443c-a8ff-5bdaa046eecc",
+      "permissions": [
+        "master-data.article.read",
+        "master-data.article-unit-roles.read",
+        "master-data.classification.read",
+        "master-data.partner.read",
+        "master-data.supplier-catalog.read",
+        "master-data.unit.read",
+        "sales.order.read",
+        "manufacturing.plan.read",
+        "manufacturing.production-run.read",
+        "inventory.reservation.read",
+        "inventory.material-plan.read",
+        "inventory.production-readiness.read",
+        "inventory.stock-threshold.read",
+        "procurement.proposal.read",
+        "procurement.purchase-order.read",
+        "procurement.manual-draft.read",
+        "procurement.supplier-quote-draft.read"
+      ]
+    },
+    {
+      "tenant_id": "ddcae139-c1e8-47d2-8b48-349cb6f30ce5",
+      "organization_id": "e78c408d-b600-48a5-b757-595e97baabde",
+      "permissions": [
+        "master-data.article.read",
+        "master-data.article-unit-roles.read",
+        "master-data.classification.read",
+        "master-data.partner.read",
+        "master-data.supplier-catalog.read",
+        "master-data.unit.read",
+        "sales.order.read",
+        "manufacturing.plan.read",
+        "manufacturing.production-run.read",
+        "inventory.reservation.read",
+        "inventory.material-plan.read",
+        "inventory.production-readiness.read",
+        "inventory.stock-threshold.read",
+        "procurement.proposal.read",
+        "procurement.purchase-order.read",
+        "procurement.manual-draft.read",
+        "procurement.supplier-quote-draft.read"
+      ]
+    },
+    {
+      "tenant_id": "ddcae139-c1e8-47d2-8b48-349cb6f30ce5",
+      "organization_id": "f711406e-04f7-484d-93b3-1dbe60423588",
+      "permissions": [
+        "master-data.article.read",
+        "master-data.article-unit-roles.read",
+        "master-data.classification.read",
+        "master-data.partner.read",
+        "master-data.supplier-catalog.read",
+        "master-data.unit.read",
+        "sales.order.read",
+        "manufacturing.plan.read",
+        "manufacturing.production-run.read",
+        "inventory.reservation.read",
+        "inventory.material-plan.read",
+        "inventory.production-readiness.read",
+        "inventory.stock-threshold.read",
+        "procurement.proposal.read",
+        "procurement.purchase-order.read",
+        "procurement.manual-draft.read",
+        "procurement.supplier-quote-draft.read"
+      ]
+    }
+  ],
+  "platform_permissions": [
+    "platform.health.read",
+    "platform.runtime.read"
+  ]
+}

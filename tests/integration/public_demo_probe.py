@@ -194,7 +194,14 @@ def verify_restricted_alpha3():
     request(WORKSPACE, "/v1/classification/classes", "POST", status=405)
     request(WORKSPACE, "/v1/admin/runtime", "HEAD", status=405)
     request(WORKSPACE, "/administration", "POST", status=405)
-    for path in (REGISTER, "/v1/manufacturing/bom-revisions", f"/v1/sales/orders/{ARTICLE.split('/')[-1]}/confirm",
+    identifier = ARTICLE.rsplit("/", 1)[-1]
+    reservation = f"/v1/inventory/reservations/{identifier}/{identifier}"
+    proposal = f"/v1/procurement/proposals/by-plan/{identifier}"
+    for path in (f"{reservation}/material-plan/procurement-handoff", f"{proposal}/purchase-orders"):
+        assert request(WORKSPACE, path) == WORKSPACE.encode()
+        request(WORKSPACE, path, "POST", status=405)
+    request(WORKSPACE, f"{proposal}/purchase-orders/receipt-source", status=404)
+    for path in (REGISTER, "/v1/manufacturing/bom-revisions", f"/v1/sales/orders/{identifier}/confirm",
                  "/v1/admin/restart", "/v1/admin/diagnostic-logs", "/v1/admin/secrets",
                  "/v1/admin/workspace-model-health", "/v1/workspace/goals"):
         request(WORKSPACE, path, "POST", status=404)
