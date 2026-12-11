@@ -19,10 +19,9 @@ inventory and the runner together when changing a pin or the exercised scope.
 
 ## Populated classified catalog with scoped OIDC
 
-The existing `rehearsal` job extends the
-[populated catalog proof in Platform #174](https://github.com/erp4us-org/erp4us-platform/pull/174)
-to the Stage 02 combined filter
-([Platform #177](https://github.com/erp4us-org/erp4us-platform/issues/177)):
+The existing `rehearsal` job covers the
+[joined catalog filter](https://github.com/erp4us-org/erp4us-platform/pull/178)
+and [Article assignment with historical readback](https://github.com/erp4us-org/erp4us-platform/issues/179):
 
 ```sh
 python3 -B scripts/rehearsal/classified_catalog.py
@@ -41,6 +40,9 @@ Two passes of the existing v1 Article and classification seeds run against
 the same isolated Master Data store. The owner fixture verifies the
 definitions, assignments and filters on each pass; Platform compares the
 receipts for stable IDs and revisions, including the original `NM-SCREW`.
+A second published screw class revision adds optional integer and decimal
+slots through the existing synthetic seed identity. The catalog checks still
+use class revision 1 via the Article's pinned class link.
 
 Master Data then switches from the synthetic seed issuer to the qualified
 Keycloak image and its disposable Preview realm. The catalog reader has
@@ -57,11 +59,23 @@ a successful empty page. The class, single-filter and combined reads must
 deny a wrong tenant, a wrong organization, and the same-scope Article-only
 actor who can still read ordinary Article detail.
 
+In the same stack, the disposable Keycloak catalog steward uses Article read,
+classification read and classification assign only in NovaMotion. The steward
+reviews a correction to `NM-SCREW` with text, enum, integer zero, an exact
+decimal with unit, and an omitted optional integer. Review leaves the owner
+unchanged. Apply appends one assignment revision, and the scoped bookmark reads
+back its exact class pin and typed values. The owner denies reads and writes
+with either scope selector changed independently. After restarting Master
+Data with the same store, the catalog reader signs in at the original
+revision's bookmark, sees its original class and values, then reopens the
+newly saved revision. The current assignment has no edit control for that
+reader. The owner denies the reader's next-revision write, and the revision
+stays absent. Wrong-scope exact reads remain denied.
+
 This proof uses the loopback Workspace development server, real Keycloak and
-the Master Data owner. Numeric acceptance
-([Backend #483](https://github.com/erp4us-org/erp4us/pull/483)), stock and price
-facts, and frozen Alpha.3 artifact installation and exposure are outside this
-rehearsal.
+the Master Data owner. Joined numeric and boolean filters, boolean activation,
+stock and price facts, and frozen Alpha.3 artifact installation and exposure
+are outside this rehearsal.
 
 ## NovaMotion dataset and execution profile
 
