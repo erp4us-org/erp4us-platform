@@ -19,13 +19,14 @@ from material_allocation import start_quote_identity as start_preview_identity
 from qualified_identity import write_qualified_identity_override
 
 
-# Workspace #216's pinned Article lane uses this same Backend #480 owner.
-BACKEND = "055232bd5b61233cbdbd6fb28663cc501fa0fc9f"
-UI = "72c66448282dbb9a9744e405f6afb3970401d3c9"
+# Workspace #226's pinned Article lane uses this same Backend #492 owner.
+BACKEND = "7269a058bfb1c5b594832034c6e101782b6b02d4"
+UI = "3042b8db41d23f7cc596d598bbf1645ecd648d19"
 NOVA_SCOPE = ("ddcae139-c1e8-47d2-8b48-349cb6f30ce5", "3e793fb5-75a7-45f6-8f66-45a58fcec674")
 ARTICLE_READ = "master-data.article.read"
 CLASSIFICATION_READ = "master-data.classification.read"
 CLASSIFICATION_ASSIGN = "master-data.classification.assign"
+CLASSIFICATION_DEFINE = "master-data.classification.define"
 
 
 def grant_rehearsal_actors(identity):
@@ -36,8 +37,8 @@ def grant_rehearsal_actors(identity):
     for subject, permissions in (
         ("142a290f-4bbc-438e-aefe-e3697a8bcd16", [ARTICLE_READ, CLASSIFICATION_READ]),
         ("154474cf-c105-473e-9843-38dd023d8a39", [ARTICLE_READ]),
-        # Replace the pinned fixture's catalog-steward grants with just these three.
-        ("bcd39949-bac3-4fdb-ae0c-18af79e2b9d1", [ARTICLE_READ, CLASSIFICATION_READ, CLASSIFICATION_ASSIGN]),
+        ("bcd39949-bac3-4fdb-ae0c-18af79e2b9d1",
+         [ARTICLE_READ, CLASSIFICATION_READ, CLASSIFICATION_ASSIGN, CLASSIFICATION_DEFINE]),
     ):
         policy["principals"][subject]["grants"] = [{
             "tenant_id": NOVA_SCOPE[0], "organization_id": NOVA_SCOPE[1],
@@ -52,7 +53,7 @@ def seed_and_replay(backend, execution, compose, env):
                   env, timeout=1200)
     probe = """
 import json
-from article_classification import ATTRIBUTES, CLASSES, CATALOG_READER
+from article_classification import ATTRIBUTES, BOOLEAN_TYPES, CLASSES, CATALOG_READER, NUMERIC_RANGE
 from identity_fixture import token
 from novamotion_classification import seed, fixture_id
 from smoke import request, wait_until_ready
@@ -70,33 +71,66 @@ receipt['material_id'] = fixture_id('material')
 # Publish a newer schema without changing the seed's revision 1 assignments.
 steward = token(subject='synthetic-classification-steward')
 reader = token(subject=CATALOG_READER)
+assigner = token(subject='synthetic-classification-assigner')
 status, _, _ = request('/v1/units:register', b'{"code":"G"}', bearer=steward, method='POST')
 assert status in (201, 409), 'Could not register the synthetic mass unit'
 
-def publish(path, body):
-    status, _, _ = request(path, json.dumps(body).encode(), bearer=steward, method='PUT')
+def publish(path, body, *, writer=steward, headers=None):
+    status, _, _ = request(path, json.dumps(body).encode(), bearer=writer, method='PUT', extra_headers=headers)
     assert status in (201, 409), (path, status)
-    status, _, saved = request(path, bearer=reader)
+    status, _, saved = request(path, bearer=reader, extra_headers=headers)
     assert (status, saved) == (200, body), (path, 'Published definition differs from fixture')
 
-numeric_slots = []
-for key, name, constraint in (
-    ('count', 'Nominal count', {'type': 'integer'}),
-    ('mass', 'Nominal mass', {'type': 'decimal', 'unit': 'G'}),
-    ('spare_count', 'Nominal spare count', {'type': 'integer'}),
+mass, neighbor = '9007199254740993.000001', '9007199254740993.000002'
+facet_slots = []
+for key, name, constraint, headers in (
+    ('count', 'Nominal count', {'type': 'integer', 'range': {'min': 0, 'max': 8}}, NUMERIC_RANGE),
+    ('mass', 'Nominal mass', {'type': 'decimal', 'unit': 'G', 'range': {'min': mass, 'max': neighbor}}, NUMERIC_RANGE),
+    ('inspected', 'Inspection passed', {'type': 'boolean'}, BOOLEAN_TYPES),
+    ('spare_count', 'Nominal spare count', {'type': 'integer'}, None),
 ):
     attribute = fixture_id(key)
     receipt[key + '_id'] = attribute
-    publish(f'{ATTRIBUTES}/{attribute}', {'name': name, 'constraint': constraint})
-    numeric_slots.append({'attribute_id': attribute, 'required': False})
+    publish(f'{ATTRIBUTES}/{attribute}', {'name': name, 'constraint': constraint}, headers=headers)
+    facet_slots.append({'attribute_id': attribute, 'required': False})
 class_path = f'{CLASSES}/{receipt["class_id"]}/revisions'
 status, _, published = request(f'{class_path}/{receipt["revision"]}', bearer=reader)
 assert status == 200, 'Could not read the original screw schema'
 receipt['next_class_name'] = 'NovaMotion machine screw (nominal proof)'
 receipt['next_class_revision'] = receipt['revision'] + 1
 publish(f'{class_path}/{receipt["next_class_revision"]}', {
-    'name': receipt['next_class_name'], 'attributes': published['attributes'] + numeric_slots,
-})
+    'name': receipt['next_class_name'], 'attributes': published['attributes'] + facet_slots,
+}, headers=BOOLEAN_TYPES)
+
+receipt['motor_class_id'] = fixture_id('motor-facets')
+receipt['motors'] = []
+publish(f'{CLASSES}/{receipt["motor_class_id"]}/revisions/1', {
+    'name': 'NovaMotion motor inspection', 'attributes': facet_slots[:3],
+}, headers=BOOLEAN_TYPES)
+for sku, name, amount, count, inspected in (
+    ('NM-MOTOR', 'Servo motor', mass, 0, False),
+    ('NM-CLASS-MOTOR-UPPER', 'Servo motor, upper boundary', neighbor, 8, True),
+    ('NM-CLASS-MOTOR-UNKNOWN', 'Servo motor, inspection unrecorded', mass, None, None),
+):
+    path = f'/v1/articles:find-by-sku?sku={sku}'
+    status, _, article = request(path, bearer=reader)
+    if status == 404 and sku != 'NM-MOTOR':
+        status, _, _ = request('/v1/articles:register', json.dumps({'sku': sku, 'name': name}).encode(),
+                               method='POST')
+        assert status == 201, (sku, status)
+        status, _, article = request(path, bearer=reader)
+    assert status == 200 and article['name'] == name and article['revision'] == 1, (sku, status)
+    values = [{'attribute_id': receipt['mass_id'], 'nominal': {'type': 'decimal', 'value': amount, 'unit': 'G'}}]
+    if count is not None:
+        values.append({'attribute_id': receipt['count_id'], 'nominal': {'type': 'integer', 'value': count}})
+    if inspected is not None:
+        values.append({'attribute_id': receipt['inspected_id'], 'nominal': {'type': 'boolean', 'value': inspected}})
+    publish(f'/v1/articles/{article["id"]}/classification/revisions/1', {
+        'class_id': receipt['motor_class_id'], 'class_revision': 1, 'values': values,
+    }, writer=assigner, headers=BOOLEAN_TYPES)
+    receipt['motors'].append({
+        **{key: article[key] for key in ('id', 'sku', 'name', 'revision')}, 'assignment_revision': 1,
+    })
 print(json.dumps(receipt))
 """
     receipts = []

@@ -10,6 +10,8 @@ const wrongOrganization = '2886c61e-85d8-4688-813a-b59c6641f9f8';
 const wrongTenant = 'a260610d-ebcf-4bb7-b871-9d221ace30a8';
 const fixture = process.env.ERP4US_CLASSIFIED_CATALOG_RECEIPT;
 const identity = process.env.ERP4US_IDENTITY_DIR;
+const booleanTypes = { 'x-erp4us-classification-types': 'boolean' };
+const numericRange = { 'x-erp4us-classification-constraints': 'numeric-range' };
 
 test.use({
   ignoreHTTPSErrors: true,
@@ -50,15 +52,17 @@ async function ownerRequest(
   authorization: string,
   path: string,
   scope = novaMotion,
-  command?: Assignment,
+  command?: Assignment | AttributeDefinition,
+  headers: Record<string, string> = booleanTypes,
 ) {
   return page.evaluate(
-    async ({ authorization, path, scope, command }) => {
+    async ({ authorization, path, scope, command, headers }) => {
       const response = await fetch(path, {
         method: command ? 'PUT' : 'GET',
         headers: {
           authorization,
           ...scope,
+          ...headers,
           ...(command ? { 'content-type': 'application/json' } : {}),
         },
         body: command && JSON.stringify(command),
@@ -68,10 +72,11 @@ async function ownerRequest(
       });
       return {
         status: response.status,
-        body: response.ok ? await response.json() : null,
+        body:
+          response.ok || response.status === 422 ? await response.json() : null,
       };
     },
-    { authorization, path, scope, command },
+    { authorization, path, scope, command, headers },
   );
 }
 
@@ -80,6 +85,14 @@ const foreignScopes = [
   { ...novaMotion, 'x-erp4us-tenant': wrongTenant },
 ];
 
+interface CatalogArticle {
+  id: string;
+  sku: string;
+  name: string;
+  revision: number;
+  assignment_revision: number;
+}
+
 interface SeedReceipt {
   class_id: string;
   revision: number;
@@ -87,16 +100,13 @@ interface SeedReceipt {
   material_id: string;
   count_id: string;
   mass_id: string;
+  inspected_id: string;
   spare_count_id: string;
   next_class_name: string;
   next_class_revision: number;
-  articles: {
-    id: string;
-    sku: string;
-    name: string;
-    revision: number;
-    assignment_revision: number;
-  }[];
+  articles: CatalogArticle[];
+  motor_class_id: string;
+  motors: CatalogArticle[];
 }
 
 function rehearsalFixture() {
@@ -326,7 +336,10 @@ test('real OIDC: combined exact filters in the scoped NovaMotion Article catalog
 type Nominal =
   | { type: 'text' | 'enum'; value: string }
   | { type: 'integer'; value: number }
+  | { type: 'boolean'; value: boolean }
   | { type: 'decimal'; value: string; unit: string };
+
+type Criterion = { attribute_id: string } & Nominal;
 
 interface Assignment {
   class_id: string;
@@ -334,7 +347,167 @@ interface Assignment {
   values: { attribute_id: string; nominal: Nominal }[];
 }
 
+interface AttributeDefinition {
+  name: string;
+  constraint: {
+    type: 'decimal';
+    unit: string;
+    range: { min: string; max: string };
+  };
+}
+
 const mass = '9007199254740993.000001';
+const neighbor = '9007199254740993.000002';
+
+function facets(seed: SeedReceipt) {
+  return {
+    zero: { attribute_id: seed.count_id, type: 'integer', value: 0 },
+    exactMass: {
+      attribute_id: seed.mass_id,
+      type: 'decimal',
+      value: mass,
+      unit: 'G',
+    },
+    failedInspection: {
+      attribute_id: seed.inspected_id,
+      type: 'boolean',
+      value: false,
+    },
+  } as const;
+}
+
+function criteriaPath(catalog: string, ...criteria: Criterion[]) {
+  return `${catalog}?${new URLSearchParams({ criteria: JSON.stringify(criteria) })}`;
+}
+
+async function searchFacets(
+  page: Page,
+  catalog: string,
+  criteria: Criterion[],
+  ...matches: CatalogArticle[]
+) {
+  const region = page.getByRole('region', {
+    name: 'Find Articles by classification',
+  });
+  for (const [index, criterion] of criteria.entries()) {
+    if (index > 0)
+      await region.getByRole('button', { name: 'Add filter' }).click();
+    const row = region.getByRole('group', { name: `Filter ${index + 1}` });
+    await row
+      .getByLabel('Attribute filter')
+      .selectOption(criterion.attribute_id);
+    const value = row.getByLabel('Exact value');
+    if (criterion.type === 'boolean') {
+      await value.selectOption(String(criterion.value));
+    } else {
+      await value.fill(String(criterion.value));
+    }
+    if (criterion.type === 'decimal')
+      await expect(
+        row.getByText('Exact decimal (G)', { exact: false }),
+      ).toBeVisible();
+  }
+  const [response] = await Promise.all([
+    page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        response.request().method() === 'GET' &&
+        url.pathname === catalog &&
+        url.searchParams.has('criteria')
+      );
+    }),
+    region.getByRole('button', { name: 'Find Articles', exact: true }).click(),
+  ]);
+  expect(response.status()).toBe(200);
+  expect(
+    JSON.parse(new URL(response.url()).searchParams.get('criteria') ?? 'null'),
+  ).toEqual(criteria);
+  for (const [header, expected] of Object.entries(novaMotion))
+    expect(await response.request().headerValue(header), header).toBe(expected);
+  if (criteria.some(({ type }) => type === 'boolean'))
+    expect(
+      await response.request().headerValue('x-erp4us-classification-types'),
+    ).toBe('boolean');
+  expect(await response.json()).toEqual({ items: matches });
+  await expect(region.getByRole('link')).toHaveCount(matches.length);
+  for (const article of matches)
+    await expect(
+      region.getByRole('link', { name: `${article.sku} · ${article.name}` }),
+    ).toHaveAttribute('href', `/products/${article.id}?${scopeQuery()}`);
+  return region;
+}
+
+test('real OIDC: the scoped reader finds exact motor facets without treating unknown as zero or false', async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(90_000);
+  const { seed, identity } = rehearsalFixture();
+  const [motor, upper, unknown] = seed.motors;
+  const revision = `${seed.motor_class_id}/revisions/1`;
+  const catalog = `/v1/classification/classes/${revision}/articles`;
+  const authorization = await login(
+    page,
+    identity,
+    'production',
+    `/products/classifications/${revision}?${scopeQuery()}`,
+  );
+  await page
+    .getByLabel('Company and organization')
+    .selectOption({ label: 'NovaMotion' });
+  const { zero, exactMass, failedInspection } = facets(seed);
+  const upperMass = { ...exactMass, value: neighbor };
+  const region = await searchFacets(page, catalog, [upperMass], upper);
+  await expect(
+    region.getByText(`${neighbor} G`, { exact: true }),
+  ).toBeVisible();
+  await region.getByRole('button', { name: 'Reset filters' }).click();
+  await searchFacets(page, catalog, [zero, exactMass, failedInspection], motor);
+
+  const ordered = (...items: CatalogArticle[]) =>
+    items.sort((a, b) => a.id.localeCompare(b.id));
+  for (const [criterion, items] of [
+    [zero, [motor]],
+    [failedInspection, [motor]],
+    [{ ...failedInspection, value: true }, [upper]],
+    [{ ...zero, value: 8 }, [upper]],
+    [{ ...zero, value: 9 }, []],
+    [exactMass, ordered(motor, unknown)],
+  ] as const) {
+    expect(
+      await ownerRequest(page, authorization, criteriaPath(catalog, criterion)),
+    ).toEqual({
+      status: 200,
+      body: { items },
+    });
+  }
+  const combined = criteriaPath(catalog, zero, exactMass, failedInspection);
+  for (const scope of foreignScopes)
+    expect(
+      (await ownerRequest(page, authorization, combined, scope)).status,
+    ).toBe(403);
+
+  // The comparison actor can read this same Article, but cannot search its classification.
+  const context = await browser.newContext({ ignoreHTTPSErrors: true });
+  try {
+    const articleReader = await context.newPage();
+    const readerAuthorization = await login(articleReader, identity, 'auditor');
+    expect(
+      (
+        await ownerRequest(
+          articleReader,
+          readerAuthorization,
+          `/v1/articles/${motor.id}`,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (await ownerRequest(articleReader, readerAuthorization, combined)).status,
+    ).toBe(403);
+  } finally {
+    await context.close();
+  }
+});
 
 function assignmentFixture(seed: SeedReceipt) {
   const [screw] = seed.articles;
@@ -358,6 +531,10 @@ function assignmentFixture(seed: SeedReceipt) {
         attribute_id: seed.mass_id,
         nominal: { type: 'decimal', value: mass, unit: 'G' },
       },
+      {
+        attribute_id: seed.inspected_id,
+        nominal: { type: 'boolean', value: false },
+      },
     ],
   };
   const nextCommand: Assignment = {
@@ -374,6 +551,7 @@ function assignmentFixture(seed: SeedReceipt) {
     screw,
     detail,
     current,
+    revision,
     exact,
     bookmark,
     deniedWrite,
@@ -393,6 +571,8 @@ async function checkNominalValues(page: Page) {
     '0',
     'Nominal mass',
     `${mass} G`,
+    'Inspection passed',
+    'No',
     'Nominal spare count',
     'Unknown',
   ]);
@@ -412,8 +592,10 @@ test('real OIDC: a scoped steward reviews and appends exactly one typed assignme
   test.setTimeout(90_000);
   const { seed, identity } = rehearsalFixture();
   const {
+    screw,
     detail,
     current,
+    revision,
     exact,
     bookmark,
     deniedWrite,
@@ -456,6 +638,9 @@ test('real OIDC: a scoped steward reviews and appends exactly one typed assignme
     .selectOption('Brass');
   await page.getByLabel('Nominal count', { exact: true }).fill('0');
   await page.getByLabel('Nominal mass', { exact: true }).fill(mass);
+  await page
+    .getByLabel('Inspection passed', { exact: true })
+    .selectOption('false');
   await page.getByRole('button', { name: 'Review assignment' }).click();
   await checkNominalValues(page);
   expect(writes).toEqual([]);
@@ -487,6 +672,64 @@ test('real OIDC: a scoped steward reviews and appends exactly one typed assignme
   await checkNominalValues(page);
   expect(writes).toEqual([exact]);
 
+  await test.step('Master Data rejects incompatible units and values outside the definition bounds', async () => {
+    for (const [attribute, nominal, detail] of [
+      [
+        seed.mass_id,
+        { type: 'decimal', value: mass, unit: 'KG' },
+        'Incompatible nominal value, type or unit',
+      ],
+      [
+        seed.mass_id,
+        { type: 'decimal', value: '9007199254740993', unit: 'G' },
+        'Nominal value is outside the definition bounds',
+      ],
+      [
+        seed.mass_id,
+        { type: 'decimal', value: '9007199254740993.000003', unit: 'G' },
+        'Nominal value is outside the definition bounds',
+      ],
+      [
+        seed.count_id,
+        { type: 'integer', value: -1 },
+        'Nominal value is outside the definition bounds',
+      ],
+      [
+        seed.count_id,
+        { type: 'integer', value: 9 },
+        'Nominal value is outside the definition bounds',
+      ],
+    ] as const) {
+      const command = {
+        ...reviewed,
+        values: reviewed.values.map((entry) =>
+          entry.attribute_id === attribute
+            ? { attribute_id: attribute, nominal }
+            : entry,
+        ),
+      };
+      expect(
+        await ownerRequest(
+          page,
+          authorization,
+          deniedWrite,
+          novaMotion,
+          command,
+        ),
+      ).toEqual({
+        status: 422,
+        body: { status: 422, detail },
+      });
+      expect(
+        (await ownerRequest(page, authorization, deniedWrite)).status,
+      ).toBe(404);
+    }
+    expect(await ownerRequest(page, authorization, current)).toEqual({
+      status: 200,
+      body: reviewed,
+    });
+  });
+
   for (const scope of foreignScopes) {
     expect((await ownerRequest(page, authorization, exact, scope)).status).toBe(
       403,
@@ -496,6 +739,129 @@ test('real OIDC: a scoped steward reviews and appends exactly one typed assignme
         .status,
     ).toBe(403);
   }
+
+  await page
+    .getByRole('link', {
+      name: `Published class revision: ${seed.next_class_revision}`,
+      exact: true,
+    })
+    .click();
+  const catalog = `/v1/classification/classes/${seed.class_id}/revisions/${seed.next_class_revision}/articles`;
+  const { zero, exactMass, failedInspection } = facets(seed);
+  await searchFacets(page, catalog, [zero, exactMass, failedInspection], {
+    ...screw,
+    assignment_revision: revision,
+  });
+  const wrongUnit = criteriaPath(catalog, { ...exactMass, unit: 'KG' });
+  expect(await ownerRequest(page, authorization, wrongUnit)).toEqual({
+    status: 422,
+    body: { status: 422, detail: 'Incompatible nominal value, type or unit' },
+  });
+});
+
+test('real OIDC: the scoped steward reviews, publishes and reopens inclusive decimal bounds', async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const { identity } = rehearsalFixture();
+  const attributes = '/products/classifications/attributes';
+  const definition: AttributeDefinition = {
+    name: 'NovaMotion motor calibration mass',
+    constraint: {
+      type: 'decimal',
+      unit: 'G',
+      range: { min: mass, max: neighbor },
+    },
+  };
+  const authorization = await login(
+    page,
+    identity,
+    'catalog-steward',
+    `${attributes}?${scopeQuery()}`,
+  );
+  await page
+    .getByLabel('Company and organization')
+    .selectOption({ label: 'NovaMotion' });
+  await page
+    .getByRole('link', { name: 'Create a reusable attribute', exact: true })
+    .click();
+  const writes: string[] = [];
+  page.on('request', (request) => {
+    if (
+      request.method() === 'PUT' &&
+      new URL(request.url()).pathname.startsWith(
+        '/v1/classification/attributes/',
+      )
+    )
+      writes.push(new URL(request.url()).pathname);
+  });
+  await page.getByLabel('Canonical name').fill(definition.name);
+  await page.getByLabel('Value type').selectOption('decimal');
+  await page.getByLabel('Unit', { exact: true }).fill('G');
+  await page.getByLabel('Lower bound').fill(mass);
+  await page.getByLabel('Upper bound').fill(neighbor);
+  await page.getByRole('button', { name: 'Review definition' }).click();
+  const apply = page.getByRole('button', { name: 'Apply definition' });
+  await expect(apply).toBeVisible();
+  expect(writes).toEqual([]);
+  const [created] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.request().method() === 'PUT' &&
+        new URL(response.url()).pathname.startsWith(
+          '/v1/classification/attributes/',
+        ),
+    ),
+    apply.click(),
+  ]);
+  expect(created.status()).toBe(201);
+  expect(created.request().postDataJSON()).toEqual(definition);
+  expect(
+    await created.request().headerValue('x-erp4us-classification-constraints'),
+  ).toBe('numeric-range');
+  for (const [header, expected] of Object.entries(novaMotion))
+    expect(await created.request().headerValue(header), header).toBe(expected);
+  const path = new URL(created.url()).pathname;
+  expect(writes).toEqual([path]);
+  const link = page.getByRole('link', {
+    name: 'Open exact attribute definition',
+  });
+  const bookmark = `${attributes}/${path.split('/').at(-1)}/revisions/1?${scopeQuery()}`;
+  await expect(link).toHaveAttribute('href', bookmark);
+  await link.click();
+  await expect(page).toHaveURL(`${origin}${bookmark}`);
+  await expect(
+    page.getByRole('heading', { name: `${definition.name} · Revision 1` }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(`Inclusive bounds: ${mass} – ${neighbor}`),
+  ).toBeVisible();
+  expect(
+    await ownerRequest(
+      page,
+      authorization,
+      path,
+      novaMotion,
+      undefined,
+      numericRange,
+    ),
+  ).toEqual({
+    status: 200,
+    body: definition,
+  });
+  for (const scope of foreignScopes)
+    expect(
+      (
+        await ownerRequest(
+          page,
+          authorization,
+          path,
+          scope,
+          definition,
+          numericRange,
+        )
+      ).status,
+    ).toBe(403);
 });
 
 test(
