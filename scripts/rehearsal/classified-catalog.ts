@@ -921,20 +921,17 @@ async function addReusableDefinition(
   definition: { id: string; name: string },
 ) {
   await page.getByLabel('Exact term').fill(definition.name);
-  const [lookup] = await Promise.all([
-    page.waitForResponse(
-      (response) =>
-        response.request().method() === 'GET' &&
-        new URL(response.url()).pathname ===
+  const [request] = await Promise.all([
+    page.waitForRequest(
+      (request) =>
+        request.method() === 'GET' &&
+        new URL(request.url()).pathname ===
           '/v1/classification/attributes/resolve',
       { timeout: 10_000 },
     ),
-    page
-      .getByRole('button', { name: 'Find definitions', exact: true })
-      .press('Enter'),
+    page.getByRole('button', { name: 'Find definitions', exact: true }).click(),
   ]);
-  expect(lookup.status()).toBe(200);
-  const query = new URL(lookup.url()).searchParams;
+  const query = new URL(request.url()).searchParams;
   expect(query.get('locale')).toBe('en');
   expect(query.get('term')).toBe(definition.name);
   for (const [header, expected] of Object.entries({
@@ -942,7 +939,10 @@ async function addReusableDefinition(
     ...numericRange,
     ...booleanTypes,
   }))
-    expect(await lookup.request().headerValue(header), header).toBe(expected);
+    expect(await request.headerValue(header), header).toBe(expected);
+  const lookup = await request.response();
+  if (!lookup) throw new Error('Master Data definition lookup had no response');
+  expect(lookup.status()).toBe(200);
   expect(await lookup.json()).toEqual({
     outcome: 'unique',
     matches: [{ id: definition.id, revision: 1, label: definition.name }],
