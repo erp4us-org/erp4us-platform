@@ -19,9 +19,9 @@ from material_allocation import start_quote_identity as start_preview_identity
 from qualified_identity import write_qualified_identity_override
 
 
-# Workspace #216's pinned Article lane uses this same Backend #480 owner.
-BACKEND = "055232bd5b61233cbdbd6fb28663cc501fa0fc9f"
-UI = "72c66448282dbb9a9744e405f6afb3970401d3c9"
+# Workspace #226's pinned Article lane uses this same Backend #492 owner.
+BACKEND = "7269a058bfb1c5b594832034c6e101782b6b02d4"
+UI = "3042b8db41d23f7cc596d598bbf1645ecd648d19"
 NOVA_SCOPE = ("ddcae139-c1e8-47d2-8b48-349cb6f30ce5", "3e793fb5-75a7-45f6-8f66-45a58fcec674")
 ARTICLE_READ = "master-data.article.read"
 CLASSIFICATION_READ = "master-data.classification.read"
