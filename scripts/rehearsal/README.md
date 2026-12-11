@@ -20,8 +20,9 @@ inventory and the runner together when changing a pin or the exercised scope.
 ## Populated classified catalog with scoped OIDC
 
 The existing `rehearsal` job covers the
-[joined catalog filter](https://github.com/erp4us-org/erp4us-platform/pull/178)
-and [Article assignment with historical readback](https://github.com/erp4us-org/erp4us-platform/issues/179):
+[joined catalog filter](https://github.com/erp4us-org/erp4us-platform/pull/178),
+[Article assignment with historical readback](https://github.com/erp4us-org/erp4us-platform/pull/180)
+and [exact numeric and boolean facets](https://github.com/erp4us-org/erp4us-platform/issues/187):
 
 ```sh
 python3 -B scripts/rehearsal/classified_catalog.py
@@ -33,16 +34,19 @@ both seed and Preview Compose configurations without starting containers.
 The live runner removes its containers and volumes on exit.
 
 The [development source pins](classified_catalog.py) use
-[Backend #480](https://github.com/erp4us-org/erp4us/pull/480) at `055232bd5b`
-and [Workspace #216](https://github.com/erp4us-org/erp4us-ui/pull/216) at
-`72c6644828`. The Workspace's pinned Article owner lane uses the same Backend.
+[Backend #492](https://github.com/erp4us-org/erp4us/pull/492) at `7269a058bfb1c5b594832034c6e101782b6b02d4`
+and [Workspace #226](https://github.com/erp4us-org/erp4us-ui/pull/226) at
+`3042b8db41d23f7cc596d598bbf1645ecd648d19`. The Workspace's pinned Article
+owner lane uses the same Backend.
 Two passes of the existing v1 Article and classification seeds run against
 the same isolated Master Data store. The owner fixture verifies the
 definitions, assignments and filters on each pass; Platform compares the
 receipts for stable IDs and revisions, including the original `NM-SCREW`.
-A second published screw class revision adds optional integer and decimal
-slots through the existing synthetic seed identity. The catalog checks still
-use class revision 1 via the Article's pinned class link.
+A second published screw class revision adds optional bounded integer,
+bounded decimal, boolean and spare-count slots. The original text/enum
+catalog checks still use class revision 1 via the Article's pinned class
+link. The same seed publishes a motor inspection class and assigns its
+lower-bound, upper-bound and unrecorded inspection examples.
 
 Master Data then switches from the synthetic seed issuer to the qualified
 Keycloak image and its disposable Preview realm. The catalog reader has
@@ -59,23 +63,35 @@ a successful empty page. The class, single-filter and combined reads must
 deny a wrong tenant, a wrong organization, and the same-scope Article-only
 actor who can still read ordinary Article detail.
 
-In the same stack, the disposable Keycloak catalog steward uses Article read,
-classification read and classification assign only in NovaMotion. The steward
-reviews a correction to `NM-SCREW` with text, enum, integer zero, an exact
-decimal with unit, and an omitted optional integer. Review leaves the owner
-unchanged. Apply appends one assignment revision, and the scoped bookmark reads
-back its exact class pin and typed values. The owner denies reads and writes
-with either scope selector changed independently. After restarting Master
-Data with the same store, the catalog reader signs in at the original
-revision's bookmark, sees its original class and values, then reopens the
-newly saved revision. The current assignment has no edit control for that
-reader. The owner denies the reader's next-revision write, and the revision
-stays absent. Wrong-scope exact reads remain denied.
+The Keycloak reader searches the motor class in Workspace for an exact decimal
+and for the conjunction of integer zero, exact mass in G and boolean false.
+The decimals `9007199254740993.000001` and `9007199254740993.000002` stay distinct.
+The owner queries check both inclusive endpoints and confirm that the optional
+unrecorded count and inspection do not match zero or false, even on a motor
+with matching mass. The typed combined query is denied for an independent
+wrong tenant, wrong organization and the same-scope Article-only actor.
 
-This proof uses the loopback Workspace development server, real Keycloak and
-the Master Data owner. Joined numeric and boolean filters, boolean activation,
-stock and price facts, and frozen Alpha.3 artifact installation and exposure
-are outside this rehearsal.
+The Keycloak catalog steward has Article read and classification read, assign
+and define in NovaMotion. The steward reviews and applies a correction to
+`NM-SCREW` with text, enum, integer zero, an exact decimal in G, explicit false
+and an omitted optional integer. Review leaves the owner unchanged; Apply
+appends one assignment revision. The steward reopens the exact assignment and
+finds the corrected fastener through the same typed conjunction. Master Data
+rejects an incompatible unit and nominal values outside the inclusive bounds
+without appending a revision. The steward also uses the supported Workspace
+review and apply flow to publish and reopen a reusable bounded decimal
+definition. Class revision composition comes from the seed's owner API:
+Workspace #226 does not provide that authoring screen. The bounded
+definitions constrain assignment authoring; the catalog filters are exact
+equalities.
+
+After restarting Master Data with the same store, the reader signs in at the
+original assignment bookmark, sees its original class and values, then
+reopens the saved typed revision. The reader has no edit control, and the
+owner denies the reader's next-revision write and wrong-scope reads. This
+source rehearsal uses a loopback Workspace development server, real Keycloak
+and the Master Data owner. It does not establish stock or price facts or
+acceptance of installed Alpha.3 artifacts.
 
 ## NovaMotion dataset and execution profile
 
