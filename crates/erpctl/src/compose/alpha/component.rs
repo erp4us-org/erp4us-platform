@@ -24,7 +24,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-const JOURNAL: &str = "alpha.component.incomplete.json";
+pub(in crate::compose) const JOURNAL: &str = "alpha.component.incomplete.json";
 const READY_TIMEOUT: Duration = Duration::from_secs(12);
 pub const MAX_OVERRIDES: usize = 2;
 

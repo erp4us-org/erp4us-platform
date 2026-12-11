@@ -47,6 +47,7 @@ Use `erpctl <command> --help` (or `erpctl <group> <command> --help`) for the ins
 | `install [--dry-run]`, `start`, `stop`, `restart` | Install the signed development release or control its existing Compose project. |
 | `update plan`, `update download [--dry-run]`, `update status [--recovery]` | Check a signed candidate, prefetch exact image digests, or inspect the last prefetch attempt or pending recovery record. |
 | [`update plan-component`](#plan-a-selective-development-component-override) | Compare a reviewed component digest with a pinned alpha baseline and report the proposed change offline. |
+| [`reset plan`, `reset preflight`](#plan-a-synthetic-demo-reset) | Report exact demo candidates or revalidate a reviewed plan on the local daemon. Both commands are read-only with respect to the fixture. |
 | `update install` (`--dry-run` or `--yes`), `update recover --yes` | Apply an explicitly authorized compatible development update, or reconcile an interrupted update to the last committed release. |
 | `backup create`, `backup list`, `backup verify <bundle>`, `backup restore <bundle> --yes` | Create, list, verify or restore a Master Data backup. Restore requires a separate empty deployment on the exact same release. |
 
@@ -207,6 +208,79 @@ Selective execution is follow-up work under
 register alpha install state, validate the plan under the operation lock,
 implement readiness and recovery, then prove unchanged container IDs and
 volumes on a disposable host. This command makes no installed-update claim.
+
+### Plan a synthetic demo reset
+
+This proof supports a single disposable Linux amd64 fixture, as provisioned by
+[`erpctl_demo_reset.py`](../../tests/integration/erpctl_demo_reset.py). It uses
+the nightly `demo` profile, one signed `demo-store` image, and one private
+Compose-managed `local` volume mounted at `/data`. Compose runs the store
+fixture without network access. The regular installer, restricted alpha,
+and production are outside this provider. The [source Preview ownership
+preflight and reset rehearsal](../../scripts/rehearsal/README.md#restricted-source-reset-and-reseed)
+cover a separate Compose stack and do not register it for `erpctl reset`.
+
+An operator independent of the reset requester provisions the fixture and
+records its identity in the private, operator-owned `demo-reset.json` and
+`demo-reset.compose.json` under the deployment root. The fixture script is
+the reference for both JSON shapes. The registration binds the deployment
+UUID, explicit `demo` profile, `synthetic` classification, Compose project,
+local daemon ID, effective manifest SHA-256, full container ID, and the
+volume's provisioned instance UUID and creation time. Docker named volumes
+have no immutable ID; the UUID label and creation time are checked together
+with the exact name, project, owner and mount. Register from provisioning
+evidence; do not generate or refresh the registration from a reset request or
+from whatever the current daemon happens to report.
+
+```sh
+erpctl --root "$DEMO_ROOT" reset plan --deployment-id "$DEMO_ID" \
+  --manifest effective.json --signature effective.statement.json \
+  --trust-policy "$TRUST_POLICY" --trust-sha256 "$TRUST_SHA256" --output json
+
+erpctl --root "$DEMO_ROOT" reset preflight --deployment-id "$DEMO_ID" \
+  --manifest effective.json --signature effective.statement.json \
+  --trust-policy "$TRUST_POLICY" --trust-sha256 "$TRUST_SHA256" \
+  --expected-plan-sha256 "$REVIEWED_PLAN_SHA256" --output json
+```
+
+Both commands take the existing exclusive `operation.lock` (creating the
+lock file on first use) and refuse pending recovery or foreign lifecycle
+state, including alpha baseline and component state. They authenticate the
+nightly manifest under the independently pinned trust policy, match the
+effective hash to registration, and verify the live image identity, exact
+container and mount, and volume labels, driver and instance. Unknown or extra
+inventory fails closed, including other containers referencing the volume,
+even stopped ones. The fixed model
+rejects external stores, driver options and bind mounts. Docker access is
+limited to the local socket, and inspection output is restricted to the
+required metadata. The operator must control the root and daemon; Docker
+administrators can spoof labels and bypass the deployment lock. The lock
+covers cooperating lifecycle commands until inspection finishes. The plan
+cannot attest the contents of the volume or reserve resources after exit.
+
+The default `same_image_reset` keeps the effective image. To report a separate
+`reset_with_update` plan, pass `--update-manifest` and `--update-signature` to
+both commands. The optional update must be signed under the same current
+policy, declare a direct migration-free path, keep the data contracts and
+dataset version unchanged, and specify a different immutable image for the
+same role. The preflight does not fetch or qualify that candidate image.
+The SHA-256 binds the reported scope, effective release, optional update and
+ordered prerequisites; preflight re-inspects them and refuses a mismatch.
+Neither command authorizes execution.
+
+Before any reset execution is introduced, prove admission closure and write
+draining, session revocation, exact stopped-writer scope and recoverability
+under one continuous lock. On a disposable host, demonstrate repeatable,
+versioned seeding with actual owner services, readiness and representative
+order-to-delivery and tenant-isolation smoke tests before reopening. Also
+demonstrate failure and interruption recovery to the last known good state
+while admission remains closed, and separately qualify the systemd/timer
+behavior (including DST) if scheduling is added. See [Backend #153] and
+[Backend #152]. The BusyBox marker rehearsal proves scope, denials and
+unchanged data through preflight; it is not business seed or reset evidence.
+
+[Backend #153]: https://github.com/erp4us-org/erp4us/issues/153
+[Backend #152]: https://github.com/erp4us-org/erp4us/issues/152
 
 ## CI build
 

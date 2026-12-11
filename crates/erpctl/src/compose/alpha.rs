@@ -26,7 +26,7 @@ pub mod component;
 
 const INTENT: &str = "alpha.intent.json";
 const BASELINE: &str = "alpha.installed.json";
-const SNAPSHOT: &str = "alpha.compose.json";
+pub(super) const SNAPSHOT: &str = "alpha.compose.json";
 const PROJECT_LABEL: &str = "com.docker.compose.project";
 const DOCUMENT_LIMIT: usize = 1024 * 1024;
 
@@ -576,7 +576,10 @@ fn inspect_image(reference: &str) -> Result<String, BaselineError> {
     inspect_fixture_image(reference, false)
 }
 
-fn inspect_fixture_image(reference: &str, without_volumes: bool) -> Result<String, BaselineError> {
+pub(super) fn inspect_fixture_image(
+    reference: &str,
+    without_volumes: bool,
+) -> Result<String, BaselineError> {
     let (id, os, arch, digests, has_volumes): (String, String, String, Vec<String>, bool) = decode(
         &docker(&[
             "image",
@@ -603,7 +606,7 @@ fn inspect_fixture_image(reference: &str, without_volumes: bool) -> Result<Strin
     Ok(id)
 }
 
-fn daemon_id() -> Result<String, BaselineError> {
+pub(super) fn daemon_id() -> Result<String, BaselineError> {
     let (identity, os, arch): (String, String, String) = decode(&docker(&[
         "info",
         "--format",
@@ -623,7 +626,7 @@ fn decode<T: serde::de::DeserializeOwned>(output: &str) -> Result<T, BaselineErr
     serde_json::from_str(output).map_err(|_| BaselineError::RuntimeMismatch)
 }
 
-fn docker(args: &[&str]) -> Result<String, BaselineError> {
+pub(super) fn docker(args: &[&str]) -> Result<String, BaselineError> {
     let mut command = local_docker();
     command.args(["--host", LOCAL_HOST]).args(args);
     capture(command)

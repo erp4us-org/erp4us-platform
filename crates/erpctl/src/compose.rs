@@ -20,6 +20,7 @@ use crate::{
 
 pub mod alpha;
 pub mod backup;
+pub mod reset;
 #[cfg(target_os = "linux")]
 pub mod restart_agent;
 pub mod update;
