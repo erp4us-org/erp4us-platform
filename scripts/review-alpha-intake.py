@@ -225,6 +225,28 @@ def verify(intake, evidence):
         check_workspace(intake, archive, configs[WORKSPACE])
 
 
+def check_alpha3_workspace(intake, evidence, profile):
+    workspace = intake["workspace"]
+    require(workspace["backend_revision"] == intake["backend"]["revision"],
+            "Workspace Backend revision")
+    config = registry_config(evidence, intake["published"][WORKSPACE])
+    runtime = config["config"]
+    require(runtime["Labels"]["org.opencontainers.image.revision"] == workspace["revision"],
+            "Workspace OCI revision")
+    require(runtime["Entrypoint"] == ["nginx"] and runtime["User"] == "101:101"
+            and "8080/tcp" in runtime["ExposedPorts"]
+            and runtime["Healthcheck"]["Test"] == profile["services"][WORKSPACE]["healthcheck"]["test"],
+            "Workspace nginx runtime contract")
+    publication = workspace["publication"]
+    with ZipFile(BytesIO(checked((evidence / "ui-publication.zip").read_bytes(),
+                                 publication["sha256"], "Workspace publication ZIP"))) as archive:
+        checked(archive.read("publication.json"), publication["receipt_sha256"], "Workspace receipt")
+        checked(archive.read("review.json"), workspace["review_sha256"], "Workspace promotion review")
+        preflight = json.loads(archive.read("preflight.json"))
+        require(preflight["review_sha256"] == workspace["review_sha256"], "Workspace review binding")
+        check_workspace(intake, archive, config)
+
+
 def alpha3_operator_plan(profile, observed, stores, principal, parameters):
     """Project the hashed base topology into an unsigned review record, never Compose."""
     workspace_origin, identity_origin, port = parameters
@@ -249,7 +271,7 @@ def alpha3_operator_plan(profile, observed, stores, principal, parameters):
             "container_port": 8443,
             "workspace_upstream": "http://workspace-ui:8080",
             "identity_upstream": "https://preview-identity:8443",
-            "pending_workspace_services": ["domain-edge", WORKSPACE],
+            "image_binding": observed[WORKSPACE],
             "admin_reads": ["GET /v1/admin/application-health", "GET /v1/admin/runtime"],
         },
         "scoped_demo_oidc": {
@@ -265,7 +287,7 @@ def alpha3_operator_plan(profile, observed, stores, principal, parameters):
                 "base_command": spec.get("command"),
                 "one_shot": name in one_shots,
             }
-            for name, spec in services.items() if spec["image_role"] != WORKSPACE
+            for name, spec in services.items()
         },
         "base_store_review_applies_to_candidate": False,
     }
@@ -273,7 +295,7 @@ def alpha3_operator_plan(profile, observed, stores, principal, parameters):
 
 def alpha3_report(intake, evidence, operator_parameters=None):
     require(intake["disposition"] == "partial-review-only" and intake["platform"] == "linux/amd64"
-            and intake["workspace"] is None and intake["upgrade_paths"] == [], "Alpha.3 partial intake")
+            and intake["upgrade_paths"] == [], "Alpha.3 partial intake")
     backend = intake["backend"]
     publication = backend["publication"]
     with ZipFile(BytesIO(checked((evidence / "backend.zip").read_bytes(),
@@ -293,7 +315,7 @@ def alpha3_report(intake, evidence, operator_parameters=None):
             and receipt["promotion"]["run_attempt"] == str(backend["promotion_attempt"]),
             "Alpha.3 Backend producer or promotion")
     published = intake["published"]
-    require(published.keys() == BACKEND_ROLES | {IDENTITY}, "Alpha.3 observed roles")
+    require(published.keys() == BACKEND_ROLES | PACKAGES.keys(), "Alpha.3 observed roles")
     images = {image["role"]: image for image in receipt["images"] if not image["optional"]}
     require(images.keys() == BACKEND_ROLES, "Alpha.3 receipt role set")
     observed = {}
@@ -314,7 +336,8 @@ def alpha3_report(intake, evidence, operator_parameters=None):
     stores = json.loads(checked(STORE_REVIEW.read_bytes(), intake["rehearsal_store_review_sha256"],
                                "rehearsal store review"))["stores"]
     require({spec["image_role"] for spec in profile["services"].values()} == PRODUCT_ROLES
-            and stores.keys() == STORE_ROLES, "Alpha.3 base topology roles")
+             and stores.keys() == STORE_ROLES, "Alpha.3 base topology roles")
+    check_alpha3_workspace(intake, evidence, profile)
     require(intake["static_inputs"].keys() == STATIC_INPUTS, "Alpha.3 static input set")
     for path, expected in {
         **intake["static_inputs"], **intake["automation_source_references"],
@@ -330,7 +353,7 @@ def alpha3_report(intake, evidence, operator_parameters=None):
             name: observed[spec["image_role"]] for name, spec in profile["services"].items()
             if spec["image_role"] in observed
         },
-        "pending_workspace_services": ["domain-edge", WORKSPACE],
+        "domain_edge_image_binding": observed[WORKSPACE],
         "rehearsal_store_pins_not_approved_for_install": stores,
     }
     if operator_parameters is not None:

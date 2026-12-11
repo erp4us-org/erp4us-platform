@@ -53,6 +53,10 @@
     "preview-identity": {
       "manifest": "sha256:6516ee25d7eb95cc6eaf222eace815333314d8f52ddae74fcbcaf7d6d1cd9520",
       "config": "sha256:aaeb343608dae2a4ebd3ea0b056bbde588c1bafc94c82405c52308c9c7dbe51e"
+    },
+    "workspace-ui": {
+      "manifest": "sha256:8e68c9dc6962d3c4f8323eab2ad831d4233400f66e299f1a11ffd1a90a1e6d9b",
+      "config": "sha256:5550bde8ff4397277633e5cc0cab58efbd28183f28b2303ab462ba43985bf778"
     }
   },
   "identity": {
@@ -81,6 +85,20 @@
     "tests/integration/compose.automation-dispatch.yaml": "ff646d334be92a6f703c22735cdcdd2bc94e2b3a3edf95ed1f51e9ad6d4cc4c6",
     "tests/integration/automation_receipt_broker.py": "538afdf6fbaa41595ed0cb1ad3f6dd7ef01ff7bd3cf68c4b1081f37c3aa221b8"
   },
-  "workspace": null,
+  "workspace": {
+    "revision": "f4d96a54b381d2876a61596b48c191b614f020cd",
+    "backend_revision": "4112be9042d7c22f4c669965d150d5b07f636cfd",
+    "compatibility_run": 48654562009,
+    "quality_run": 48654562055,
+    "promotion_run": 48715345116,
+    "promotion_attempt": 2,
+    "promotion_revision": "72c66448282dbb9a9744e405f6afb3970401d3c9",
+    "publication": {
+      "artifact": 16490012296,
+      "sha256": "b049461b148b3990dfe59e8653a233de6eb77879a81b7110ecb94606de487f12",
+      "receipt_sha256": "0eb7b00a54d21dd9ef5d49f1b84c58e1575dbe594f4c13b91d0fa5a2c4557d3c"
+    },
+    "review_sha256": "655837e073edabe30caa4b16ed20aa336c35798728520a93468d6298e99b5372"
+  },
   "upgrade_paths": []
 }
