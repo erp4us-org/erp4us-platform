@@ -194,6 +194,47 @@ These are source identities for review; there is no seed file to download
 or execute on the host. Author the BOM through the private operator setup
 path with its own verified grant, rather than adding a Demo edge mutation.
 
+### Multi-company grant input for a corrected candidate
+
+[Platform #193](https://github.com/erp4us-org/erp4us-platform/issues/193)
+prepares an [explicit scope fixture](../../infrastructure/alpha/alpha3-multi-company-demo.json)
+for a separately reviewed candidate. Using the pinned `source/` directory
+staged above, render the proposed single Demo principal:
+
+```bash
+# Stage the catalog at its repository-relative path first. The renderer
+# checks both owner inputs against the frozen hashes.
+CATALOG=services/master-data/src/novamotion-companies-v2.json
+mkdir -p "$EVIDENCE/source/$(dirname "$CATALOG")"
+curl -fsS "https://raw.githubusercontent.com/erp4us-org/erp4us/4112be9042d7c22f4c669965d150d5b07f636cfd/$CATALOG" \
+  -o "$EVIDENCE/source/$CATALOG"
+python3 -B scripts/alpha3_demo_grants.py "$EVIDENCE/source" > "$EVIDENCE/multi-company-demo-principal.json"
+```
+
+The output preserves the verified Demo actor, the Automation grant and the
+two platform reads. It adds the existing business read permissions in the
+other five v2 companies under the same tenant. Sales draft creation stays
+Automation-only; the separate BOM author is outside this principal. The v1
+seed, unlisted organizations and other tenants are outside the grant.
+
+The existing classified-catalog source lane reuses the owner v2 catalog
+assertions and synthetic issuer for this exact principal, and calls the
+Diagnostics owner directly with that bearer to check restart denials.
+Real OIDC and Workspace navigation in the corrected installation still
+need exact-candidate evidence.
+
+Under #167, bind the resulting principal bytes to the verified Demo subject
+in a new reviewed candidate after the qualified Keycloak digest is available
+from [Backend #444](https://github.com/erp4us-org/erp4us/issues/444).
+The frozen planner and runner still require the Automation-only principal's
+hash; substituting this file into that bundle will fail verification. The
+frozen edge also omits Inventory and Procurement API routes. The v2 seed
+supplies Articles and partners across the six companies; Sales admission
+has a priced product only in Automation. Nonempty downstream execution
+views need records and the missing Inventory, Manufacturing and Sales
+proof capabilities listed above. A grant cannot create those records or
+turn on those owner capabilities.
+
 ## Executable Demo route and assembly fixture
 
 ```bash
