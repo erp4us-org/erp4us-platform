@@ -336,6 +336,9 @@ def alpha3_checks(work, cli, *, corrected=False):
     finished = render(approval, propose=False)
     assert json.loads(finished["manifest.json"])["upgrade_paths"] == []
     assert json.loads(finished["manifest.json"])["platform_version"] == version
+    fixture.manifest.write_bytes(finished["manifest.json"])
+    subprocess.run((cli, "release", "validate", fixture.manifest, "--channel", "nightly"),
+                   check=True, stdout=subprocess.DEVNULL, timeout=20)
 
     def verify(files, *, option=f"--{ALPHA3_PRIVATE}", accepted=False):
         for name, data in files.items():
