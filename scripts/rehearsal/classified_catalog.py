@@ -175,7 +175,7 @@ def rehearse(work, check_config):
                        env=browser_env, check=True, timeout=300)
         execution.run([*compose, "restart", "master-data"], env, timeout=90)
         execution.run(["python3", "-B", "-c", "from smoke import wait_until_ready; wait_until_ready()"],
-                      env, timeout=75)
+                      env | {"PYTHONPATH": "tests/integration"}, timeout=75)
         subprocess.run([*browser_test, "--grep", "@owner-restart"], cwd=ui,
                        env=browser_env, check=True, timeout=180)
     finally:
