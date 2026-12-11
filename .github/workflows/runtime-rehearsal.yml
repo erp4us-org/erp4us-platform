@@ -115,13 +115,13 @@ jobs:
           python3 scripts/rehearsal/material_allocation.py --qualified-identity
           --supplier-quote --configured-units --saved-offers
           --seed-profile scripts/rehearsal/seed-profile-v1.json --article-search
-      - name: Rehearse six NovaMotion v2 catalogs, saved drafts and the Automation reference with real OIDC
+      - name: Rehearse the rich NovaMotion development catalog and Automation reference with real OIDC
         if: matrix.lane == 'v2-catalogs-reference'
         env:
           TMPDIR: ${{ runner.temp }}
         run: >-
           python3 scripts/rehearsal/material_allocation.py --qualified-identity
-          --company-catalogs 10000 --company-reference
+          --company-profile rich --company-reference
       - name: Rehearse the same Automation v1 order through receiving, production, dispatch and saved Workspace review with real OIDC
         if: matrix.lane == 'v1-automation-receiving'
         env:

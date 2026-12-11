@@ -1,0 +1,38 @@
+{
+  "NM2-AUT": [
+    "Enclosed linear actuator for washdown conveyors",
+    "Servo-driven lift column for assembly cells",
+    "Motor mit Haltebremse für Hubachsen",
+    "Sicherheitslichtgitter für Roboterzellen"
+  ],
+  "NM2-TIM": [
+    "Getrocknete Fichtenlatte für den Innenausbau",
+    "Geriffelte Lärchendiele für Terrassen",
+    "Birken-Sperrholzplatte für den Möbelbau",
+    "Brettschichtholzträger für sichtbare Dachstühle"
+  ],
+  "NM2-TRD": [
+    "Stackable Euro tote for parts distribution",
+    "Reusable insulated crate for regional freight",
+    "Tamper-evident strap kit for returnable containers",
+    "Foldable pallet collar for mixed shipments"
+  ],
+  "NM2-SVC": [
+    "Remote commissioning consultation for conveyor controls",
+    "On-site operator training for automated cells",
+    "Preventive maintenance planning workshop",
+    "Machine safety documentation review"
+  ],
+  "NM2-USA": [
+    "Hardened locating pin for welding fixtures",
+    "Sealed bearing cartridge for drive shafts",
+    "Washdown motor with stainless housing",
+    "Threaded insert for machine guarding"
+  ],
+  "NM2-CHN": [
+    "Welded steel base for modular production lines",
+    "Machined aluminum carriage for pick-and-place robots",
+    "Powder-coated enclosure for drive controllers",
+    "Ground mounting plate for linear guide rails"
+  ]
+}

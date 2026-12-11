@@ -207,6 +207,79 @@ existing `material-allocation` job logs for the measured values at the tested
 Platform revision. The v1 execution proof stays bound to its original
 organization, warehouse and EA quantities and remains ship-complete only.
 
+### NovaMotion v2 development catalogs (#200)
+
+Run from the Platform root on a disposable Linux amd64 host with Docker
+Compose, the pinned Rust/Node toolchain and Playwright's Chromium system
+dependencies (the runner invokes `playwright install-deps`). Use the assigned
+`COMPOSE_PROJECT_NAME` if provided; it must start empty. Set `TMPDIR` to a
+writable temporary directory with room for source and build downloads.
+
+```sh
+python3 scripts/rehearsal/material_allocation.py --qualified-identity --company-profile quick
+python3 scripts/rehearsal/material_allocation.py --qualified-identity --company-profile rich --company-reference
+```
+
+| Profile | Companies | Articles | Customers | Suppliers |
+|---|---:|---:|---:|---:|
+| `quick` | 6 | 48 (8 each) | 24 | 24 |
+| `rich` | 6 | 10,000 (1,667 in the first four; 1,666 in the last two) | 300 | 150 |
+
+`quick` reduces seeding and paginated reads; initial image, Registry and
+browser setup still runs. Replace `--qualified-identity` with `--check-config`
+to verify the Compose models without starting containers. The existing
+`v2-catalogs-reference` CI lane runs `rich` with the Automation reference.
+
+Both sizes use the [same development family descriptions](novamotion-development-families.json)
+in a temporary checkout of the pinned Backend. Its v2 generator accepts four
+Article families per company and creates numbered series; these are catalog
+descriptions, with no taxonomy or classification assignments. The overlay
+changes only the embedded manifest's family descriptions. The owner generates
+the same company scopes, IDs, SKUs and partner codes in both profiles.
+Partner names and market profiles are the owner's deterministic synthetic data.
+Goods use registered `EA` unit roles; Services has `H` but no stock roles.
+
+The automated journey uses these business keys, which later browser tests
+can also reuse:
+
+1. Select **NovaMotion Automation** (scope prefix `feb9ba8d`) and search
+   `motor`: `NM2-AUT-00003` is **Motor mit Haltebremse für Hubachsen**.
+   In **NovaMotion Components USA** (`e78c408d`), the same query finds
+   `NM2-USA-00003`, **Washdown motor with stainless housing**. The pinned
+   Workspace selector still shows UUID prefixes; named selection and the
+   browse/edit UX depend on [UI #234][development-ui] and [Backend #518][development-owner].
+2. Browse customers or suppliers, search by displayed name or code, and
+   reopen the scoped profile. For example, `NM2-AUT-CUSTOMER-002` is
+   **Alder Bridge Packaging Systems GmbH**. Switching company clears the
+   result; a partner ID from another company is unreadable in the new scope.
+3. The five goods companies each get four real supplier bindings and
+   configured-unit quote drafts. In Automation, `NM2-AUT-Q-00001` links
+   `NM2-AUT-00001` to `NM2-AUT-SUPPLIER`; the owner validates the terms and
+   saves the calculation. The manual purchase draft bookmark proof creates
+   a separate Trading draft through Procurement.
+4. With `--company-reference`, Manufacturing authors BOM `NM2-AUT-00002/A`,
+   its existing seed sets the price, and Sales saves and confirms a three-unit
+   order for `NM2-AUT-CUSTOMER-002`. A requirements preview resolves six
+   units of the component. See the [Automation reference](#automation-v2-reference-authored-bom-and-priced-customer-order).
+
+The rehearsal verifies paginated counts and scoped identities, name search
+and detail readback, denied scopes, supplier/Article references, and
+unchanged catalog and quote receipts after seed replay and owner restart.
+Job logs include seed/replay wall time and representative search-to-render
+latencies at the actual profile size; these are samples rather than an SLA.
+The runner starts with empty project resources and ends with
+`docker compose down --volumes`; each full rerun uses fresh stores. Within
+a run the same-store replay checks idempotency. Shrinking a seeded profile
+does not delete data: reset the disposable volumes to change sizes.
+
+The owner quote path supports specific draft IDs and supplier references;
+bulk quotes, price tiers and issued purchase documents are outside that path.
+The pinned Automation path ends at requirements preview: the Inventory
+execution fixture does not provide a warehouse or available stock in this
+scope, so no saved plan, reservation, receipt, dispatch, delivery, invoice or
+transaction history is seeded. [Backend #152][owner-scale] tracks the wider
+scenario. These are development source fixtures.
+
 ### Six-company v2 catalog, Workspace browsing and saved quote sample
 
 On a disposable Linux amd64 host with Docker bind mounts and the same toolchain
@@ -217,7 +290,7 @@ python3 scripts/rehearsal/material_allocation.py --qualified-identity --company-
 python3 scripts/rehearsal/material_allocation.py --qualified-identity --company-catalogs 10000
 ```
 
-The default is **120 v2 Articles** (20 per company). The CI command requests
+The default is **120 v2 Articles** (20 per company). The second command requests
 **10,000 v2 Articles** (1,667 in each of the first four companies, 1,666 in
 each of the last two). Both commands request **500 customers** and **250
 suppliers** across six companies using [the owner's seed options][seed-v2-owner].
@@ -228,8 +301,7 @@ loopback OIDC and HTTPS identity Compose models without starting services. Use t
 `COMPOSE_PROJECT_NAME` if provided; it must start empty, and ports 4200, 9443,
 14201, 18180 and 18194 must be free on loopback.
 
-The existing `material-allocation` job runs the scale command with
-`--company-reference` in its own disposable project after the v1 reference execution. The source pair is pinned
+The development and original catalog runs use the same source pair, pinned
 in [`novamotion_v2.py`](novamotion_v2.py): [Backend #422 main CI][v2-backend-ci]
 and [UI #176][v2-ui] with [main UI CI][partner-ui-ci] and
 [main pinned backend compatibility][partner-ui-compatibility]. The local Master Data image supplies
@@ -366,6 +438,8 @@ The existing v1 reference still exercises downstream stages in the legacy
 scope. The v2 rehearsal does not activate the internal exact path.
 
 [scale]: https://github.com/erp4us-org/erp4us-platform/issues/132
+[development-owner]: https://github.com/erp4us-org/erp4us/issues/518
+[development-ui]: https://github.com/erp4us-org/erp4us-ui/issues/234
 [profile-pr]: https://github.com/erp4us-org/erp4us-platform/pull/133
 [owner-scale]: https://github.com/erp4us-org/erp4us/issues/152
 [order-seed]: https://github.com/erp4us-org/erp4us/pull/311
