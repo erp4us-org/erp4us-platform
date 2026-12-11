@@ -566,7 +566,7 @@ An input mismatch, failed pull, digest mismatch or wrong platform fails the job.
 
 | Lane | Identity path |
 | --- | --- |
-| `material-allocation` (joined v1, v2/HTTPS and scoped Automation receiving) | Compose override removes the identity build and runs the digest with `pull_policy: never`. |
+| `material-allocation` lanes (execution/quotes/search, v2/HTTPS catalogs, and scoped Automation receiving) | Each lane's Compose override removes the identity build and runs the digest with `pull_policy: never`. |
 | `reset-reseed`, `operator-entry` | Tag the exact image locally on the dedicated runner and start it with `--no-build --pull never` in a temporary copy of `demo-start.sh`. This preserves the byte-pinned Compose file list in ownership labels. Both verify the running image ID against the pulled digest. The owner build, configuration, seed, reset and browser assertions still run in their respective lanes. |
 | `rehearsal`, `exact-plan-grants`, `alpha-bundle`, Platform CI syntax, diagnostics and public-edge fixtures | No Keycloak/Maven build: synthetic identity data, broker- or registry-only checks, inactive services, or fixture images. |
 | Local source launcher, explicit source material allocation, optional `keycloak-theme` | Source evidence for the development recipe or theme inputs. The development recipe retains its checksum-verified Maven transport fallback. Backend `compose-oidc` still exercises changed identity source, and its independent advisory workflow builds and scans the development recipe. |
@@ -808,11 +808,15 @@ python3 scripts/rehearsal/material_allocation.py
 The script uses a fresh project name unless `COMPOSE_PROJECT_NAME` is set;
 an explicitly selected project must have no existing resources.
 
-The `material-allocation` job in the existing **Pinned runtime rehearsal**
-workflow runs `--qualified-identity --supplier-quote --configured-units --saved-offers` on a
-separate GitHub-hosted runner. Without `--supplier-quote` the script shares the
-Backend and UI pins with the `rehearsal`, `reset-reseed`, and `operator-entry`
-jobs.
+The **Pinned runtime rehearsal** workflow runs three real-OIDC lanes in
+parallel: `execution-quotes-search`, `v2-catalogs-reference`, and
+`v1-automation-receiving`. Each uses a separate GitHub-hosted runner with its
+own Compose project and loopback ports. The `material-allocation` check
+requires all three lanes to pass. The execution lane runs
+`--qualified-identity --supplier-quote --configured-units --saved-offers`
+with the v1 seed profile and Article search. Without `--supplier-quote` the
+script shares the Backend and UI pins with the `rehearsal`, `reset-reseed`,
+and `operator-entry` jobs.
 To render the Compose model, run `python3 scripts/rehearsal/material_allocation.py --check-config`
 (append `--supplier-quote --configured-units --saved-offers` to validate the CI quote profile);
 standalone Compose v2 or later works without a daemon for this check.
