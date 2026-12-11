@@ -5,8 +5,9 @@ Refs [Platform #167](https://github.com/erp4us-org/erp4us-platform/issues/167) a
 
 **Clean install first.** The [coordination decision on #167](https://github.com/erp4us-org/erp4us-platform/issues/167#issuecomment-7596234594)
 sets first acceptance to clean installation and retained stop/start.
-`0.1.0-alpha.3-rc.1` remains a draft identifier until matching owner
-publications and configuration are reviewed. The current published baseline
+`0.1.0-alpha.3-rc.1` is an unsigned candidate identifier. The matching
+owner publications are available; the restricted installation configuration
+still needs review. The published baseline
 and the newer shipment rehearsal have different runtime inputs:
 
 | Input | Published Alpha.2 baseline | Alpha.3 shipment rehearsal |
@@ -31,11 +32,12 @@ shipment and Sales reconciliation with real OIDC, including restart and
 replay. It does not supply published registry digests for those owner
 images or establish a single-user public demo profile.
 
-## Exact partial intake (Platform #169)
+## Exact image intake (Platform #169 / #181)
 
 The [review packet](../../infrastructure/alpha/alpha3-intake-169.json) binds
 Backend `4112be9042d7c22f4c669965d150d5b07f636cfd`, its SDK and lockfile, seven
-standard owner image pairs, and the unchanged Keycloak pair. Reuse the
+standard owner image pairs, the unchanged Keycloak pair, and the matching
+published Workspace. Reuse the
 [verified qualification, anonymous readback and sandbox pulls on #167](https://github.com/erp4us-org/erp4us-platform/issues/167#issuecomment-7600818195)
 and the [operator's Backend pre-pull](https://github.com/erp4us-org/erp4us-platform/issues/167#issuecomment-7600935048).
 Optional Registry/AI stays out. The base Compose, store review, Backend
@@ -43,18 +45,50 @@ bootstrap inputs, Demo principal and Automation source references are hashed.
 The nine Mongo/NATS bootstrap files match the earlier inputs; stage the
 **changed** `preview-identity.py` bytes from the selected Backend.
 
-To review the inputs offline, stage the public receipt ZIP as `backend.zip`
-and the hash-listed files from the exact Backend revision under `source/`
-in an evidence directory. Preserve their repository-relative paths. Include
-the lockfile, Keycloak pin and scoped principal in addition to the two
-source file maps in the packet:
+To review the inputs offline, stage the two public receipts and the hash-listed
+files from the exact Backend revision under `source/`, preserving their
+repository-relative paths. Include the lockfile, Keycloak pin and scoped
+principal in addition to the two source file maps in the packet. Place the
+direct Workspace manifest and config bytes in the evidence directory under
+their SHA-256 filenames (without `sha256:`). The existing anonymous
+`registry_pair` collector can fetch those two documents:
 
-```sh
+```bash
+set -euo pipefail
+EVIDENCE=$(mktemp -d "$TMPDIR/alpha3-intake.XXXXXXXX")
+export EVIDENCE
+gh api repos/erp4us-org/erp4us/actions/artifacts/16457760726/zip > "$EVIDENCE/backend.zip"
+gh api repos/erp4us-org/erp4us-ui/actions/artifacts/16490012296/zip > "$EVIDENCE/ui-publication.zip"
+PYTHONPATH=scripts python3 -B - <<'PY'
+import json
+import os
+from pathlib import Path
+import runpy
+from urllib.request import urlopen
+
+evidence = Path(os.environ["EVIDENCE"])
+packet = json.loads(Path("infrastructure/alpha/alpha3-intake-169.json").read_bytes())
+backend = packet["backend"]["revision"]
+paths = [
+    *packet["static_inputs"], *packet["automation_source_references"], "Cargo.lock",
+    "infrastructure/preview-identity-image.json",
+    "contracts/examples/identity/alpha3-scoped-demo-principal.json",
+]
+for path in paths:
+    target = evidence / "source" / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with urlopen(f"https://raw.githubusercontent.com/erp4us-org/erp4us/{backend}/{path}", timeout=30) as source:
+        target.write_bytes(source.read())
+pins = packet["published"]["workspace-ui"]
+collector = runpy.run_path("scripts/restricted-alpha-evidence.py")
+collector["registry_pair"](evidence, f"ghcr.io/erp4us-org/workspace-ui@{pins['manifest']}", pins["config"])
+PY
 python3 -B scripts/review-alpha-intake.py --alpha3 --evidence-dir "$EVIDENCE"
 ```
 
-This prints the checked base service bindings and unresolved Workspace/edge
-roles. It verifies the receipt and source files without scans, pulls,
+The offline verifier prints the checked base image bindings, including
+Workspace and the separate edge's shared image binding. It verifies the
+receipts, Workspace registry metadata and source files without scans, pulls,
 containers or a signable manifest. The Automation CI overlays are source
 references for review; they contain CI image tags and are not installer inputs.
 
@@ -75,21 +109,21 @@ The proposed edge, three-field public OIDC metadata and operator-side
 subject binding are separate from the base services. The report
 does not check whether a port is free or produce a Compose model. Store
 identities come from the rehearsal review; its disposition does not carry
-over. Workspace and edge still have no selected installation image.
+over. The image is selected for both Workspace and edge; the edge's route
+configuration and the effective installation model still need to be reviewed.
 
 ## What is missing before signing
 
 | Input | Exact next handoff |
 |---|---|
-| Workspace | [UI #209](https://github.com/erp4us-org/erp4us-ui/pull/209) merged the [reviewed promotion inputs](https://github.com/erp4us-org/erp4us-ui/blob/ac18ad52510d6c211b5920a1cd6a2a12dae40fed/runtime/promotion-review.json) for UI `f4d96a54b381d2876a61596b48c191b614f020cd` and the selected Backend. Protected [UI #81 publication](https://github.com/erp4us-org/erp4us-ui/issues/81) is pending. The first required ZIP expires **2026-12-12 21:44:23 UTC**. The expected pair below is a comparison target until the actual receipt and registry readback agree. |
-| Installed Automation | The [standard runtime build action](https://github.com/erp4us-org/erp4us/blob/4112be9042d7c22f4c669965d150d5b07f636cfd/.github/actions/runtime-image/action.yml) does not enable proof build arguments. The [separate CI build steps](https://github.com/erp4us-org/erp4us/blob/4112be9042d7c22f4c669965d150d5b07f636cfd/.github/workflows/ci.yml#L428-L464) build Inventory with `ERP4US_INVENTORY_RECEIVING_PROOF_BUILD=1` and `ERP4US_EXECUTION_PROOF_BUILD=1`, and Manufacturing and Sales with `ERP4US_EXECUTION_PROOF_BUILD=1`. Environment flags cannot add features to the standard binaries. [Backend #476](https://github.com/erp4us-org/erp4us/issues/476) owns the exact-image capability disposition and any targeted qualification; proof builds are source evidence only. Keep the standard pins and scope operator acceptance to the reviewed supported paths. |
-| Exact install model | Use the standard bindings and scoped Demo seed proposal below. The base model and `owner_inputs` in the [evidence collector](../../scripts/restricted-alpha-evidence.py) cover the default v1 seed and owner-derived schema/API/event versions. Pin the v2 inputs that are actually selected and record fresh initialization and `upgrade_paths: []`. Receipt/completion/dispatch jobs and privileges remain excluded from the standard plan pending the owner disposition. |
-| Store disposition | The [Mongo and NATS rehearsal dispositions](restricted-development-alpha.md#store-risk-review) match the candidate pins and expire **2026-12-14 00:00 UTC**. The material difference is reachability from browser-facing/worker containers and the Automation broker model, including pre-authentication traffic and monitor reachability from peers. Reuse the digest-bound reports where fresh; get a scoped decision on those call paths, listeners, ACLs, no published store/monitor ports, and the named operator/remediation before signing. Stop before the approved expiry; refresh review and evidence as applicable before resume. An expired or materially mismatched review cannot be reused as approval. |
-| Private ingress and Demo | Agree on the two private browser-visible HTTPS origins and the free loopback bind (see below). Bind the [exact Demo principal and route/grant contract](https://github.com/erp4us-org/erp4us/blob/4112be9042d7c22f4c669965d150d5b07f636cfd/docs/development/alpha3-scoped-demo.md) to the final issuer, JWKS and verified subject. Confirm the actual Workspace login/role-switch behavior and signed edge route matrix, including classification, the non-binding Sales draft and only the permitted administration reads. The existing route fixture uses the Preview realm and an Article write; it is not the installed Demo configuration. Filtered logs and observation data are outside the base Demo contract. |
+| Acceptance scope — maintainer on #167 | Accept or revise the restricted proposal below. [Backend #477](https://github.com/erp4us-org/erp4us/pull/477) confirms receiving, production and dispatch proof capabilities are absent in the frozen binaries. Procurement's compiled receipt projection is opt-in and depends on unavailable Inventory facts. The proposed scope is owner reads and a non-binding Sales draft; a separate standard-actor path may show issuance only if the real seed, policy, workers and distinct grants are verified. No installed shipment proof, automatic clean-browser Demo login, filtered logs, upgrade or rollback can be credited. |
+| Private ingress and Demo — Infra operator and Platform maintainer | Supply the two approved browser-visible HTTPS origins, unused host IPv4 loopback port, private access/forwarding and stop owner. Review the rendered edge and the [exact Demo principal and route/grant contract](https://github.com/erp4us-org/erp4us/blob/4112be9042d7c22f4c669965d150d5b07f636cfd/docs/development/alpha3-scoped-demo.md) bound to the scoped issuer. |
+| Store disposition — Infra and the private-scope reviewer | The [Mongo and NATS rehearsal dispositions](restricted-development-alpha.md#store-risk-review) match the candidate pins and expire **2026-12-14 00:00 UTC**. Review actual peer reachability (including pre-authentication), bind/monitor access, broker ACLs, lack of host store/monitor publication, an expiry and named stop/remediation owner in the candidate's access decision. Stop before approved expiry and refresh the review/evidence as applicable before resume. |
+| Exact model and signing — Platform and the approved private-scope signer | Render the proposal below, then prepare the unsigned manifest after approval of its exact digest. The approved signer uses the existing private trust policy. The [owner metadata](../../infrastructure/alpha/alpha3-owner-metadata.json) comes from `owner_inputs` in the [evidence collector](../../scripts/restricted-alpha-evidence.py) for the frozen Backend and Workspace and binds the inspected schema/API/event versions and source hashes. |
 
 ### Workspace receipt comparison
 
-The expected direct Linux amd64 manifest is
+The published direct Linux amd64 manifest is
 `sha256:8e68c9dc6962d3c4f8323eab2ad831d4233400f66e299f1a11ffd1a90a1e6d9b`;
 its config is
 `sha256:5550bde8ff4397277633e5cc0cab58efbd28183f28b2303ab462ba43985bf778`.
@@ -97,17 +131,34 @@ The reviewed UI CI and pinned compatibility are `48654562055/1` and
 `48654562009/1`, with candidate `16460326980`, runtime `16458669089`
 and scan `16460750826` (original archive hashes in the promotion inputs).
 
-After publication, obtain the successful protected `main` run/attempt,
-publication evidence ZIP ID and GitHub SHA-256, and check `publication.json`
-and its hash-bound `preflight.json`. Match the selected UI and Backend
-revisions, producer attempts, artifact IDs/hashes and digest-bound
-provenance, SBOM and scan to the reviewed inputs. Independently read the
-direct digest from `ghcr.io/erp4us-org/workspace-ui` and verify the manifest
-and config bytes, linkage, platform, OCI revision and nginx routing/health
-contract. Only an actual matching receipt plus readback can fill Workspace
-and edge; the frozen #169 packet leaves both unresolved.
+[Protected `main` promotion 48715345116 attempt 2](https://github.com/erp4us-org/erp4us-ui/actions/runs/48715345116/attempts/2)
+published the matching image at workflow revision
+`72c66448282dbb9a9744e405f6afb3970401d3c9`. The
+[receipt ZIP 16490012296](https://github.com/erp4us-org/erp4us-ui/actions/runs/48715345116/artifacts/16490012296)
+binds the publication JSON, preflight, reviewed promotion inputs, producer
+identity and attestations to that image. The verifier checks the Trivy
+rootfs DiffIDs against the direct config and applies the existing
+fixed-version check. The Trivy `ImageID` belongs to the scan representation
+and differs from the direct registry config digest.
+
+#181 independently read the direct manifest/config from public GHCR and
+pulled that exact digest anonymously on Docker (already present). The
+exported nginx configuration matches the
+[frozen nginx source](https://github.com/erp4us-org/erp4us-ui/blob/f4d96a54b381d2876a61596b48c191b614f020cd/runtime/nginx.conf)
+byte-for-byte. The config confirms the unprivileged nginx runtime, port
+8080 and health path; the nginx file supplies the static shell and
+same-origin owner routing. In the edge role the same binary uses a
+separate read-only config with TLS on 8443; the Workspace's broad owner
+proxying does not implement the narrower Demo allowlist. This is image and
+configuration compatibility evidence. The final edge bytes, scoped realm
+and private runtime path remain untested.
 
 ### Standard flow and scoped Demo configuration
+
+The restricted Demo proposal ends at the saved non-binding Sales draft.
+Include scoped reads of records that the selected seed actually creates and
+read-only Administration. Empty or unsupported downstream views are
+acceptance gaps; no fabricated execution history or expanded Demo grants.
 
 The standard base keeps the v1 seed jobs (`seed-preview-partners`,
 Manufacturing `seed-preview`, Inventory `seed-preview`) and can target the
@@ -126,7 +177,7 @@ Automation view against that base is not a successful data smoke.
 |---|---|
 | Pull-only Demo data | In a separate disposable Demo project, add a one-shot `master-data` image job using `seed-preview-catalog-v1` with `ERP4US_DISPOSABLE_CATALOG_SEED=1`, `ERP4US_NOVAMOTION_PROFILE=v2` and the [pinned v2 company fixture and bounded counts](https://github.com/erp4us-org/erp4us/blob/4112be9042d7c22f4c669965d150d5b07f636cfd/docs/development/novamotion-company-catalog.md). Use the same exact owner image and database role. A separate Automation actor with BOM-create and Article-read grants authors `NM2-AUT-00002/A` using two `NM2-AUT-00001` per piece through Manufacturing. Run `seed-preview-automation-product` as a separate one-shot on the exact Manufacturing image with its own DB role and Automation scope; the command depends on that existing BOM. Seal the dataset bytes/version, counts, order and input scopes in the reviewed model. This seeds Articles/partners and one priced product for Sales admission; it does not populate classification, confirm a v2 order or create historical execution records. Check a Demo draft for `NM2-AUT-CUSTOMER-002`: three pieces at EUR 1290 each, persisted as EUR 3870 total, replayable without confirmation or events that drive execution. |
 | Standard broker | Keep `article-relay` → Article registration/heartbeat, `article-receipts` → durable `article-receipts`, `sales-relay` → `sales.event.order.confirmed.v1`, `inventory-worker` → `inventory-sales-v1`, `inventory-plan-relay` → `inventory.event.material-plan.netted.v1`, and `procurement-worker` → `procurement-material-plans-v1`. Use the hashed, [exact NATS subject and inbox ACLs](https://github.com/erp4us-org/erp4us/blob/4112be9042d7c22f4c669965d150d5b07f636cfd/infrastructure/compose/article-nats.conf) for those accounts and `platform_diagnostics`. Reserve provisioning credentials for setup, use project-local Mongo roles and NATS secrets, and keep the monitor on container loopback. Do not copy the Automation broker rewrite or its provisioners, completion/receipt/dispatch workers or subject additions into this topology. |
-| Execution gap | Standard Inventory lacks the `preview-receiving-proof` receipt relay and `preview-execution-proof` production/dispatch roles; Manufacturing completion relay and Sales dispatch proof paths also require the latter capability. The contract's production release/completion, execution readiness/allocation and dispatch readbacks have capability prerequisites too. Procurement receipt-status projections cannot prove receipt posting without the matching owner/event flow. Do not display joined source proof or synthetic history as installed activity. [Backend #476](https://github.com/erp4us-org/erp4us/issues/476) tracks any narrower supported projection or exact-image follow-up. |
+| Execution gap | Standard Inventory lacks the `preview-receiving-proof` receipt relay and `preview-execution-proof` production/dispatch roles; Manufacturing completion relay and Sales dispatch proof paths also require the latter capability. The contract's production release/completion, execution readiness/allocation and dispatch readbacks have capability prerequisites too. Leave the Procurement receipt projection disabled. The [Backend #477 matrix](https://github.com/erp4us-org/erp4us/blob/cb6211c8cd78a652f1dff1c67cf791745935adba/docs/development/alpha3-owner-execution.md) records the exact capability limits and owner follow-up if the maintainer selects the joined flow. |
 | Subject and role switching | Bind the [hash-checked Demo principal](https://github.com/erp4us-org/erp4us/blob/4112be9042d7c22f4c669965d150d5b07f636cfd/contracts/examples/identity/alpha3-scoped-demo-principal.json) to verified subject/actor `80125f68-0e91-4486-ac10-511857d3b533` in `erp4us-alpha3-demo`, tenant `ddcae139-c1e8-47d2-8b48-349cb6f30ce5`, organization `feb9ba8d-4caa-458d-9f07-fa3aa38e2ea1`. Keep owner policy/JWKS read-only and bound to the exact private HTTPS issuer and `erp4us-master-data` audience. The pinned preparer's `prepare-scoped-demo` is a loopback reference; it does not provision this domain realm or separate operator accounts. Each role switch must sign out, end the issuer session, and sign in as a different synthetic account with its own subject and grants. Verify the change in `/v1/session` and reject grant carryover with owner requests. |
 | Browser login | The selected [Workspace HTTPS path](https://github.com/erp4us-org/erp4us-ui/blob/f4d96a54b381d2876a61596b48c191b614f020cd/docs/workspace-https-runtime.md) supports interactive S256 authorization-code sign-in, callback and logout. Its three-field `/demo-oidc.json` cannot carry credentials or turn on loopback proof controls. Automatic first login in a clean browser as `demo` remains an explicit acceptance gap; an existing Keycloak SSO cookie or browser-test credential entry does not prove it. Do not add password grants, shared role credentials or public bootstrap secrets to work around it. |
 | Workspace edge | Route the Workspace shell, callback, public OIDC metadata, `/v1/session` and the supported method/path subset of the [owner Demo matrix](https://github.com/erp4us-org/erp4us/blob/4112be9042d7c22f4c669965d150d5b07f636cfd/docs/development/alpha3-scoped-demo.md) via the selected Workspace nginx. In particular allow classification reads and `POST /v1/sales/orders` for the non-binding draft, with the owner enforcing the draft grant. Admin shell is `GET`/`HEAD` only; the only Admin APIs are `GET /v1/admin/application-health` and `GET /v1/admin/runtime`. Runtime may return `unavailable` without an observer. Deny other Admin paths and methods, logs, restart, observer lifecycle, secrets, Registry/AI, and other unmatched API paths. The edge has no authority to assign a role, and its denials do not replace direct owner-side tests with a valid Demo token. |
@@ -186,25 +237,78 @@ the namespace tooling needed by `restricted-alpha-host.sh`. Neither local
 fixture checks nor PR CI establish installed Alpha.3, owner-enforced Demo
 authorization, or product data retention.
 
-## Infra operator handoff for restricted VPS acceptance
+## Render the restricted candidate (review only)
 
-Record acceptance on [#167](https://github.com/erp4us-org/erp4us-platform/issues/167).
-The command templates below use the existing private installer and verifier
-interfaces. **There is no runnable Alpha.3 bundle at this revision.** The
-current planner fixes Alpha.2 publication/version, the renderer and verifier
-fix `127.0.0.1:443`, and the installer provisions the ordinary Preview realm
-and base services. After the Workspace receipt and scope decisions, adapt
-these bindings together using the [existing review and signing process](domain-alpha.md#prepare-and-sign).
-Bind the selected host port, exact edge and effective Compose, OIDC/bootstrap,
-ordered seed inputs, owner-derived schema/API/event versions, and all
-Linux amd64 image/config pairs. Do not patch a verified snapshot or install
-through raw Compose to bypass that review. Assign a new RC number if frozen
-candidate bytes change.
+Record scope and acceptance on [#167](https://github.com/erp4us-org/erp4us-platform/issues/167).
+The `--alpha3-restricted-private` profile selects the frozen scoped Demo candidate;
+it uses the nine exact product pins and two stores. Registry/AI, receipt,
+production and dispatch proof paths and the Procurement receipt projection stay
+off. Keep proposals, finalized decisions and work directories private.
+
+Use the hash-listed `source/` inputs staged in the intake command above. Add the
+raw `mongo.json` and `nats.json` scan reports and digest-named store
+manifest/config documents from the existing
+[evidence artifact 16477991465](https://github.com/erp4us-org/erp4us-platform/actions/artifacts/16477991465)
+to `$EVIDENCE`. The planner checks Docker Hub manifest/config linkage and the
+original Trivy report digest, subject, DiffIDs and scanner version.
+
+Prepare a private JSON `DECISION` using approved or explicitly proposed input
+values. Supply a real, named stop owner and record actual forwarding and store
+pre-authentication reachability without credentials. `EDGE_PORT` is an integer
+and timestamps use UTC `YYYY-MM-DDTHH:MM:SSZ`.
+
+```bash
+RISK=infrastructure/alpha/restricted-development-alpha.json
+jq -n --slurpfile evidence "$RISK" \
+  --arg workspace "https://$WORKSPACE_HOST" --arg identity "https://$IDENTITY_HOST" \
+  --argjson port "$EDGE_PORT" --arg created "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  --arg expires "$APPROVED_EXPIRY" --arg owner "$STOP_OWNER" \
+  --arg access "$PRIVATE_ACCESS_DECISION" \
+  --arg mongo "$MONGO_REACHABILITY_DECISION" --arg nats "$NATS_REACHABILITY_DECISION" '
+  {scope: "scoped-reads-read-only-admin-sales-draft", decision: "review-only",
+   origins: {workspace: $workspace, identity: $identity}, edge_port: $port,
+   created_at: $created, expires_at: $expires, stop_owner: $owner, private_access: $access,
+   candidate_sha256: null,
+   store_reachability: {
+     mongo: {scan_sha256: $evidence[0].stores.mongo.scan_sha256,
+             disposition: "accept-restricted-reachability", reachability: $mongo},
+     nats: {scan_sha256: $evidence[0].stores.nats.scan_sha256,
+            disposition: "accept-restricted-reachability", reachability: $nats}
+   }}' > "$DECISION"
+
+planner=(python3 -B scripts/plan-alpha-candidate.py --alpha3-restricted-private
+  --platform-sha "$REVIEWED_SHA" --evidence-dir "$EVIDENCE" --erpctl "$ERPCTL"
+  --minimum-free-bytes "$MINIMUM_FREE_BYTES")
+"${planner[@]}" --review "$DECISION" --review-sha256 "$(sha256sum "$DECISION" | cut -d' ' -f1)" \
+  --propose-domain-review --output-dir "$PROPOSAL"
+sha256sum "$PROPOSAL/proposal.json"
+```
+
+Proposal mode emits no `manifest.json`. Review the candidate digest, exact
+Compose topology with secret slots, edge, OIDC and seed bindings, and store
+reachability. Once the maintainer and private-scope reviewer approve, use
+their independently obtained `APPROVED_PROPOSAL_SHA256` and
+`APPROVED_DECISION_SHA256`:
+
+```bash
+jq --arg sha "$APPROVED_PROPOSAL_SHA256" \
+  '.decision = "approved-private" | .candidate_sha256 = $sha' "$DECISION" > "$APPROVAL"
+"${planner[@]}" --review "$APPROVAL" --review-sha256 "$APPROVED_DECISION_SHA256" \
+  --verifier "$ERPCTL" --output-dir "$BUNDLE"
+install -m 0755 "$ERPCTL" "$BUNDLE/erpctl"
+```
+
+The resulting `manifest.json` binds the approved proposal and exact reviewed
+inputs. It is unsigned, clean-install only (`upgrade_paths: []`). The approved
+private signer supplies the detached statement using the
+[existing signed format](../rfc/platform-release-trust.md#signed-release-statement).
+Assign a new candidate revision when changing frozen inputs. Refresh expired
+store evidence and disposition through the existing review before use.
 
 ### Read-only preflight on the approved host
 
-Choose `PROJECT` for the acceptance project (a different unused one per
-profile), `EDGE_PORT` for the reviewed loopback port, `WORK` as an absolute
+Choose `PROJECT` for a new acceptance project, `EDGE_PORT` for the reviewed
+loopback port, `WORK` as an absolute
 new path beneath an operator-owned private directory, and `DOCKER_HOST`
 as the approved local Unix socket. `WORKSPACE_HOST` and `IDENTITY_HOST`
 are the approved DNS names without schemes or ports. Confirm named operators
@@ -268,13 +372,14 @@ scope needs no additional VM unless the host leaves a material risk open.
 After review, use an independently obtained trusted `ERPCTL` (absolute
 path), `TRUST_SHA256` and private-scope policy. Let `BUNDLE`, `STATEMENT`,
 `POLICY`, `INPUTS` (static input root), and `RUNNER` (reviewed
-`rehearse-alpha-product.py`) be absolute, operator-staged paths. Provide
+`rehearse-alpha-product.py`) be absolute, operator-staged paths. Use
+`$EVIDENCE/source` for `INPUTS`. Provide
 approved `CERT_CHAIN`, `PRIVATE_KEY` and `CA_BUNDLE` for the two private
 origins. `PREPARE_WORK` is a second new path under the private directory.
 The runner creates both work directories; do not pre-create them.
 
 ```bash
-installer=(python3 -B "$RUNNER" --domain-alpha-private --erpctl "$ERPCTL"
+installer=(python3 -B "$RUNNER" --alpha3-restricted-private --erpctl "$ERPCTL"
   --manifest "$BUNDLE/manifest.json" --signature "$STATEMENT"
   --bundle "$BUNDLE" --inputs "$INPUTS" --trust-policy "$POLICY"
   --trust-sha256 "$TRUST_SHA256" --project "$PROJECT")
@@ -291,8 +396,22 @@ curl -q --fail --silent --show-error --noproxy '*' --cacert "$CA_BUNDLE" \
   "https://$IDENTITY_HOST/realms/erp4us-alpha3-demo/.well-known/openid-configuration"
 ```
 
-The discovery example is for the scoped Demo realm; use the signed realm for
-the standard profile. Confirm the exact issuer in discovery. Record observed
+Run the install in a private terminal. When the runner prompts, sign in
+interactively as `bom-author` through the approved private forwarding using
+the generated account in `WORK/scoped-identity/credentials.json`. The
+Workspace shell and callback are available at that point. Obtain the
+short-lived access token from that session's authenticated `/v1/session`
+request in the browser's network inspector and enter it without the `Bearer`
+prefix at the hidden terminal prompt within ten minutes and before review expiry. Do not copy it
+to a command, file, log or report. The runner verifies the subject with
+Master Data, creates and reads back the exact BOM directly on the project's
+private Manufacturing bridge address, then runs the signed price job.
+This needs a native Linux Engine whose local bridge is reachable by the
+operator process. No BOM mutation or owner port is exposed by the edge.
+End the BOM author session before testing as Demo. Share no Demo access
+until initializers, seed jobs and service checks have passed.
+
+Confirm the exact issuer in discovery. Record observed
 cache state, statement/manifest and installed snapshot hashes, digest-only
 pulls, verified image/config identities and clean job exits. The runner
 checks the local image identities before starting without builds or implicit
@@ -300,10 +419,10 @@ pulls. `--prepare-only` generates fresh synthetic secret slots, so do not
 expect its rendered bytes to equal the installed snapshot; verify the latter
 for resume using the installed `operator.json`. Keep both files private.
 
-Use the standard actors for the v1 flow through Procurement proposal; check
-issuance only if the reviewed bundle includes its policy and actor bindings.
-In the separate Demo project, check HTTPS/OIDC, actual actor and scope,
-business and Administration views, and the draft and readbacks above.
+Check HTTPS/OIDC, actual Demo actor and scope, seeded owner reads,
+Administration views, and the non-binding draft and readbacks above.
+The standard v1 workers and seeds remain, but this profile does not bind
+the separate standard purchase actors or issuance policy.
 Show manual logout and independent sign-in without carryover. Check
 foreign tenant/organization, permission and direct owner denials for
 business execution, administrative mutation and secret access from the
@@ -317,20 +436,24 @@ lane does not fill them.
 Before stop, record the installed service/container IDs and volume identity
 (including labels/creation evidence). Confirm the signed service inventory:
 each long-running service is running/healthy, and every initializer/seed is
-present and exited successfully. `RETAINED_APPS` below is the Bash array
-of reviewed long-running service names other than `mongo` and `nats`, checked
-against that running baseline; it excludes all one-shots. The [existing
-private procedure](domain-alpha.md#private-install-status-stop-and-start) lists
-the standard names. Use the preceding `compose` array and same work directory.
+present and exited successfully. Use the preceding `compose` array and same
+work directory. Derive `RETAINED_APPS` from the signed snapshot's completion
+dependencies and compare it against the running baseline.
 
 ```bash
 CHECK=$(mktemp -d "$TMPDIR/alpha3-resume.XXXXXXXX")
+apps=$(jq -er '
+  [.services[] | (.depends_on // {}) | to_entries[]
+    | select(.value.condition == "service_completed_successfully") | .key] as $jobs
+  | .services | keys[] | select(. as $s | $s != "mongo" and $s != "nats" and ($jobs | index($s) | not))
+' "$WORK/verified.compose.json")
+mapfile -t RETAINED_APPS <<< "$apps"
 "${compose[@]}" ps --all --quiet | sort > "$CHECK/installed"
 test -s "$CHECK/installed"
 "${compose[@]}" stop
 
 # Immediately before resuming, including after any extended stop:
-"$ERPCTL" release verify-bundle --domain-alpha-private \
+"$ERPCTL" release verify-bundle --alpha3-restricted-private \
   --manifest "$BUNDLE/manifest.json" --signature "$STATEMENT" --bundle "$BUNDLE" \
   --trust-policy "$POLICY" --trust-sha256 "$TRUST_SHA256" \
   --operator-config "$WORK/operator.json" --compose-output "$CHECK/compose.json"
@@ -345,7 +468,7 @@ resume=("${compose[@]}" up -d --no-deps --no-recreate --no-build --pull never --
 
 Abort on any failed command or missing container; on a failed or partial
 start stop only the isolated project. After resume recheck identities,
-volumes, completed jobs, HTTPS/OIDC and persisted v1 or Demo records, and
+volumes, completed jobs, HTTPS/OIDC and persisted Demo records, and
 compare the Alpha.2 fingerprints. Keep signed inputs and data for retained
 stop/start. Use `down --volumes` only for an explicitly disposable project
 after evidence collection. Post sanitized results and remaining gaps to #167.

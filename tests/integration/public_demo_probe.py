@@ -171,6 +171,36 @@ def verify_demo_routes():
     assert request(WORKSPACE, ARTICLE) == RECORD * 2
 
 
+def verify_restricted_alpha3():
+    ready()
+    scoped = "/realms/erp4us-alpha3-demo"
+    discovery = "/.well-known/openid-configuration"
+    token = "/protocol/openid-connect/token"
+    assert request(IDENTITY, scoped + discovery) == IDENTITY.encode()
+    request(IDENTITY, scoped + token, "POST", b"fixture")
+    request(IDENTITY, scoped + token, status=405)
+    request(IDENTITY, scoped + discovery, "POST", status=405)
+    request(IDENTITY, scoped + "/login-actions/authenticate?session_code=fixture", "POST", b"fixture")
+    for path in (REALM + discovery, "/realms/master" + discovery, "/admin/", scoped + "/account"):
+        request(IDENTITY, path, status=404)
+    for path in ("/auth/callback?code=fixture&iss=https%3A%2F%2Fidentity.example.test",
+                 "/demo-oidc.json", "/administration", "/v1/session", "/v1/classification/classes",
+                 "/v1/manufacturing/bom-revisions/NM2-AUT-00002/A", "/v1/sales/orders",
+                 "/v1/admin/application-health", "/v1/admin/runtime"):
+        assert request(WORKSPACE, path) == WORKSPACE.encode()
+    request(WORKSPACE, "/v1/sales/orders", "POST", b"{}", JSON_HEADERS)
+    request(WORKSPACE, "/v1/articles:search", "POST", b"{}", JSON_HEADERS)
+    request(WORKSPACE, "/v1/sales/orders", "PATCH", status=405)
+    request(WORKSPACE, "/v1/classification/classes", "POST", status=405)
+    request(WORKSPACE, "/v1/admin/runtime", "HEAD", status=405)
+    request(WORKSPACE, "/administration", "POST", status=405)
+    for path in (REGISTER, "/v1/manufacturing/bom-revisions", f"/v1/sales/orders/{ARTICLE.split('/')[-1]}/confirm",
+                 "/v1/admin/restart", "/v1/admin/diagnostic-logs", "/v1/admin/secrets",
+                 "/v1/admin/workspace-model-health", "/v1/workspace/goals"):
+        request(WORKSPACE, path, "POST", status=404)
+    request(WORKSPACE, "/v1/admin/%72untime", status=400)
+
+
 if __name__ == "__main__":
     mode = sys.argv[1]
     if mode == "verify":
@@ -183,5 +213,7 @@ if __name__ == "__main__":
         assert request(IDENTITY, f"{REALM}/.well-known/openid-configuration") == IDENTITY.encode()
     elif mode == "verify-demo-routes":
         verify_demo_routes()
+    elif mode == "verify-restricted-alpha3":
+        verify_restricted_alpha3()
     else:
         serve(mode == "identity")

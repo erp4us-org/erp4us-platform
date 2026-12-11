@@ -358,6 +358,9 @@ enum ReleaseCommand {
         /// Select the separately reviewed access-controlled domain installation inventory.
         #[arg(long, conflicts_with_all = ["restricted_development_alpha", "domain_alpha_rehearsal"])]
         domain_alpha_private: bool,
+        /// Select the reviewed restricted Alpha.3 private clean-install candidate.
+        #[arg(long, conflicts_with_all = ["restricted_development_alpha", "domain_alpha_rehearsal", "domain_alpha_private"])]
+        alpha3_restricted_private: bool,
         #[arg(long)]
         bundle: PathBuf,
         /// Write the validated snapshot to a new file in an operator-controlled directory.
@@ -1047,6 +1050,7 @@ fn run(command: Command, output: Output, root: &std::path::Path) -> Result<(), C
                     restricted_development_alpha,
                     domain_alpha_rehearsal,
                     domain_alpha_private,
+                    alpha3_restricted_private,
                 },
         } => {
             let manifest = release.verify(Channel::Nightly)?;
@@ -1057,6 +1061,8 @@ fn run(command: Command, output: Output, root: &std::path::Path) -> Result<(), C
                     &version,
                     operator_config.as_deref(),
                 )?
+            } else if alpha3_restricted_private {
+                manifest.configure_alpha3_private(&bundle, &version, operator_config.as_deref())?
             } else if domain_alpha_rehearsal || domain_alpha_private {
                 manifest.configure_domain_alpha(
                     &bundle,

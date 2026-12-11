@@ -1,0 +1,85 @@
+{
+  "database_schemas": [
+    {
+      "component": "sales-order",
+      "version": "1.0.0"
+    },
+    {
+      "component": "master-data-partner",
+      "version": "1.0.0"
+    },
+    {
+      "component": "procurement-manual-draft",
+      "version": "1.0.0"
+    }
+  ],
+  "protocol_versions": [
+    {
+      "component": "master-data-v1",
+      "version": "0.7.0"
+    },
+    {
+      "component": "manufacturing-v1",
+      "version": "1.0.0"
+    },
+    {
+      "component": "inventory-v1",
+      "version": "1.0.0"
+    },
+    {
+      "component": "sales-v1",
+      "version": "1.0.0"
+    },
+    {
+      "component": "procurement-v1",
+      "version": "1.9.0"
+    },
+    {
+      "component": "procurement-v2",
+      "version": "2.3.0"
+    },
+    {
+      "component": "diagnostics-v1",
+      "version": "1.2.0"
+    },
+    {
+      "component": "procurement-material-plan-event",
+      "version": "1.0.0"
+    }
+  ],
+  "published_service_versions": {
+    "article-delivery": "0.1.0",
+    "diagnostics": "0.1.0",
+    "inventory": "0.1.0",
+    "manufacturing": "0.1.0",
+    "master-data": "0.2.0",
+    "preview-identity": "26.8.2-erp4us-guava33.8.0",
+    "procurement": "0.1.0",
+    "sales": "0.1.0",
+    "workspace-ui": "0.1.0"
+  },
+  "source_sha256": {
+    "erp4us-ui@f4d96a54b381d2876a61596b48c191b614f020cd/package.json": "665e63d60bd3e4062703686d5609b65d1ea1feacfa9b8c4f00b32f114fcf9796",
+    "erp4us@4112be9042d7c22f4c669965d150d5b07f636cfd/contracts/openapi/diagnostics-v1.yaml": "fc70bbd7e2e4f44dc8c2920722071adf10abd8b606c4e4065cc36b38dea50677",
+    "erp4us@4112be9042d7c22f4c669965d150d5b07f636cfd/contracts/openapi/inventory-v1.yaml": "ebaefa6a707782f16ba0a7703f21007039a774ad045af81e4f4482c9754a44d7",
+    "erp4us@4112be9042d7c22f4c669965d150d5b07f636cfd/contracts/openapi/manufacturing-v1.yaml": "778c135b565c5ac53bedf2cb4214cb11cc57e018fc168948fe83710431d61424",
+    "erp4us@4112be9042d7c22f4c669965d150d5b07f636cfd/contracts/openapi/master-data-v1.yaml": "bf7dceccc468b6363cc8d02bead95231c83c553b796fc2083c53e56635795eb9",
+    "erp4us@4112be9042d7c22f4c669965d150d5b07f636cfd/contracts/openapi/procurement-v1.yaml": "66c4dcd88ed64e23755941ffcd9b0f715e18053db15f2d23f37ab601d6550534",
+    "erp4us@4112be9042d7c22f4c669965d150d5b07f636cfd/contracts/openapi/procurement-v2.yaml": "0106bfed3a89360e7be0f0f2e7be0e21952b7d41b6a18cae2bdfea8431dbbfd8",
+    "erp4us@4112be9042d7c22f4c669965d150d5b07f636cfd/contracts/openapi/sales-v1.yaml": "2379968c3283ec31bf24493ba4c812c18c4423470f31bf998e7b3545b89d1b9d",
+    "erp4us@4112be9042d7c22f4c669965d150d5b07f636cfd/services/article-delivery/Cargo.toml": "588daa5b6cf362dc56725e0a160c4c0ad07a7170bff8d572a0c67b7630dc8fe9",
+    "erp4us@4112be9042d7c22f4c669965d150d5b07f636cfd/services/diagnostics/Cargo.toml": "c1df99e749f7ae0c35d28869808d0c272888833257a6040e5c5bf12eb0ef62c6",
+    "erp4us@4112be9042d7c22f4c669965d150d5b07f636cfd/services/inventory/Cargo.toml": "6e58bda3b6d27435a465192b4064e418064dccf1b84571e70a4481cc027425ae",
+    "erp4us@4112be9042d7c22f4c669965d150d5b07f636cfd/services/inventory/src/preview.rs": "b7d275beb1c9d50f65a10cbc396f8de3261b93f4d9c62b126c1c8396a704f0cf",
+    "erp4us@4112be9042d7c22f4c669965d150d5b07f636cfd/services/manufacturing/Cargo.toml": "043df53a88560b21489db7cc9bee878bb54be5f64b2bb70378c1d6135b1864ad",
+    "erp4us@4112be9042d7c22f4c669965d150d5b07f636cfd/services/manufacturing/src/main.rs": "7ac1be4f84e54261b58d8e86060f8e641b0ee181bbb5a1f1c12495f39e284bc9",
+    "erp4us@4112be9042d7c22f4c669965d150d5b07f636cfd/services/master-data/Cargo.toml": "1a3a57b499e35c09cdba541c07cb72466731e785ab7698022d5ef25820ad83f7",
+    "erp4us@4112be9042d7c22f4c669965d150d5b07f636cfd/services/master-data/src/partners.rs": "8c738c1849fe9486513e1d4c04f5a2303f334504e4350bc3a6be4e75314ad105",
+    "erp4us@4112be9042d7c22f4c669965d150d5b07f636cfd/services/procurement/Cargo.toml": "87eb8b4d3e01b8e853ccd9eeb74d727911c9af785eeac1e578ccfb74bfcb2bc9",
+    "erp4us@4112be9042d7c22f4c669965d150d5b07f636cfd/services/procurement/src/manual_drafts/store.rs": "e10e5d78f4a5d0933fb0d543f635ad1fc59af4496e0af4b3a2c3da54a32a4905",
+    "erp4us@4112be9042d7c22f4c669965d150d5b07f636cfd/services/procurement/src/material_plan.rs": "6b8ac0b820733aeee298df4978b9ec2411a264801d4be522e2487bc6b5bb959b",
+    "erp4us@4112be9042d7c22f4c669965d150d5b07f636cfd/services/sales/Cargo.toml": "6458ba00f1932efbdaffccc3b6347975496c0f4759f316397cb9083f50833f1b",
+    "erp4us@4112be9042d7c22f4c669965d150d5b07f636cfd/services/sales/src/store.rs": "374459bca251d06ce64933d163396e7c0fa536b72d0624b78fe00fea2c558ff1",
+    "erp4us@4112be9042d7c22f4c669965d150d5b07f636cfd/tests/integration/fixtures/novamotion/v1/scenario.json": "ac25176b54dfa80e46a38b672ec13d82ee92d24abc3597807c50d4f2dbce4adb"
+  }
+}

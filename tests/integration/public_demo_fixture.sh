@@ -71,3 +71,16 @@ tar -C "$work" -cf - etc/erp4us/edge/nginx.conf | "${compose[@]}" run --rm --no-
 "${compose[@]}" "${start[@]}" domain-edge
 "${compose[@]}" exec -T probe python /fixture/public_demo_probe.py verify-demo-routes
 echo 'Opt-in Alpha.3 route fixture: allowed reads, admin denials and retained fixture data passed.'
+
+"${compose[@]}" stop domain-edge
+PYTHONPATH="$root/scripts" python3 -B - <<'PY' > "$tls/nginx.conf"
+import sys
+from alpha_domain import edge_config
+
+sys.stdout.buffer.write(edge_config({"workspace": "https://workspace.example.test",
+                                    "identity": "https://identity.example.test"}, restricted=True))
+PY
+tar -C "$work" -cf - etc/erp4us/edge/nginx.conf | "${compose[@]}" run --rm --no-deps -T stage
+"${compose[@]}" "${start[@]}" domain-edge
+"${compose[@]}" exec -T probe python /fixture/public_demo_probe.py verify-restricted-alpha3
+echo 'Restricted Alpha.3 edge: scoped paths and methods, TLS and realm isolation passed.'

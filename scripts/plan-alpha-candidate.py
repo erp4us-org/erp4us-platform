@@ -11,7 +11,9 @@ import subprocess
 import sys
 import tempfile
 
-from alpha_domain import DOMAIN_ALPHA, DOMAIN_PRIVATE, DOMAIN_PROFILES, configure_model, edge_config
+import alpha3_candidate as alpha3
+from alpha_domain import (ALPHA3_PRIVATE, DOMAIN_ALPHA, DOMAIN_PRIVATE, DOMAIN_PROFILES,
+                          configure_model, edge_config)
 from alpha_product import (BACKEND_ROLES, PRODUCT_ROLES, RESTRICTED_DEVELOPMENT_ALPHA,
                            STATIC_INPUTS, STORE_ROLES, alpha2_intake)
 
@@ -313,6 +315,91 @@ def product_manifest(release, manifest_inputs):
     }
 
 
+def alpha3_plan(decision, evidence, erpctl, minimum_free_bytes, platform_sha, *, propose, now):
+    intake, store_review, components = alpha3.frozen_inputs()
+    alpha3.validate_decision(decision, store_review)
+    require(matches(r"[0-9a-f]{40}", platform_sha), "Alpha.3 Platform revision")
+    expires = datetime.fromisoformat(decision["expires_at"])
+    reviewed = datetime.fromisoformat(store_review["reviewed_at"])
+    require(reviewed <= datetime.fromisoformat(decision["created_at"]) <= now
+            < expires <= reviewed + timedelta(days=7), "Alpha.3 review timestamps or store evidence expiry")
+    require(decision["decision"] == ("review-only" if propose else "approved-private")
+            and (not propose or decision["candidate_sha256"] is None), "Alpha.3 review disposition")
+    domain = decision["origins"]
+    edge = edge_config(domain, restricted=True)
+    compose = alpha3.compose_model(intake, domain, decision["edge_port"])
+    services = [{"service": name, "image_role": service.pop("image_role")}
+                for name, service in sorted(compose["services"].items())]
+    require({binding["image_role"] for binding in services} == components.keys(), "Alpha.3 service bindings")
+    metadata = json.loads(read_document(alpha3.ALPHA / "alpha3-owner-metadata.json"))
+    versions = {**metadata["published_service_versions"], **{
+        role: risk["service_version"] for role, risk in store_review["stores"].items()
+    }}
+    images = []
+    for role, component in sorted(components.items()):
+        repository, digest = component["image"].split("@")
+        images.append({"service": role, "service_version": versions[role],
+                       "repository": repository, "digest": digest})
+    for name, pin in {**intake["static_inputs"],
+                      alpha3.PRINCIPAL: intake["identity"]["demo_principal_sha256"]}.items():
+        require(digest_file(evidence / "source" / name) == pin, "Alpha.3 static input hash")
+    for role, risk in store_review["stores"].items():
+        require(check_platform_manifest(evidence, risk["image"].split("@")[1]) == risk["config_digest"],
+                "Alpha.3 store config")
+        store_scan(evidence / f"{role}.json", risk, registry_document(evidence, risk["config_digest"]))
+
+    identity = alpha3.identity_binding(intake, domain)
+    rehearsal = json_bytes({
+        "profile": ALPHA3_PRIVATE, "origins": domain, "edge_port": decision["edge_port"],
+        "edge_sha256": alpha3.sha256(edge), "identity": identity, "seed": alpha3.SEED,
+        "components": components, "static_inputs": intake["static_inputs"],
+        "workspace_publication": intake["workspace"]["publication"],
+        "backend_publication": intake["backend"]["publication"],
+        "ui_revision": intake["workspace"]["revision"], "backend_revision": intake["backend"]["revision"],
+        "sdk_revision": intake["backend"]["sdk_revision"], "owner_source_sha256": metadata["source_sha256"],
+        "store_evidence_sha256": intake["rehearsal_store_review_sha256"],
+        "disabled_capabilities": ["receipt-proof", "production-proof", "dispatch-proof", "receipt-projection"],
+    })
+    inventory = {
+        "profile": ALPHA3_PRIVATE, "reviewed_at": store_review["reviewed_at"],
+        "stores": {role: {**{key: risk[key] for key in ("image", "scan_sha256", "remediation")},
+                          "expires_at": decision["expires_at"]}
+                   for role, risk in store_review["stores"].items()},
+        "rehearsal_sha256": alpha3.sha256(rehearsal), "edge_sha256": alpha3.sha256(edge),
+        "edge_port": decision["edge_port"],
+    }
+    files, manifest_inputs = bind_bundle(compose, services, images, inventory, erpctl, minimum_free_bytes)
+    binding = manifest_inputs["alpha_bundle"]
+    binding["profile"] = ALPHA3_PRIVATE
+    inventory["compose_sha256"] = binding["compose_sha256"]
+    files["inventory.json"] = json_bytes(inventory)
+    binding["inventory_sha256"] = alpha3.sha256(files["inventory.json"])
+    manifest = product_manifest({
+        "platform_version": intake["platform_version"], "git_commit": platform_sha,
+        "created_at": decision["created_at"], "demo_dataset_version": "2.0.0",
+        "min_erpctl_version": "0.1.0", "database_schemas": metadata["database_schemas"],
+        "protocol_versions": metadata["protocol_versions"],
+        "release_notes": "Restricted private Alpha.3 candidate, synthetic scoped reads and non-binding Sales draft; clean install only.",
+    }, manifest_inputs)
+    # The reviewed digest is independent of the approval document that refers to it.
+    proposal = json_bytes({
+        "manifest": manifest, "inventory": inventory,
+        "access": {key: value for key, value in decision.items()
+                   if key not in ("decision", "candidate_sha256")},
+    })
+    files.update({"edge.conf": edge, "rehearsal.json": rehearsal, "proposal.json": proposal,
+                  "demo-oidc.json": json_bytes(identity["public_config"])})
+    if propose:
+        return files
+    require(decision["candidate_sha256"] == alpha3.sha256(proposal), "Alpha.3 approved proposal digest")
+    files["access-review.json"] = json_bytes(decision)
+    inventory["access_review_sha256"] = alpha3.sha256(files["access-review.json"])
+    files["inventory.json"] = json_bytes(inventory)
+    binding["inventory_sha256"] = alpha3.sha256(files["inventory.json"])
+    files["manifest.json"] = json_bytes(manifest)
+    return files
+
+
 def restricted_review(document, pin, now, profile=RESTRICTED_DEVELOPMENT_ALPHA):
     require(matches(HEX, pin) and hashlib.sha256(document).hexdigest() == pin, "risk review SHA-256")
     review = json.loads(document, object_pairs_hook=unique_object)
@@ -494,6 +581,9 @@ def main():
                           const=DOMAIN_ALPHA)
     profiles.add_argument("--domain-alpha-private", dest="profile", action="store_const",
                           const=DOMAIN_PRIVATE)
+    profiles.add_argument("--alpha3-restricted-private", dest="profile", action="store_const",
+                          const=ALPHA3_PRIVATE)
+    parser.add_argument("--platform-sha", help="reviewed Platform revision for the frozen Alpha.3 candidate")
     parser.add_argument("--release", type=Path, help="release metadata for the selected rehearsal")
     parser.add_argument("--propose-domain-review", action="store_true",
                         help="render a review and its topology without producing a signable manifest")
@@ -507,14 +597,22 @@ def main():
     args = parser.parse_args()
     try:
         require(positive_int(args.minimum_free_bytes, 64), "minimum free bytes")
-        require(bool(args.profile) == (args.release is not None),
+        is_alpha3 = args.profile == ALPHA3_PRIVATE
+        require(bool(args.profile and not is_alpha3) == (args.release is not None),
                 "--release is specific to a rehearsal profile")
-        require(not args.propose_domain_review or args.profile in DOMAIN_PROFILES,
+        require(is_alpha3 == (args.platform_sha is not None), "--platform-sha is required only for Alpha.3")
+        require(not args.propose_domain_review or args.profile in (*DOMAIN_PROFILES, ALPHA3_PRIVATE),
                 "--propose-domain-review requires a domain profile")
         require(not args.exact_alpha2 or args.profile == DOMAIN_PRIVATE,
                 "--exact-alpha2 requires --domain-alpha-private")
         review = read_document(args.review)
-        if args.profile:
+        if is_alpha3:
+            require(matches(HEX, args.review_sha256) and alpha3.sha256(review) == args.review_sha256,
+                    "Alpha.3 decision SHA-256")
+            documents = alpha3_plan(json.loads(review, object_pairs_hook=unique_object), args.evidence_dir,
+                                    args.erpctl, args.minimum_free_bytes, args.platform_sha,
+                                    propose=args.propose_domain_review, now=datetime.now(timezone.utc))
+        elif args.profile:
             release = json.loads(read_document(args.release), object_pairs_hook=unique_object)
             documents = restricted_plan(review, args.review_sha256, args.evidence_dir,
                                         args.erpctl, args.minimum_free_bytes, release, args.profile,
