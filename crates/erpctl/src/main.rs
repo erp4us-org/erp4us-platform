@@ -8,6 +8,7 @@ use std::{
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use erpctl::compose::alpha::{self, BaselineError, component};
 use erpctl::compose::backup::{self, BackupError};
+use erpctl::compose::reset::{self, ResetError};
 use erpctl::compose::update::{self, DownloadError};
 use erpctl::compose::{self, Control, InstallError, ProbeError};
 use erpctl::config::{ConfigError, DeploymentConfig, Profile};
@@ -107,6 +108,37 @@ enum Command {
         #[command(subcommand)]
         command: BackupCommand,
     },
+    /// Inspect a synthetic demo reset scope without executing it.
+    Reset {
+        #[command(subcommand)]
+        command: ResetCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum ResetCommand {
+    /// Report a read-only plan from the current registered demo state.
+    Plan(ResetInput),
+    /// Recompute a reviewed plan and refuse changed or unverified state.
+    Preflight {
+        #[command(flatten)]
+        input: ResetInput,
+        #[arg(long)]
+        expected_plan_sha256: String,
+    },
+}
+
+#[derive(Args)]
+struct ResetInput {
+    #[arg(long)]
+    deployment_id: uuid::Uuid,
+    #[command(flatten)]
+    effective: ReleaseInput,
+    /// Optional signed update; the default reset keeps the effective image.
+    #[arg(long, requires = "update_signature")]
+    update_manifest: Option<PathBuf>,
+    #[arg(long, requires = "update_manifest")]
+    update_signature: Option<PathBuf>,
 }
 
 #[cfg(target_os = "linux")]
@@ -407,8 +439,20 @@ enum CliError {
     Download(DownloadError),
     #[error(transparent)]
     Baseline(BaselineError),
+    #[error(transparent)]
+    Reset(ResetError),
     #[error("cannot write command output")]
     Output,
+}
+
+impl From<ResetError> for CliError {
+    fn from(error: ResetError) -> Self {
+        match error {
+            ResetError::Install(error) => Self::Install(error),
+            ResetError::Release(error) => Self::Release(error),
+            error => Self::Reset(error),
+        }
+    }
 }
 
 impl From<BaselineError> for CliError {
@@ -523,6 +567,12 @@ impl CliError {
             Self::Baseline(BaselineError::NoRecovery) => ("no_update_recovery", 7),
             Self::Baseline(BaselineError::RolledBack) => ("alpha_component_rolled_back", 9),
             Self::Baseline(_) => ("alpha_runtime_mismatch", 9),
+            Self::Reset(ResetError::Target) => ("invalid_reset_target", 6),
+            Self::Reset(ResetError::Registration) => ("invalid_reset_registration", 6),
+            Self::Reset(ResetError::ReleaseState) => ("invalid_reset_release", 5),
+            Self::Reset(ResetError::Evidence) => ("reset_evidence_mismatch", 9),
+            Self::Reset(ResetError::Stale) => ("stale_reset_plan", 8),
+            Self::Reset(ResetError::Install(_) | ResetError::Release(_)) => ("internal", 1),
             Self::Version | Self::Output => ("internal", 1),
         }
     }
@@ -547,6 +597,39 @@ fn main() -> ExitCode {
 
 fn run(command: Command, output: Output, root: &std::path::Path) -> Result<(), CliError> {
     match command {
+        Command::Reset { command } => {
+            let (input, expected) = match command {
+                ResetCommand::Plan(input) => (input, None),
+                ResetCommand::Preflight {
+                    input,
+                    expected_plan_sha256,
+                } => (input, Some(expected_plan_sha256)),
+            };
+            let policy = input.effective.policy()?;
+            let effective = read_verified(
+                input.effective.manifest,
+                input.effective.signature,
+                &policy,
+                Channel::Nightly,
+            )?;
+            let update = input
+                .update_manifest
+                .zip(input.update_signature)
+                .map(|(manifest, signature)| {
+                    read_verified(manifest, signature, &policy, Channel::Nightly)
+                })
+                .transpose()?;
+            let result = reset::plan(
+                root,
+                input.deployment_id,
+                &effective,
+                update.as_ref(),
+                &client_version()?,
+                expected.as_deref(),
+            )?;
+            let text = serde_json::to_string_pretty(&result).map_err(|_| CliError::Output)?;
+            write_result(output, &result, format_args!("{text}"))
+        }
         #[cfg(target_os = "linux")]
         Command::RestartAgent { command } => match command {
             RestartAgentCommand::Serve { socket } => {

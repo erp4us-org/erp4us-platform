@@ -183,7 +183,7 @@ pub struct UpdatePlan<'a> {
     pub channel: Channel,
     pub architecture: Architecture,
     pub change: PlannedChange,
-    images: Vec<PlannedImage<'a>>,
+    pub(crate) images: Vec<PlannedImage<'a>>,
 }
 
 #[derive(Serialize)]
@@ -194,9 +194,9 @@ pub enum PlannedChange {
 }
 
 #[derive(Serialize)]
-struct PlannedImage<'a> {
-    service: &'a str,
-    reference: String,
+pub(crate) struct PlannedImage<'a> {
+    pub(crate) service: &'a str,
+    pub(crate) reference: String,
 }
 
 impl PlannedChange {
@@ -217,6 +217,10 @@ impl PlannedChange {
 }
 
 impl VerifiedManifest {
+    pub(crate) fn demo_dataset_version(&self) -> Option<&Version> {
+        self.manifest.demo_dataset_version.as_ref()
+    }
+
     pub fn same_data_contracts(&self, other: &Self) -> bool {
         let equal = |left: &[ComponentVersion], right: &[ComponentVersion]| {
             left.len() == right.len() && left.iter().all(|version| right.contains(version))
