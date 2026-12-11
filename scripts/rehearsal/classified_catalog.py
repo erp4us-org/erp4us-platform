@@ -19,10 +19,9 @@ from material_allocation import start_quote_identity as start_preview_identity
 from qualified_identity import write_qualified_identity_override
 
 
-# Backend #468 is included in this tested main revision. UI #207 includes
-# the class detail from #203 and uses the same Backend compatibility pin.
-BACKEND = "4112be9042d7c22f4c669965d150d5b07f636cfd"
-UI = "f4d96a54b381d2876a61596b48c191b614f020cd"
+# Backend #480 adds the combined read; Workspace #214 uses this same owner pin.
+BACKEND = "055232bd5b61233cbdbd6fb28663cc501fa0fc9f"
+UI = "045decbdde2318370749560bbfba83295fe5b07f"
 NOVA_SCOPE = ("ddcae139-c1e8-47d2-8b48-349cb6f30ce5", "3e793fb5-75a7-45f6-8f66-45a58fcec674")
 ARTICLE_READ = "master-data.article.read"
 CLASSIFICATION_READ = "master-data.classification.read"
