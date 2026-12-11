@@ -89,9 +89,16 @@ jobs:
           TMPDIR: ${{ runner.temp }}
           COMPOSE_PROJECT_NAME: exact-plan-${{ github.run_id }}-${{ github.run_attempt }}
         run: python3 -B scripts/rehearsal/exact_plan_grants.py
-  material-allocation:
+  material-allocation-lane:
+    name: material-allocation (${{ matrix.lane }})
     runs-on: ubuntu-24.04
     timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [execution-quotes-search, v2-catalogs-reference, v1-automation-receiving]
+    env:
+      COMPOSE_PROJECT_NAME: allocation-${{ matrix.lane }}-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -101,21 +108,35 @@ jobs:
           node-version: '24.22.3'
           package-manager-cache: false
       - name: Rehearse NovaMotion execution, saved Workspace outcomes, quotes and Article search with real OIDC
+        if: matrix.lane == 'execution-quotes-search'
+        env:
+          TMPDIR: ${{ runner.temp }}
         run: >-
           python3 scripts/rehearsal/material_allocation.py --qualified-identity
           --supplier-quote --configured-units --saved-offers
           --seed-profile scripts/rehearsal/seed-profile-v1.json --article-search
       - name: Rehearse six NovaMotion v2 catalogs, saved drafts and the Automation reference with real OIDC
+        if: matrix.lane == 'v2-catalogs-reference'
         env:
           TMPDIR: ${{ runner.temp }}
         run: >-
           python3 scripts/rehearsal/material_allocation.py --qualified-identity
           --company-catalogs 10000 --company-reference
       - name: Rehearse the same Automation v1 order through receiving, production, dispatch and saved Workspace review with real OIDC
+        if: matrix.lane == 'v1-automation-receiving'
         env:
           TMPDIR: ${{ runner.temp }}
-          COMPOSE_PROJECT_NAME: automation-receiving-${{ github.run_id }}-${{ github.run_attempt }}
         run: python3 -B scripts/rehearsal/automation_receiving.py --qualified-identity
+  material-allocation:
+    needs: material-allocation-lane
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require all material-allocation rehearsals to pass
+        env:
+          LANE_RESULT: ${{ needs.material-allocation-lane.result }}
+        run: test "$LANE_RESULT" = success
   reset-reseed:
     runs-on: ubuntu-24.04
     timeout-minutes: 65
