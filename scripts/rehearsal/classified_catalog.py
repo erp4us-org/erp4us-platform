@@ -4,15 +4,18 @@
 import argparse
 import json
 from pathlib import Path
+import shutil
 import signal
 import socket
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 
 from material_allocation import (
-    PREVIEW_ISSUER, checkout, clean_project, disposable_environment,
-    require_unused_project, start_quote_identity,
+    HERE, PREVIEW_ISSUER, checkout, clean_project, disposable_environment,
+    install_browser, require_unused_project,
 )
+from material_allocation import start_quote_identity as start_preview_identity
 from qualified_identity import write_qualified_identity_override
 
 
@@ -50,6 +53,8 @@ import json
 from novamotion_classification import seed, fixture_id
 from smoke import request, wait_until_ready
 
+if not __debug__:
+    raise SystemExit('The owner seed must run with assertions enabled')
 wait_until_ready()
 status, _, original = request('/v1/articles:find-by-sku?sku=NM-SCREW')
 assert status == 200, 'The base catalog must already contain NM-SCREW'
@@ -75,14 +80,15 @@ print(json.dumps(receipt))
 def rehearse(work, check_config):
     backend = checkout(work, "erp4us", BACKEND)
     # Run the pinned helper in its own checkout, as the existing source lanes do.
-    import sys
     sys.path.insert(0, str(backend / "tests/integration"))
     import execution_browser as execution
 
     identity = backend / ".erp4us-preview"
     seed_identity = backend / ".dev-auth"
-    env = disposable_environment(work) | {"ERP4US_PORT": execution.PORTS["ERP4US_PORT"],
-                                          "ERP4US_IDENTITY_DIR": str(identity)}
+    env = disposable_environment(work) | {
+        "ERP4US_PORT": execution.PORTS["ERP4US_PORT"],
+        "ERP4US_IDENTITY_DIR": str(identity),
+    }
     seed_env = env | {
         "ERP4US_IDENTITY_DIR": str(seed_identity),
         "ERP4US_TEST_IDENTITY_DIR": str(seed_identity),
@@ -99,6 +105,8 @@ def rehearse(work, check_config):
     if check_config:
         return
 
+    if env["COMPOSE_PROJECT_NAME"] in ("erp4us", "erp4us-preview"):
+        raise RuntimeError("The classified catalog seed requires a disposable Compose project")
     require_unused_project(backend, env)
     for port in (4200, 9443, int(env["ERP4US_PORT"])):
         with socket.socket() as probe:
@@ -109,12 +117,24 @@ def rehearse(work, check_config):
     override = work / "identity-image.yaml"
     write_qualified_identity_override(backend, env, override)
     compose += ["-f", str(override)]
+    execution.run([*compose, "config", "--quiet"], env, timeout=30)
+    ui = checkout(work, "erp4us-ui", UI)
+    spec = "tests/platform-classified-catalog.spec.ts"
+    shutil.copyfile(HERE / "classified-catalog.ts", ui / spec)
+    install_browser(ui, env)
+
     try:
-        seed_and_replay(backend, execution, compose, seed_env)
-        start_quote_identity(backend, execution, compose, env)
+        receipt = work / "seed-receipt.json"
+        receipt.write_text(json.dumps(seed_and_replay(backend, execution, compose, seed_env)),
+                           encoding="utf-8")
+        start_preview_identity(backend, execution, compose, env)
         # Replace the synthetic issuer on Master Data and retain only the data.
-        execution.run([*compose, "up", "--no-build", "--wait", "--wait-timeout", "90",
-                       "master-data"], env, timeout=180)
+        execution.run([*compose, "up", "--no-build", "--no-deps", "--force-recreate",
+                       "--wait", "--wait-timeout", "90", "master-data"], env, timeout=180)
+        shutil.copyfile(backend / "ui/public/demo-oidc.json", ui / "public/demo-oidc.json")
+        subprocess.run(["npm", "run", "test:e2e", "--", "--workers=1", "--trace=off", spec],
+                       cwd=ui, env=env | {"ERP4US_CLASSIFIED_CATALOG_RECEIPT": str(receipt)},
+                       check=True, timeout=300)
     finally:
         clean_project(backend, execution, compose, env)
 

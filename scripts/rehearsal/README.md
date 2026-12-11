@@ -17,6 +17,46 @@ crate entries in `Cargo.toml` and `Cargo.lock`, fetches the exact SDK commit and
 verifies byte equality with the Backend's vendored envelope. Update the
 inventory and the runner together when changing a pin or the exercised scope.
 
+## Populated classified catalog with scoped OIDC
+
+The existing `rehearsal` job also runs the Stage 02 source proof
+([Platform #173](https://github.com/erp4us-org/erp4us-platform/issues/173)):
+
+```sh
+python3 -B scripts/rehearsal/classified_catalog.py
+```
+
+Use the pinned Workspace Node version, a fresh assigned Compose project and
+unused loopback ports `4200`, `9443` and `18180`. `--check-config` validates
+both seed and Preview Compose configurations without starting containers.
+The live runner removes its containers and volumes on exit.
+
+The [source pins](classified_catalog.py) use Backend `4112be9042` (including
+the [#468 owner seed and catalog contract](https://github.com/erp4us-org/erp4us/pull/468))
+and Workspace `f4d96a54b3` (including
+[#203 class details](https://github.com/erp4us-org/erp4us-ui/pull/203) and
+[#207 compatibility](https://github.com/erp4us-org/erp4us-ui/pull/207)).
+Two passes of the existing v1 Article and classification seeds run against
+the same isolated Master Data store. The owner fixture verifies the
+definitions, assignments and filters on each pass; Platform compares the
+receipts for stable IDs and revisions, including the original `NM-SCREW`.
+
+Master Data then switches from the synthetic seed issuer to the qualified
+Keycloak image and its disposable Preview realm. The catalog reader has
+`master-data.classification.read` and `master-data.article.read` in NovaMotion;
+the comparison actor has only Article read in the same scope. The browser
+opens the scoped class revision through Workspace and checks the optional
+text thread and required material enumeration. Through the same proxy, the
+owner catalog returns exactly the two M8 screws; the unknown-thread Article
+still matches stainless steel and has no nominal thread in its assignment.
+The class and exact catalog reads must both deny a wrong organization and the
+Article-only actor.
+
+This proof uses the loopback Workspace development server, real Keycloak and
+the Master Data owner. The exact filter is an owner API check; catalog UI
+facets, stock and price facts, and Alpha.3 artifact installation and exposure
+are outside this rehearsal.
+
 ## NovaMotion dataset and execution profile
 
 The existing real-OIDC `material-allocation` job exercises the NovaMotion
