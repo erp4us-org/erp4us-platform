@@ -19,8 +19,10 @@ inventory and the runner together when changing a pin or the exercised scope.
 
 ## Populated classified catalog with scoped OIDC
 
-The existing `rehearsal` job also runs the Stage 02 source proof
-([Platform #173](https://github.com/erp4us-org/erp4us-platform/issues/173)):
+The existing `rehearsal` job extends the
+[populated catalog proof in Platform #174](https://github.com/erp4us-org/erp4us-platform/pull/174)
+to the Stage 02 combined filter
+([Platform #177](https://github.com/erp4us-org/erp4us-platform/issues/177)):
 
 ```sh
 python3 -B scripts/rehearsal/classified_catalog.py
@@ -31,11 +33,10 @@ unused loopback ports `4200`, `9443` and `18180`. `--check-config` validates
 both seed and Preview Compose configurations without starting containers.
 The live runner removes its containers and volumes on exit.
 
-The [source pins](classified_catalog.py) use Backend `4112be9042` (including
-the [#468 owner seed and catalog contract](https://github.com/erp4us-org/erp4us/pull/468))
-and Workspace `f4d96a54b3` (including
-[#203 class details](https://github.com/erp4us-org/erp4us-ui/pull/203) and
-[#207 compatibility](https://github.com/erp4us-org/erp4us-ui/pull/207)).
+The [development source pins](classified_catalog.py) use
+[Backend #480](https://github.com/erp4us-org/erp4us/pull/480) at `055232bd5b`
+and [Workspace #214](https://github.com/erp4us-org/erp4us-ui/pull/214) at
+`045decbdde`. The Workspace's pinned Article owner lane uses the same Backend.
 Two passes of the existing v1 Article and classification seeds run against
 the same isolated Master Data store. The owner fixture verifies the
 definitions, assignments and filters on each pass; Platform compares the
@@ -49,13 +50,18 @@ opens the scoped class revision through Workspace and checks the optional
 text thread and required material enumeration. Through the same proxy, the
 owner catalog returns exactly the two M8 screws; the unknown-thread Article
 still matches stainless steel and has no nominal thread in its assignment.
-The class and exact catalog reads must both deny a wrong organization and the
-Article-only actor.
+In the browser, `M8` plus `Stainless steel` must render only `NM-SCREW`,
+excluding the brass and unknown-thread Articles. The result link opens the
+Article detail in the original scope. The combined lookup with ` m8 ` returns
+a successful empty page. The class, single-filter and combined reads must
+deny a wrong tenant, a wrong organization, and the same-scope Article-only
+actor who can still read ordinary Article detail.
 
 This proof uses the loopback Workspace development server, real Keycloak and
-the Master Data owner. The exact filter is an owner API check; catalog UI
-facets, stock and price facts, and Alpha.3 artifact installation and exposure
-are outside this rehearsal.
+the Master Data owner. Numeric acceptance
+([Backend #483](https://github.com/erp4us-org/erp4us/pull/483)), stock and price
+facts, and frozen Alpha.3 artifact installation and exposure are outside this
+rehearsal.
 
 ## NovaMotion dataset and execution profile
 

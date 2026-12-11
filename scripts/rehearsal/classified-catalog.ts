@@ -6,10 +6,7 @@ import { fillKeycloakLogin, novaMotion } from './support/preview-browser';
 const origin = 'http://127.0.0.1:4200';
 const issuer = 'https://127.0.0.1:9443/realms/erp4us-preview';
 const wrongOrganization = '2886c61e-85d8-4688-813a-b59c6641f9f8';
-const otherCompany = {
-  'x-erp4us-tenant': 'a260610d-ebcf-4bb7-b871-9d221ace30a8',
-  'x-erp4us-organization': wrongOrganization,
-};
+const wrongTenant = 'a260610d-ebcf-4bb7-b871-9d221ace30a8';
 const fixture = process.env.ERP4US_CLASSIFIED_CATALOG_RECEIPT;
 const identity = process.env.ERP4US_IDENTITY_DIR;
 
@@ -176,76 +173,92 @@ test('real OIDC: combined exact filters in the scoped NovaMotion Article catalog
     });
   });
 
-  const combined = await test.step('Find and open only the scoped stainless M8 screw, then verify an exact mismatch', async () => {
-    const region = page.getByRole('region', {
-      name: 'Find Articles by classification',
+  const combined =
+    await test.step('Verify an exact mismatch, then find and open only the scoped stainless M8 screw', async () => {
+      const region = page.getByRole('region', {
+        name: 'Find Articles by classification',
+      });
+      const thread = region.getByRole('group', { name: 'Filter 1' });
+      await thread
+        .getByLabel('Attribute filter')
+        .selectOption({ label: 'NovaMotion thread' });
+      const threadValue = thread.getByLabel('Exact value');
+      await threadValue.fill(' m8 ');
+      await region.getByRole('button', { name: 'Add filter' }).click();
+      const material = region.getByRole('group', { name: 'Filter 2' });
+      await material
+        .getByLabel('Attribute filter')
+        .selectOption({ label: 'NovaMotion screw material' });
+      await material.getByLabel('Exact value').selectOption('Stainless steel');
+
+      const find = region.getByRole('button', {
+        name: 'Find Articles',
+        exact: true,
+      });
+      const submit = async (value: string) => {
+        const [response] = await Promise.all([
+          page.waitForResponse(
+            (response) =>
+              response.request().method() === 'GET' &&
+              new URL(response.url()).pathname === catalog,
+          ),
+          find.click(),
+        ]);
+        expect(response.status()).toBe(200);
+        for (const [header, expected] of Object.entries(novaMotion)) {
+          expect(await response.request().headerValue(header), header).toBe(
+            expected,
+          );
+        }
+        const request = new URL(response.url());
+        expect(
+          JSON.parse(request.searchParams.get('criteria') ?? 'null'),
+        ).toEqual([
+          { attribute_id: seed.thread_id, type: 'text', value },
+          {
+            attribute_id: seed.material_id,
+            type: 'enum',
+            value: 'Stainless steel',
+          },
+        ]);
+        return `${request.pathname}${request.search}`;
+      };
+
+      await submit(' m8 ');
+      const links = region.getByRole('link');
+      await expect(
+        region.getByText('No Articles match this page and filter.'),
+      ).toBeVisible();
+      await expect(links).toHaveCount(0);
+
+      await threadValue.fill('M8');
+      const request = await submit('M8');
+      const scope = new URLSearchParams({
+        tenant: novaMotion['x-erp4us-tenant'],
+        organization: novaMotion['x-erp4us-organization'],
+      });
+      const href = `/products/${screw.id}?${scope}`;
+      const match = region.getByRole('link', { name: /^NM-SCREW · / });
+      await expect(links).toHaveCount(1);
+      await expect(match).toHaveAttribute('href', href);
+      await match.click();
+      await expect(page).toHaveURL(`${origin}${href}`);
+      await expect(
+        page.getByRole('heading', { name: screw.name, exact: true }),
+      ).toBeVisible();
+      return request;
     });
-    const thread = region.getByRole('group', { name: 'Filter 1' });
-    await thread
-      .getByLabel('Attribute filter')
-      .selectOption({ label: 'NovaMotion thread' });
-    await thread.getByLabel('Exact value').fill('M8');
-    await region.getByRole('button', { name: 'Add filter' }).click();
-    const material = region.getByRole('group', { name: 'Filter 2' });
-    await material
-      .getByLabel('Attribute filter')
-      .selectOption({ label: 'NovaMotion screw material' });
-    await material.getByLabel('Exact value').selectOption('Stainless steel');
-
-    const find = region.getByRole('button', { name: 'Find Articles', exact: true });
-    const submit = async () => {
-      const [response] = await Promise.all([
-        page.waitForResponse((response) =>
-          response.request().method() === 'GET' &&
-          new URL(response.url()).pathname === catalog,
-        ),
-        find.click(),
-      ]);
-      expect(response.status()).toBe(200);
-      return new URL(response.url());
-    };
-    const request = await submit();
-    const criteria = [
-      { attribute_id: seed.thread_id, type: 'text', value: 'M8' },
-      { attribute_id: seed.material_id, type: 'enum', value: 'Stainless steel' },
-    ];
-    expect(JSON.parse(request.searchParams.get('criteria') ?? 'null')).toEqual(criteria);
-
-    const scope = new URLSearchParams({
-      tenant: novaMotion['x-erp4us-tenant'],
-      organization: novaMotion['x-erp4us-organization'],
-    });
-    const href = `/products/${screw.id}?${scope}`;
-    const links = region.getByRole('link');
-    const match = region.getByRole('link', { name: /^NM-SCREW · / });
-    await expect(links).toHaveCount(1);
-    await expect(match).toHaveAttribute('href', href);
-
-    await thread.getByLabel('Exact value').fill(' m8 ');
-    const mismatch = await submit();
-    expect(JSON.parse(mismatch.searchParams.get('criteria') ?? 'null')).toEqual([
-      { ...criteria[0], value: ' m8 ' },
-      criteria[1],
-    ]);
-    await expect(region.getByText('No Articles match this page and filter.')).toBeVisible();
-    await expect(links).toHaveCount(0);
-
-    await thread.getByLabel('Exact value').fill('M8');
-    await submit();
-    await match.click();
-    await expect(page).toHaveURL(`${origin}${href}`);
-    await expect(page.getByRole('heading', { name: screw.name, exact: true })).toBeVisible();
-    return `${request.pathname}${request.search}`;
-  });
 
   await test.step('Deny foreign tenant and organization and a same-scope Article-only reader', async () => {
     const paths = [published, byThread, combined];
     for (const path of paths) {
       for (const scope of [
         { ...novaMotion, 'x-erp4us-organization': wrongOrganization },
-        otherCompany,
+        { ...novaMotion, 'x-erp4us-tenant': wrongTenant },
       ]) {
-        expect((await ownerRead(page, authorization, path, scope)).status).toBe(403);
+        expect((await ownerRead(page, authorization, path, scope)).status).toBe(
+          403,
+        );
       }
     }
     const context = await browser.newContext({
