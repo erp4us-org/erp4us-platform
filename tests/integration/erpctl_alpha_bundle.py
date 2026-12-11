@@ -1182,6 +1182,7 @@ def component_rehearsal(work, base, refs, configs, docker, env, project, root, f
     stale_second = component_call(second_from_base, env, "plan-component")["plan_sha256"]
     warm_plan = component_call(following, env, "plan-component")
     assert not warm_plan["pull_required"]
+    start = time.monotonic()
     assert component_call(following, adapted, "apply-component", warm_plan["plan_sha256"]) == {"action": "applied"}
     assert pulls.read_text().splitlines() == [refs["next"], refs["broken"]]
     assert not journal.exists()
@@ -1198,6 +1199,7 @@ def component_rehearsal(work, base, refs, configs, docker, env, project, root, f
     assert updated_reader != restored_reader
     assert effective["override_revision"] == 1
     assert "previous_override" not in effective
+    warm_apply = time.monotonic() - start
 
     def after_first(target, image, *, prior=(candidate,)):
         return component_command(base, target, root, project, refs[image], prior=prior)
@@ -1266,14 +1268,24 @@ def component_rehearsal(work, base, refs, configs, docker, env, project, root, f
 
     broken_second = after_first(broken_candidate, "broken")
     failed_second = component_call(broken_second, env, "plan-component")
+    assert not failed_second["pull_required"]
+    start = time.monotonic()
     component_call(broken_second, env, "apply-component", failed_second["plan_sha256"],
                    denied="alpha_component_rolled_back")
     assert not journal.exists()
     assert json.loads(committed.read_bytes()) == {**effective, "containers": {
         **effective["containers"], "reader": assert_runtime(b"reader-updated\n", "next"),
     }}
+    failed_apply_rollback = time.monotonic() - start
+
+    # Interruption populated the cache. Evict only the unused candidate, leaving
+    # the active override and any shared layers available for the cold sample.
     fresh = component_call(second, env, "plan-component")
     assert not fresh["pull_required"]
+    docker("image", "rm", "--no-prune", refs["second"])
+    fresh = component_call(second, env, "plan-component")
+    assert fresh["pull_required"]
+    start = time.monotonic()
     assert component_call(second, env, "apply-component", fresh["plan_sha256"]) == {"action": "applied"}
     reader = assert_runtime(b"reader-second\n", "second")
     final = json.loads(committed.read_bytes())
@@ -1289,6 +1301,7 @@ def component_rehearsal(work, base, refs, configs, docker, env, project, root, f
     assert final["override_approval"] == {
         "candidate_manifest_sha256": digest(second_candidate.manifest), "plan_sha256": fresh["plan_sha256"],
     }
+    cold_apply = time.monotonic() - start
     history = (candidate, second_candidate)
     final_noop = after_first(second_candidate, "second", prior=history)
     assert_component_noop(final_noop, root, env)
@@ -1299,6 +1312,20 @@ def component_rehearsal(work, base, refs, configs, docker, env, project, root, f
                    env, "plan-component", denied="incompatible_component")
     print("Two selective fixture updates: signed history, stale approval, no-op, interruption lock, "
           "prior-digest recovery, failed readiness rollback and untouched API/seed/volume passed.")
+    print("Selective fixture wall-clock samples (linux/amd64, one each): approved apply invocation "
+          "through verified health, identity and fixture state checks; setup and planning excluded.")
+    for label, seconds, before, candidate_image, after in (
+        ("Cold pull + apply", cold_apply, "next", "second", "second"),
+        ("Cached apply", warm_apply, "reader", "next", "next"),
+        ("Cached failed apply + rollback (includes health failure detection)",
+         failed_apply_rollback, "next", "broken", "next"),
+    ):
+        print(f"{label}: {seconds:.2f}s")
+        for role, image in (("prior", before), ("candidate", candidate_image), ("verified", after)):
+            print(f"  {role}: {refs[image]} (config {configs[image]})")
+    print("Cold means candidate digest absent on the daemon; the loopback registry and shared layers "
+          "may be warm. Samples use different candidates and installed histories, and describe "
+          "this synthetic fixture only.")
 
 
 def produce_images(work, address, docker, revision):
@@ -1490,7 +1517,7 @@ def baseline_rehearsal(work, fixture, docker, env, project, configs, *, host_pro
     finally:
         compose("down", "--volumes")
     assert docker("volume", "inspect", volume, check=False).returncode != 0
-    print(f"Fixture pull: {pull:.2f}s; start through fixture readiness: {startup:.2f}s")
+    print(f"Fixture baseline pull: {pull:.2f}s; baseline start through fixture readiness: {startup:.2f}s")
     print("Attested fixture baseline; lock, failed readiness, resumed attestation, snapshot tamper and runtime drift checks passed.")
 
 
@@ -1606,7 +1633,10 @@ def live_rehearsal(work, cli):
         address = docker("port", registry, "5000/tcp").stdout.decode().strip()
         assert re.fullmatch(r"127\.0\.0\.1:[0-9]+", address)
         wait_http(f"http://{address}/v2/", b"{}")
+        start = time.monotonic()
         references, producers, configs = produce_images(work, address, docker, revision)
+        print(f"Fixture image production (build, push, verify and untag): "
+              f"{time.monotonic() - start:.2f}s (excluded from update samples)", flush=True)
         base_roles = ("api", "store", "reader")
         fixture = Fixture(work, cli, {role: references[role] for role in base_roles}, producers[:3])
         fixture.document["git_commit"] = revision
