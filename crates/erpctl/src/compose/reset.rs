@@ -41,7 +41,7 @@ pub enum ResetError {
     Release(#[from] ReleaseError),
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Registration {
     schema_version: u32,
@@ -87,8 +87,15 @@ pub fn plan(
     }
     let _lock = lock_operations(&root)?;
     super::ensure_operable(&root)?;
-    // Check legacy state by presence; never read its contents or credentials.
-    for name in ["installed.release", "install.intent", "restart-agent.json"] {
+    // Refuse foreign provider state, including orphaned snapshots and journals.
+    for name in [
+        "installed.release",
+        "install.intent",
+        "restart-agent.json",
+        "restart-receipts-v1.json",
+        alpha::SNAPSHOT,
+        alpha::component::JOURNAL,
+    ] {
         match root.join(name).symlink_metadata() {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             _ => return Err(ResetError::Target),

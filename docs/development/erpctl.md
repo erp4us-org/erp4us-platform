@@ -215,8 +215,10 @@ This proof supports a single disposable Linux amd64 fixture, as provisioned by
 [`erpctl_demo_reset.py`](../../tests/integration/erpctl_demo_reset.py). It uses
 the nightly `demo` profile, one signed `demo-store` image, and one private
 Compose-managed `local` volume mounted at `/data`. Compose runs the store
-fixture without network access. The regular installer, source Preview,
-restricted alpha, and production are outside this provider.
+fixture without network access. The regular installer, restricted alpha,
+and production are outside this provider. The [source Preview ownership
+preflight and reset rehearsal](../../scripts/rehearsal/README.md#restricted-source-reset-and-reseed)
+cover a separate Compose stack and do not register it for `erpctl reset`.
 
 An operator independent of the reset requester provisions the fixture and
 records its identity in the private, operator-owned `demo-reset.json` and
@@ -242,11 +244,13 @@ erpctl --root "$DEMO_ROOT" reset preflight --deployment-id "$DEMO_ID" \
 ```
 
 Both commands take the existing exclusive `operation.lock` (creating the
-lock file on first use). They authenticate the nightly manifest under the
-independently pinned trust policy, match the effective hash to registration,
-and verify the live image identity, exact container and mount, and volume
-labels, driver and instance. Unknown or extra inventory fails closed, including
-other containers referencing the volume, even stopped ones. The fixed model
+lock file on first use) and refuse pending recovery or foreign lifecycle
+state, including alpha baseline and component state. They authenticate the
+nightly manifest under the independently pinned trust policy, match the
+effective hash to registration, and verify the live image identity, exact
+container and mount, and volume labels, driver and instance. Unknown or extra
+inventory fails closed, including other containers referencing the volume,
+even stopped ones. The fixed model
 rejects external stores, driver options and bind mounts. Docker access is
 limited to the local socket, and inspection output is restricted to the
 required metadata. The operator must control the root and daemon; Docker

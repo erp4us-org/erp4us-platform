@@ -66,11 +66,12 @@ def rehearse(cli, work, project):
         return source, statement
 
     manifest, statement = signed("effective", document)
-    update, update_statement = signed("update", {
+    update_document = {
         **document, "platform_version": "9.0.0-nightly.1",
         "images": [{**document["images"][0], "digest": "sha256:" + "1" * 64}],
         "upgrade_paths": [{"from": document["platform_version"], "migration": "none"}],
-    })
+    }
+    update, update_statement = signed("update", update_document)
     release = ("--manifest", manifest, "--signature", statement, *trust)
     target = ("--deployment-id", deployment, *release)
     candidate = ("--update-manifest", update, "--update-signature", update_statement)
@@ -81,6 +82,22 @@ def rehearse(cli, work, project):
     with lock.open("r+") as stream:
         fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
         erpctl("reset", "plan", *target, denied="operation_locked")
+    for name, code in (
+        ("alpha.intent.json", "alpha_lifecycle_unsupported"),
+        ("alpha.installed.json", "alpha_lifecycle_unsupported"),
+        ("alpha.compose.json", "invalid_reset_target"),
+        ("alpha.component.incomplete.json", "invalid_reset_target"),
+        ("restart-agent.json", "invalid_reset_target"),
+        ("restart-receipts-v1.json", "invalid_reset_target"),
+        ("update.incomplete", "recovery_required"),
+        ("restore.incomplete", "recovery_required"),
+    ):
+        state = root / name
+        write_json(state, {})
+        try:
+            erpctl("reset", "plan", *target, denied=code)
+        finally:
+            state.unlink()
     demo_root = root
     for profile in ("production", "development"):
         root = work / profile
@@ -150,11 +167,22 @@ def rehearse(cli, work, project):
         assert changed["plan"]["mode"] == "reset_with_update"
         assert changed["plan"]["optional_update"]["reference"] == repository + "@sha256:" + "1" * 64
         assert changed["plan"]["prerequisites"][0] == "prefetch_and_verify_optional_update_before_maintenance"
+        assert erpctl("reset", "preflight", *target, *candidate,
+                      "--expected-plan-sha256", changed["plan_sha256"]) == changed
         erpctl("reset", "preflight", *target, *candidate, *approval, denied="stale_reset_plan")
         erpctl("reset", "plan", "--deployment-id", deployment, "--manifest", update,
                "--signature", update_statement, *trust, denied="invalid_reset_release")
         erpctl("reset", "plan", *target, "--update-manifest", update,
                "--update-signature", statement, denied="digest_mismatch")
+        for name, changes in (
+            ("different-dataset", {"demo_dataset_version": "2.0.0"}),
+            ("migration", {"upgrade_paths": [
+                {"from": document["platform_version"], "migration": "backup_required"},
+            ]}),
+        ):
+            refused, refused_statement = signed(name, {**update_document, **changes})
+            erpctl("reset", "plan", *target, "--update-manifest", refused,
+                   "--update-signature", refused_statement, denied="invalid_reset_release")
         for field, value, code in (
             ("deployment_id", str(uuid4()), "invalid_reset_target"),
             ("dataset", "production", "invalid_reset_registration"),
@@ -175,9 +203,18 @@ def rehearse(cli, work, project):
         erpctl("reset", "preflight", *target, *approval, denied="reset_evidence_mismatch")
         write_json(registration_path, record)
 
-        for stores in ({"data": {"external": True, "name": volume}}, {"data": {}, "unknown": {}}):
+        for stores in (
+            {"data": {"external": True, "name": volume}},
+            {"data": {**model["volumes"]["data"], "driver_opts": {"type": "tmpfs"}}},
+            {**model["volumes"], "unknown": {}},
+        ):
             write_json(model_path, {**model, "volumes": stores})
             erpctl("reset", "preflight", *target, *approval, denied="invalid_reset_registration")
+        service = model["services"]["demo-store"]
+        write_json(model_path, {
+            **model, "services": {"demo-store": {**service, "volumes": ["./data:/data"]}},
+        })
+        erpctl("reset", "preflight", *target, *approval, denied="invalid_reset_registration")
         write_json(model_path, model)
 
         # A stopped, differently labelled consumer must invalidate exclusivity too.

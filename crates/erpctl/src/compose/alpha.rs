@@ -26,7 +26,7 @@ pub mod component;
 
 const INTENT: &str = "alpha.intent.json";
 const BASELINE: &str = "alpha.installed.json";
-const SNAPSHOT: &str = "alpha.compose.json";
+pub(super) const SNAPSHOT: &str = "alpha.compose.json";
 const PROJECT_LABEL: &str = "com.docker.compose.project";
 const DOCUMENT_LIMIT: usize = 1024 * 1024;
 
