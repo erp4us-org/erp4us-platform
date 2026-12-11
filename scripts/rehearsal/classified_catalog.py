@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rehearse the populated NovaMotion v1 classified catalog in disposable Compose."""
+"""Rehearse the NovaMotion classified catalog and assignment in disposable Compose."""
 
 import argparse
 import json
@@ -19,15 +19,16 @@ from material_allocation import start_quote_identity as start_preview_identity
 from qualified_identity import write_qualified_identity_override
 
 
-# Backend #480 adds the combined read; Workspace #214 uses this same owner pin.
+# Workspace #216's pinned Article lane uses this same Backend #480 owner.
 BACKEND = "055232bd5b61233cbdbd6fb28663cc501fa0fc9f"
-UI = "045decbdde2318370749560bbfba83295fe5b07f"
+UI = "72c66448282dbb9a9744e405f6afb3970401d3c9"
 NOVA_SCOPE = ("ddcae139-c1e8-47d2-8b48-349cb6f30ce5", "3e793fb5-75a7-45f6-8f66-45a58fcec674")
 ARTICLE_READ = "master-data.article.read"
 CLASSIFICATION_READ = "master-data.classification.read"
+CLASSIFICATION_ASSIGN = "master-data.classification.assign"
 
 
-def grant_rehearsal_readers(identity):
+def grant_rehearsal_actors(identity):
     policy_path = identity / "identity-policy.json"
     policy = json.loads(policy_path.read_text(encoding="utf-8"))
     if policy["issuer"] != PREVIEW_ISSUER:
@@ -35,6 +36,8 @@ def grant_rehearsal_readers(identity):
     for subject, permissions in (
         ("142a290f-4bbc-438e-aefe-e3697a8bcd16", [ARTICLE_READ, CLASSIFICATION_READ]),
         ("154474cf-c105-473e-9843-38dd023d8a39", [ARTICLE_READ]),
+        # Replace the pinned fixture's catalog-steward grants with just these three.
+        ("bcd39949-bac3-4fdb-ae0c-18af79e2b9d1", [ARTICLE_READ, CLASSIFICATION_READ, CLASSIFICATION_ASSIGN]),
     ):
         policy["principals"][subject]["grants"] = [{
             "tenant_id": NOVA_SCOPE[0], "organization_id": NOVA_SCOPE[1],
@@ -49,6 +52,8 @@ def seed_and_replay(backend, execution, compose, env):
                   env, timeout=1200)
     probe = """
 import json
+from article_classification import ATTRIBUTES, CLASSES, CATALOG_READER
+from identity_fixture import token
 from novamotion_classification import seed, fixture_id
 from smoke import request, wait_until_ready
 
@@ -61,6 +66,37 @@ receipt = seed(request)
 assert receipt['articles'][0]['id'] == original['id'], 'Classification must retain the original Article'
 receipt['thread_id'] = fixture_id('thread')
 receipt['material_id'] = fixture_id('material')
+
+# Publish a newer schema without changing the seed's revision 1 assignments.
+steward = token(subject='synthetic-classification-steward')
+reader = token(subject=CATALOG_READER)
+status, _, _ = request('/v1/units:register', b'{"code":"G"}', bearer=steward, method='POST')
+assert status in (201, 409), 'Could not register the synthetic mass unit'
+
+def publish(path, body):
+    status, _, _ = request(path, json.dumps(body).encode(), bearer=steward, method='PUT')
+    assert status in (201, 409), (path, status)
+    status, _, saved = request(path, bearer=reader)
+    assert (status, saved) == (200, body), (path, 'Published definition differs from fixture')
+
+numeric_slots = []
+for key, name, constraint in (
+    ('count', 'Nominal count', {'type': 'integer'}),
+    ('mass', 'Nominal mass', {'type': 'decimal', 'unit': 'G'}),
+    ('spare_count', 'Nominal spare count', {'type': 'integer'}),
+):
+    attribute = fixture_id(key)
+    receipt[key + '_id'] = attribute
+    publish(f'{ATTRIBUTES}/{attribute}', {'name': name, 'constraint': constraint})
+    numeric_slots.append({'attribute_id': attribute, 'required': False})
+class_path = f'{CLASSES}/{receipt["class_id"]}/revisions'
+status, _, published = request(f'{class_path}/{receipt["revision"]}', bearer=reader)
+assert status == 200, 'Could not read the original screw schema'
+receipt['next_class_name'] = 'NovaMotion machine screw (nominal proof)'
+receipt['next_class_revision'] = receipt['revision'] + 1
+publish(f'{class_path}/{receipt["next_class_revision"]}', {
+    'name': receipt['next_class_name'], 'attributes': published['attributes'] + numeric_slots,
+})
 print(json.dumps(receipt))
 """
     receipts = []
@@ -87,15 +123,17 @@ def rehearse(work, check_config):
     env = disposable_environment(work) | {
         "ERP4US_PORT": execution.PORTS["ERP4US_PORT"],
         "ERP4US_IDENTITY_DIR": str(identity),
+        # At this Backend pin the Preview fixture exposes catalog-steward under this opt-in.
+        "ERP4US_PREVIEW_SUPPLIER_QUOTE_PROOF": "1",
     }
+    env["ERP4US_TEST_ENV_FILE"] = env["ERP4US_ENV_FILE"]
     seed_env = env | {
         "ERP4US_IDENTITY_DIR": str(seed_identity),
         "ERP4US_TEST_IDENTITY_DIR": str(seed_identity),
-        "ERP4US_TEST_ENV_FILE": env["ERP4US_ENV_FILE"],
     }
     execution.run(["sh", "scripts/init-dev.sh"], env, timeout=30)
     execution.run(["python3", "scripts/preview-identity.py", "prepare"], env, timeout=30)
-    grant_rehearsal_readers(identity)
+    grant_rehearsal_actors(identity)
     compose = ["docker", "compose", "--env-file", env["ERP4US_ENV_FILE"],
                "-f", "compose.yaml", "-f", "compose.manufacturing.yaml",
                "-f", "compose.preview-identity.yaml"]
@@ -131,9 +169,15 @@ def rehearse(work, check_config):
         execution.run([*compose, "up", "--no-build", "--no-deps", "--force-recreate",
                        "--wait", "--wait-timeout", "90", "master-data"], env, timeout=180)
         shutil.copyfile(backend / "ui/public/demo-oidc.json", ui / "public/demo-oidc.json")
-        subprocess.run(["npm", "run", "test:e2e", "--", "--workers=1", "--trace=off", spec],
-                       cwd=ui, env=env | {"ERP4US_CLASSIFIED_CATALOG_RECEIPT": str(receipt)},
-                       check=True, timeout=300)
+        browser_env = env | {"ERP4US_CLASSIFIED_CATALOG_RECEIPT": str(receipt)}
+        browser_test = ["npm", "run", "test:e2e", "--", "--workers=1", "--trace=off", spec]
+        subprocess.run([*browser_test, "--grep-invert", "@owner-restart"], cwd=ui,
+                       env=browser_env, check=True, timeout=300)
+        execution.run([*compose, "restart", "master-data"], env, timeout=90)
+        execution.run(["python3", "-B", "-c", "from smoke import wait_until_ready; wait_until_ready()"],
+                      env | {"PYTHONPATH": "tests/integration"}, timeout=75)
+        subprocess.run([*browser_test, "--grep", "@owner-restart"], cwd=ui,
+                       env=browser_env, check=True, timeout=180)
     finally:
         clean_project(backend, execution, compose, env)
 
