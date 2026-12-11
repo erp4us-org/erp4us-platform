@@ -72,6 +72,11 @@ jobs:
           package-manager-cache: false
       - name: Build pinned owner images and rehearse the disposable Compose stack
         run: bash scripts/rehearsal/runtime.sh --erpctl "$RUNNER_TEMP/rehearsal-erpctl/erpctl"
+      - name: Rehearse the populated NovaMotion classified catalog with scoped OIDC
+        env:
+          TMPDIR: ${{ runner.temp }}
+          COMPOSE_PROJECT_NAME: classified-catalog-${{ github.run_id }}-${{ github.run_attempt }}
+        run: python3 -B scripts/rehearsal/classified_catalog.py
   exact-plan-grants:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
