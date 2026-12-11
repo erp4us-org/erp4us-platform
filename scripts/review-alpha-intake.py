@@ -12,7 +12,7 @@ from zipfile import BadZipFile, ZipFile
 
 from alpha_domain import AUDIENCE, CLIENT, origins
 from alpha_product import BACKEND_ROLES, PRODUCT_ROLES, STATIC_INPUTS, STORE_ROLES
-from candidate_receipts import STATEMENTS, check_scan, check_subject
+from candidate_receipts import STATEMENTS, check_identity_evidence, check_scan, check_subject
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -178,16 +178,8 @@ def check_identity(intake, evidence, config):
         filename = f"keycloak-{kind.replace('_', '-')}.json"
         reviews[kind] = json.loads(checked((evidence / filename).read_bytes(),
                                            identity[f"{kind}_sha256"], filename))
-    scan = reviews["scan"]
-    require(scan["ArtifactName"] == reference and scan["Metadata"]["ImageID"] == pins["config"]
-            and scan["Metadata"]["DiffIDs"] == config["rootfs"]["diff_ids"], "Keycloak scan identity")
-    check_scan(scan)
-    locator = f"pkg:oci/preview-keycloak@{pins['manifest']}?arch=amd64&"
-    require(any(entry["referenceType"] == "purl" and entry["referenceLocator"].startswith(locator)
-                for package in reviews["sbom"]["packages"] if package["name"] == reference
-                for entry in package.get("externalRefs", [])), "Keycloak SPDX subject")
-    provenance, = reviews["verified_provenance"]
-    check_subject(provenance["verificationResult"]["statement"], "provenance.intoto.json", pins["manifest"])
+    check_identity_evidence(reference, pins["manifest"], pins["config"], config,
+                            reviews["scan"], reviews["sbom"], reviews["verified_provenance"])
 
 
 def verify(intake, evidence):

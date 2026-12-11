@@ -23,7 +23,9 @@ jobs:
       - name: Offline signing with disposable keys
         run: python3 tests/integration/erpctl_signing.py --erpctl target/debug/erpctl
       - name: Verify alpha bundle bindings and deny unsafe Compose models
-        run: python3 tests/integration/erpctl_alpha_bundle.py --erpctl target/debug/erpctl
+        run: |
+          python3 tests/integration/erpctl_alpha_bundle.py --erpctl target/debug/erpctl
+          python3 -B tests/integration/erpctl_development_candidate.py --erpctl target/debug/erpctl
       - name: Rehearse read-only reset preflight on an isolated synthetic demo
         env:
           COMPOSE_PROJECT_NAME: erp4us-demo-reset-${{ github.run_id }}-${{ github.run_attempt }}

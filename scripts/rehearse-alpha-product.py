@@ -144,6 +144,9 @@ def prepare_inputs(args):
         product = json.loads(verified_bytes(
             args.bundle / "rehearsal.json", inventory["rehearsal_sha256"]))
         require(product["profile"] == args.profile, "signed rehearsal profile")
+        if "signing_policy_sha256" in product:
+            require(product["signing_policy_sha256"] == args.trust_sha256,
+                    "candidate signing policy differs from the independently pinned policy")
         if args.profile == ALPHA3_PRIVATE:
             check_alpha3_inputs(args, inventory, product, model)
         if args.profile in HTTPS_PROFILES:

@@ -23,9 +23,13 @@ STATEMENTS = {
 }
 
 
+class InvalidReceipt(ValueError):
+    """A fixed diagnostic safe to report without input contents."""
+
+
 def require(condition, field):
     if not condition:
-        raise ValueError(field)
+        raise InvalidReceipt(field)
 
 
 def digest(data):
@@ -62,15 +66,17 @@ class Archive(ZipFile):
             data = stream.read(limit + 1)
         require(len(data) <= limit, "producer archive size")
         super().__init__(BytesIO(checked(data, pin, "producer archive")))
-        if len(self.namelist()) != len(set(self.namelist())):
+        names = self.namelist()
+        if len(names) != len(set(names)):
             self.close()
-            raise ValueError("duplicate producer archive member")
+            raise InvalidReceipt("duplicate producer archive member")
 
     def document(self, name, pin=None):
         entry = self.getinfo(name)
         require(0 < entry.file_size <= 16 * 1024 * 1024 and not entry.is_dir()
+                and not (entry.flag_bits & 1)
                 and stat.S_IFMT(entry.external_attr >> 16) in (0, stat.S_IFREG),
-                "producer archive member size or type")
+                "producer archive member size, type or encryption")
         data = self.read(entry)
         if pin is not None:
             checked(data, pin, name)
@@ -87,6 +93,18 @@ def check_subject(statement, kind, manifest):
     require(statement["predicateType"] == STATEMENTS[kind]
             and {subject["digest"]["sha256"] for subject in statement["subject"]}
             == {manifest.removeprefix("sha256:")}, f"{kind} subject")
+
+
+def check_identity_evidence(reference, manifest, config_digest, config, scan, sbom, provenance):
+    require(scan["ArtifactName"] == reference and scan["Metadata"]["ImageID"] == config_digest
+            and scan["Metadata"]["DiffIDs"] == config["rootfs"]["diff_ids"], "Keycloak scan identity")
+    check_scan(scan)
+    locator = f"pkg:oci/preview-keycloak@{manifest}?arch=amd64&"
+    require(any(entry["referenceType"] == "purl" and entry["referenceLocator"].startswith(locator)
+                for package in sbom["packages"] if package["name"] == reference
+                for entry in package.get("externalRefs", [])), "Keycloak SPDX subject")
+    verified, = provenance
+    check_subject(verified["verificationResult"]["statement"], "provenance.intoto.json", manifest)
 
 
 def producer(artifact, repository, workflow, now):
@@ -121,6 +139,8 @@ def backend_receipt(publication, archive, config_reader, now, *, fixture_schema2
     promotion = receipt["promotion"]
     require(promotion["repository"] == BACKEND and promotion["workflow_ref"] ==
             f"{BACKEND}/.github/workflows/promote-backend-runtime.yml@refs/heads/main"
+            and re.fullmatch(REVISION, promotion["sha"])
+            and all(re.fullmatch(r"[1-9][0-9]*", promotion[key]) for key in ("run_id", "run_attempt"))
             and qualification == receipt["qualification"]
             and qualification["handoff_digest"] == receipt["handoff_digest"]
             and qualification["workflow_run"] == promotion
@@ -150,6 +170,7 @@ def backend_receipt(publication, archive, config_reader, now, *, fixture_schema2
         manifest = image["manifest_digest"]
         candidate, = (item for item in handoff["images"] if item["role"] == role)
         require(candidate["expected_reference"] == binding["image"]
+                and image["candidate_tag"] == build_tag(build)
                 and image == {**candidate, "registry_readback": {
                     "reference": binding["image"], "manifest_digest": manifest,
                     "config_digest": binding["config_digest"],
@@ -194,6 +215,10 @@ def backend_receipt(publication, archive, config_reader, now, *, fixture_schema2
             "components": components}
 
 
+def build_tag(source):
+    return f"dev-{source['commit']}-run-{source['run_id']}-{source['run_attempt']}"
+
+
 def workspace_receipt(archive, config_reader, now):
     publication = archive.document("publication.json")
     preflight = archive.document("preflight.json", publication["preflight_sha256"])
@@ -220,7 +245,9 @@ def workspace_receipt(archive, config_reader, now):
     binding, config = registry_binding(image, f"ghcr.io/erp4us-org/{WORKSPACE}", config_reader)
     manifest = image["manifest_digest"]
     compatibility = preflight["compatibility_backend"]
+    tag = f"ghcr.io/erp4us-org/{WORKSPACE}:dev-{source['commit']}-{source['run_id']}-{source['run_attempt']}"
     require(image["role"] == WORKSPACE and binding["image"] == publication["reference"] == preflight["expected_reference"]
+            and publication["tag_reference"] == preflight["tag_reference"] == tag
             and all(publication[key] == image[key] for key in ("manifest_digest", "config_digest"))
             and compatibility["repository"] == BACKEND and re.fullmatch(REVISION, compatibility["commit"])
             and config["config"]["Labels"]["org.opencontainers.image.revision"] == source["commit"],
