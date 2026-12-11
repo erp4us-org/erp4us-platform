@@ -1,0 +1,16 @@
+{
+  "platform_version": "0.1.0-alpha.3-rc.2",
+  "preview_identity": {
+    "manifest": "sha256:0c3228b94be8606029b13584b1ac0c1d860b2fc6118ffb7eea6bafb601430370",
+    "config": "sha256:0e4046c842296c3927aff300e52180d0631169bec5a8a965b2708d293cf45480"
+  },
+  "identity_qualification": {
+    "publisher_revision": "01506e08cb926c48c466e3a908a4a39c7012920f",
+    "publisher_run": 48836438645,
+    "owner_revision": "0094eef223e9636c2d87c5c8911b74f569828d2d",
+    "owner_pin_sha256": "dc0add2c614f4d6df51384969aa66c4a9400df105a771deaf91599fea573cade",
+    "owner_ci_run": 48843277641,
+    "oidc_job": 150191957038
+  },
+  "demo_principal_sha256": "79b839dc96d5438712097e9d0a6fae8cdc5e2d3b67c35fd3324bd7080eef7dbe"
+}

@@ -94,7 +94,7 @@ def public_workspace_locations(demo_route_fixture):
 """
 
 
-def restricted_workspace_locations():
+def restricted_workspace_locations(multi_company=False):
     identifier = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
     segment = r"[A-Za-z0-9._-]+"
     routes = {
@@ -113,6 +113,15 @@ def restricted_workspace_locations():
         "(GET|POST)": (r"/v1/sales/orders",),
         "(GET|HEAD)": (r"/administration",),
     }
+    if multi_company:
+        reservation = rf"/v1/inventory/reservations/{identifier}/{identifier}"
+        proposal = rf"/v1/procurement/proposals/by-plan/{identifier}"
+        routes["GET"] += (
+            rf"{reservation}(?:/material-plan(?:/procurement-handoff|/{identifier}/shortages)?)?",
+            rf"/v1/inventory/warehouses/{identifier}/stock-threshold",
+            rf"{proposal}(?:/terms(?:/configured-quote)?|/approval|/purchase-orders(?:/expected-supply|/lifecycle)?|/configured-quote-drafts)?",
+            rf"/v1/procurement/(?:manual-drafts/{identifier}|supplier-quote-drafts/{identifier}(?:/policy-versioned)?)",
+        )
     return "".join(
         f'        location ~ "^(?:{path})$" {{\n'
         f"            if ($request_method !~ ^{methods}$) {{ return 405; }}\n"
@@ -127,7 +136,8 @@ def restricted_workspace_locations():
 """
 
 
-def edge_config(domain, *, public_synthetic=False, demo_route_fixture=False, restricted=False):
+def edge_config(domain, *, public_synthetic=False, demo_route_fixture=False, restricted=False,
+                multi_company=False):
     workspace, identity = (origin.removeprefix("https://") for origin in origins(domain))
     if demo_route_fixture and (not public_synthetic or
                                not all(host.endswith(".test") for host in (workspace, identity))):
@@ -186,7 +196,7 @@ def edge_config(domain, *, public_synthetic=False, demo_route_fixture=False, res
 """
         workspace_locations = (f"        proxy_set_header Host {workspace};\n"
                                "        set $ui http://workspace-ui:8080;\n"
-                               + (restricted_workspace_locations() if restricted
+                               + (restricted_workspace_locations(multi_company) if restricted
                                   else public_workspace_locations(demo_route_fixture)))
         identity_methods = "        if ($request_method !~ ^(GET|HEAD|POST|OPTIONS)$) { return 405; }\n"
         identity_login_path = f"location ~ ^/realms/{realm}/login-actions/(authenticate|restart|required-action)$"

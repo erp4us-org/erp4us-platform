@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 INTAKE_REPLAY = runpy.run_path(str(ROOT / "scripts/review-alpha-intake.py"))
 PLANNER = runpy.run_path(str(ROOT / "scripts/plan-alpha-candidate.py"))
+ALPHA3_INTAKE = INTAKE_REPLAY["alpha3"].FROZEN_INTAKE
 
 
 class PartialAlphaIntake(unittest.TestCase):
@@ -44,20 +45,20 @@ class PartialAlphaIntake(unittest.TestCase):
                 INTAKE_REPLAY["check_workspace"](self.intake, archive, {})
 
     def test_release_planner_denies_partial_evidence_even_with_matching_hash(self):
-        for path in (INTAKE_REPLAY["INTAKE"], INTAKE_REPLAY["ALPHA3_INTAKE"]):
+        for path in (INTAKE_REPLAY["INTAKE"], ALPHA3_INTAKE):
             with self.subTest(path=path.name), self.assertRaisesRegex(ValueError, "review schema"):
                 document = path.read_bytes()
                 PLANNER["read_review"](document, INTAKE_REPLAY["digest"](document),
                                        ROOT, INTAKE_REPLAY["PRODUCT_ROLES"])
 
     def test_alpha3_rejects_a_workspace_for_a_different_backend(self):
-        intake = json.loads(INTAKE_REPLAY["ALPHA3_INTAKE"].read_bytes())
+        intake = json.loads(ALPHA3_INTAKE.read_bytes())
         intake["workspace"] = self.intake["workspace"]
         with self.assertRaisesRegex(ValueError, "Workspace Backend revision"):
             INTAKE_REPLAY["check_alpha3_workspace"](intake, ROOT, self.profile)
 
     def test_alpha3_plan_projects_standard_roles_without_making_a_bundle(self):
-        intake = json.loads(INTAKE_REPLAY["ALPHA3_INTAKE"].read_bytes())
+        intake = json.loads(ALPHA3_INTAKE.read_bytes())
         observed = {
             role: {"image": "example.test/" + role + "@" + pair["manifest"],
                    "config_digest": pair["config"]}

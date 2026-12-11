@@ -10,7 +10,9 @@ import re
 import sys
 from zipfile import BadZipFile, ZipFile
 
-from alpha_domain import AUDIENCE, CLIENT, origins
+import alpha3_candidate as alpha3
+from alpha3_demo_grants import render_principal
+from alpha_domain import AUDIENCE, CLIENT, SCOPED_DEMO_REALM, origins
 from alpha_product import BACKEND_ROLES, PRODUCT_ROLES, STATIC_INPUTS, STORE_ROLES
 from candidate_receipts import STATEMENTS, check_identity_evidence, check_scan, check_subject
 
@@ -18,12 +20,9 @@ from candidate_receipts import STATEMENTS, check_identity_evidence, check_scan, 
 ROOT = Path(__file__).resolve().parents[1]
 PROFILE = ROOT / "infrastructure/alpha/restricted-compose.json"
 INTAKE = ROOT / "infrastructure/alpha/product-intake-94.json"
-ALPHA3_INTAKE = INTAKE.with_name("alpha3-intake-169.json")
 STORE_REVIEW = INTAKE.with_name("restricted-development-alpha.json")
 IDENTITY = "preview-identity"
 WORKSPACE = "workspace-ui"
-SCOPED_DEMO_REALM = "erp4us-alpha3-demo"
-SCOPED_DEMO_PRINCIPAL = "contracts/examples/identity/alpha3-scoped-demo-principal.json"
 PACKAGES = {IDENTITY: "preview-keycloak", WORKSPACE: WORKSPACE}
 
 
@@ -330,11 +329,25 @@ def alpha3_report(intake, evidence, operator_parameters=None):
     for path, expected in {
         **intake["static_inputs"], **intake["automation_source_references"],
         "Cargo.lock": backend["lock_sha256"],
-        "infrastructure/preview-identity-image.json": intake["identity"]["backend_pin_sha256"],
     }.items():
         checked((evidence / "source" / path).read_bytes(), expected, path)
-    principal = checked((evidence / "source" / SCOPED_DEMO_PRINCIPAL).read_bytes(),
-                        intake["identity"]["demo_principal_sha256"], SCOPED_DEMO_PRINCIPAL)
+    if intake["platform_version"] == alpha3.RC2:
+        qualification = intake["identity"]["qualification"]
+        identity_pin = json.loads(checked((evidence / alpha3.QUALIFIED_PIN).read_bytes(),
+                                          qualification["owner_pin_sha256"], alpha3.QUALIFIED_PIN))
+        require(identity_pin["image"] == observed[IDENTITY]["image"]
+                and identity_pin["source"] == qualification["publisher_revision"],
+                "qualified Keycloak owner pin")
+        registry_config(evidence, published[IDENTITY])
+        principal = json.loads(alpha3.corrected_principal(intake))
+        require(principal == render_principal(evidence / "source"), "six-company Demo principal")
+        for path, expected in alpha3.SEED["source_sha256"].items():
+            checked((evidence / "source" / path).read_bytes(), expected, path)
+    else:
+        path = "infrastructure/preview-identity-image.json"
+        checked((evidence / "source" / path).read_bytes(), intake["identity"]["backend_pin_sha256"], path)
+        principal = json.loads(checked((evidence / "source" / alpha3.PRINCIPAL).read_bytes(),
+                                      intake["identity"]["demo_principal_sha256"], alpha3.PRINCIPAL))
     report = {
         "disposition": intake["disposition"],
         "observed_base_services": {
@@ -346,23 +359,25 @@ def alpha3_report(intake, evidence, operator_parameters=None):
     }
     if operator_parameters is not None:
         report["operator_plan"] = alpha3_operator_plan(
-            profile, observed, stores, json.loads(principal), operator_parameters)
+            profile, observed, stores, principal, operator_parameters)
     return report
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--evidence-dir", required=True, type=Path)
-    parser.add_argument("--alpha3", action="store_true", help="review the partial #169 intake")
+    parser.add_argument("--alpha3", action="store_true", help="review the Alpha.3 intake")
+    parser.add_argument("--candidate-version", choices=(alpha3.RC1, alpha3.RC2),
+                        help="exact Alpha.3 candidate version (defaults to RC.1)")
     parser.add_argument("--operator-plan", nargs=3, metavar=("WORKSPACE_ORIGIN", "IDENTITY_ORIGIN", "PORT"),
                         help="include unsigned private bindings; requires --alpha3")
     args = parser.parse_args()
-    if args.operator_plan and not args.alpha3:
-        parser.error("--operator-plan requires --alpha3")
+    if (args.operator_plan or args.candidate_version) and not args.alpha3:
+        parser.error("--operator-plan and --candidate-version require --alpha3")
     try:
         if args.alpha3:
-            report = alpha3_report(json.loads(ALPHA3_INTAKE.read_bytes()), args.evidence_dir,
-                                   args.operator_plan)
+            intake, _, _ = alpha3.frozen_inputs(args.candidate_version or alpha3.RC1)
+            report = alpha3_report(intake, args.evidence_dir, args.operator_plan)
         else:
             intake = json.loads(INTAKE.read_bytes())
             services = bindings(intake, json.loads(PROFILE.read_bytes()))
