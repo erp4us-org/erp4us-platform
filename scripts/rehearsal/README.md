@@ -35,8 +35,8 @@ The live runner removes its containers and volumes on exit.
 
 The [development source pins](classified_catalog.py) use
 [Backend #480](https://github.com/erp4us-org/erp4us/pull/480) at `055232bd5b`
-and [Workspace #214](https://github.com/erp4us-org/erp4us-ui/pull/214) at
-`045decbdde`. The Workspace's pinned Article owner lane uses the same Backend.
+and [Workspace #216](https://github.com/erp4us-org/erp4us-ui/pull/216) at
+`72c6644828`. The Workspace's pinned Article owner lane uses the same Backend.
 Two passes of the existing v1 Article and classification seeds run against
 the same isolated Master Data store. The owner fixture verifies the
 definitions, assignments and filters on each pass; Platform compares the
