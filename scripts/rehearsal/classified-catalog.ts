@@ -6,6 +6,7 @@ import { fillKeycloakLogin, novaMotion } from './support/preview-browser';
 const origin = 'http://127.0.0.1:4200';
 const issuer = 'https://127.0.0.1:9443/realms/erp4us-preview';
 const wrongOrganization = '2886c61e-85d8-4688-813a-b59c6641f9f8';
+const wrongTenant = 'a260610d-ebcf-4bb7-b871-9d221ace30a8';
 const fixture = process.env.ERP4US_CLASSIFIED_CATALOG_RECEIPT;
 const identity = process.env.ERP4US_IDENTITY_DIR;
 
@@ -45,7 +46,7 @@ async function ownerRead(
   page: Page,
   authorization: string,
   path: string,
-  organization = novaMotion['x-erp4us-organization'],
+  scope = novaMotion,
 ) {
   return page.evaluate(
     async ({ authorization, path, scope }) => {
@@ -59,11 +60,7 @@ async function ownerRead(
         body: response.ok ? await response.json() : null,
       };
     },
-    {
-      authorization,
-      path,
-      scope: { ...novaMotion, 'x-erp4us-organization': organization },
-    },
+    { authorization, path, scope },
   );
 }
 
@@ -81,7 +78,7 @@ interface SeedReceipt {
   }[];
 }
 
-test('real OIDC: populated class revision and exact scoped NovaMotion catalog reads', async ({
+test('real OIDC: combined exact filters in the scoped NovaMotion Article catalog', async ({
   browser,
   page,
 }) => {
@@ -176,11 +173,93 @@ test('real OIDC: populated class revision and exact scoped NovaMotion catalog re
     });
   });
 
-  await test.step('Deny foreign organization and a same-scope Article-only reader', async () => {
-    for (const path of [published, byThread]) {
-      expect(
-        (await ownerRead(page, authorization, path, wrongOrganization)).status,
-      ).toBe(403);
+  const combined =
+    await test.step('Verify an exact mismatch, then find and open only the scoped stainless M8 screw', async () => {
+      const region = page.getByRole('region', {
+        name: 'Find Articles by classification',
+      });
+      const thread = region.getByRole('group', { name: 'Filter 1' });
+      await thread
+        .getByLabel('Attribute filter')
+        .selectOption({ label: 'NovaMotion thread' });
+      const threadValue = thread.getByLabel('Exact value');
+      await threadValue.fill(' m8 ');
+      await region.getByRole('button', { name: 'Add filter' }).click();
+      const material = region.getByRole('group', { name: 'Filter 2' });
+      await material
+        .getByLabel('Attribute filter')
+        .selectOption({ label: 'NovaMotion screw material' });
+      await material.getByLabel('Exact value').selectOption('Stainless steel');
+
+      const find = region.getByRole('button', {
+        name: 'Find Articles',
+        exact: true,
+      });
+      const submit = async (value: string) => {
+        const [response] = await Promise.all([
+          page.waitForResponse(
+            (response) =>
+              response.request().method() === 'GET' &&
+              new URL(response.url()).pathname === catalog,
+          ),
+          find.click(),
+        ]);
+        expect(response.status()).toBe(200);
+        for (const [header, expected] of Object.entries(novaMotion)) {
+          expect(await response.request().headerValue(header), header).toBe(
+            expected,
+          );
+        }
+        const request = new URL(response.url());
+        expect(
+          JSON.parse(request.searchParams.get('criteria') ?? 'null'),
+        ).toEqual([
+          { attribute_id: seed.thread_id, type: 'text', value },
+          {
+            attribute_id: seed.material_id,
+            type: 'enum',
+            value: 'Stainless steel',
+          },
+        ]);
+        return `${request.pathname}${request.search}`;
+      };
+
+      await submit(' m8 ');
+      const links = region.getByRole('link');
+      await expect(
+        region.getByText('No Articles match this page and filter.'),
+      ).toBeVisible();
+      await expect(links).toHaveCount(0);
+
+      await threadValue.fill('M8');
+      const request = await submit('M8');
+      const scope = new URLSearchParams({
+        tenant: novaMotion['x-erp4us-tenant'],
+        organization: novaMotion['x-erp4us-organization'],
+      });
+      const href = `/products/${screw.id}?${scope}`;
+      const match = region.getByRole('link', { name: /^NM-SCREW · / });
+      await expect(links).toHaveCount(1);
+      await expect(match).toHaveAttribute('href', href);
+      await match.click();
+      await expect(page).toHaveURL(`${origin}${href}`);
+      await expect(
+        page.getByRole('heading', { name: screw.name, exact: true }),
+      ).toBeVisible();
+      return request;
+    });
+
+  await test.step('Deny foreign tenant and organization and a same-scope Article-only reader', async () => {
+    const paths = [published, byThread, combined];
+    for (const path of paths) {
+      for (const scope of [
+        { ...novaMotion, 'x-erp4us-organization': wrongOrganization },
+        { ...novaMotion, 'x-erp4us-tenant': wrongTenant },
+      ]) {
+        expect((await ownerRead(page, authorization, path, scope)).status).toBe(
+          403,
+        );
+      }
     }
     const context = await browser.newContext({
       ignoreHTTPSErrors: true,
@@ -202,7 +281,7 @@ test('real OIDC: populated class revision and exact scoped NovaMotion catalog re
           )
         ).status,
       ).toBe(200);
-      for (const path of [published, byThread]) {
+      for (const path of paths) {
         expect(
           (await ownerRead(articleReader, readerAuthorization, path)).status,
         ).toBe(403);
