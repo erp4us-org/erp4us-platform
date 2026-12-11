@@ -194,6 +194,17 @@ These are source identities for review; there is no seed file to download
 or execute on the host. Author the BOM through the private operator setup
 path with its own verified grant, rather than adding a Demo edge mutation.
 
+### Multi-company grant input for a corrected candidate
+
+[Platform #193](https://github.com/erp4us-org/erp4us-platform/issues/193)
+prepares an [explicit scope fixture](../../infrastructure/alpha/alpha3-multi-company-demo.json)
+for a separately reviewed candidate. Keep the existing verified Demo subject,
+Automation grant and two read-only platform permissions. Add the frozen
+principal's business read permissions in the five listed v2 organizations,
+under the same v2 tenant. The existing Automation Sales draft permission and
+the separate BOM-author account stay scoped as before. The earlier v1 seed,
+foreign organizations and other tenants are outside the Demo grant.
+
 ## Executable Demo route and assembly fixture
 
 ```bash
