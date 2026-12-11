@@ -17,7 +17,7 @@ from tempfile import TemporaryDirectory
 import time
 from urllib.error import URLError
 from urllib.request import build_opener, ProxyHandler, Request
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from erpctl_signing import FIXTURE, new_key, sign_statement, write_trust_policy
 
@@ -364,6 +364,43 @@ def alpha3_checks(work, cli):
     for name in ("edge.conf", "rehearsal.json", "access-review.json", "proposal.json", "compose.json"):
         verify({**finished, name: b"substituted"})
     print("Signed Alpha.3 fixture: frozen render, approved proposal, Compose syntax and substitution denials passed")
+
+    runner = load_product_runner()
+    runtime = Mock()
+    product = json.loads(draft["rehearsal.json"])
+    author = product["identity"]["bom_author"]
+    master_data, manufacturing = ("172.21.0.3", 8080), ("172.21.0.4", 8090)
+    token = "fixture.author.signature"
+    saved = deepcopy(alpha3.BOM)
+    saved["components"][0]["revision"] = None
+    with patch.object(runner, "owner_address", side_effect=[master_data, manufacturing]), \
+            patch.object(runner, "read_bom_author_token", return_value=token), \
+            patch.object(runner, "owner_request", side_effect=[
+                (204, b""), (204, b""), (200, json.dumps(author).encode()),
+                (201, b""), (200, json.dumps(saved).encode()),
+            ]) as requests:
+        runner.seed_scoped_bom(runtime, services, product, now + timedelta(hours=1))
+    invocations = [call.args for call in runtime.compose_run.call_args_list]
+    assert "master-data" in invocations[0] and "manufacturing" in invocations[0]
+    assert "workspace-ui" not in invocations[0] and alpha3.PRICE not in invocations[0]
+    assert invocations[1][-1] == "workspace-ui" and "--no-deps" in invocations[1]
+    assert invocations[2][-1] == alpha3.PRICE and "--no-deps" in invocations[2]
+    assert invocations[3][-2:] == ("wait", alpha3.PRICE)
+    requests.assert_any_call(manufacturing, "/v1/manufacturing/bom-revisions", token=token,
+                             document=alpha3.BOM)
+    runtime.reset_mock()
+    with patch.object(runner, "owner_address", side_effect=[master_data, manufacturing]), \
+            patch.object(runner, "read_bom_author_token", return_value="fixture.demo.signature"), \
+            patch.object(runner, "owner_request", side_effect=[
+                (204, b""), (204, b""), (200, b'{"actor_id":"fixture-demo-actor"}'),
+            ]):
+        try:
+            runner.seed_scoped_bom(runtime, services, product, now + timedelta(hours=1))
+        except runner.RehearsalError as error:
+            assert str(error) == "verified session is not the scoped BOM author"
+        else:
+            raise AssertionError("independent Demo actor reached the BOM setup")
+    assert all(alpha3.PRICE not in call.args for call in runtime.compose_run.call_args_list)
 
 
 def component_plan_checks(work, cli):

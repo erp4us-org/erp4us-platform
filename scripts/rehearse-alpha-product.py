@@ -92,6 +92,12 @@ def write_operator_env(snapshot, project):
     snapshot.with_name(".env").write_text(f"COMPOSE_FILE={snapshot.name}\nCOMPOSE_PROJECT_NAME={project}\n")
 
 
+def completion_jobs(services):
+    return {dependency for service in services.values()
+            for dependency, spec in service.get("depends_on", {}).items()
+            if spec["condition"] == "service_completed_successfully"}
+
+
 def check_alpha3_inputs(args, inventory, product, model):
     intake, store_review, components = alpha3.frozen_inputs()
     access = json.loads(verified_bytes(args.bundle / "access-review.json", inventory["access_review_sha256"]))
@@ -300,9 +306,7 @@ class Runtime:
         rows = self.docker_run("cannot inspect service states", "container", "inspect",
                                "--format", fmt, *(item.decode() for item in ids))
         services = model["services"]
-        jobs = {dependency for service in services.values()
-                for dependency, spec in service.get("depends_on", {}).items()
-                if spec["condition"] == "service_completed_successfully"}
+        jobs = completion_jobs(services)
         observed = {}
         for row in rows.decode().splitlines():
             project, name, ref, image_id, status, exit_code, health, ports = row.split("\t")
@@ -444,10 +448,12 @@ def read_bom_author_token(expiry):
     return token
 
 
-def seed_scoped_bom(runtime, product, expiry):
+def seed_scoped_bom(runtime, services, product, expiry):
     flags = ("--no-recreate", "--no-build", "--pull", "never")
+    apps = sorted(services.keys() - completion_jobs(services)
+                  - {"workspace-ui", "domain-edge", "preview-identity"})
     runtime.compose_run("catalog and owner startup failed", "up", "-d", *flags, "--wait",
-                        "--wait-timeout", "180", "master-data", "manufacturing", timeout=210)
+                        "--wait-timeout", "180", *apps, timeout=210)
     # Serve the already staged OIDC callback while the price job waits for the
     # separate author. Public ingress remains closed under the access decision.
     runtime.compose_run("private sign-in shell startup failed", "up", "-d", "--no-deps", *flags,
@@ -481,6 +487,10 @@ def seed_scoped_bom(runtime, product, expiry):
             == bom["components"] and all(item["revision"] is None for item in saved["components"]),
             "scoped BOM readback differs from the signed seed")
     require(datetime.now(timezone.utc) < expiry, "store review expired before the price job")
+    # Do not let Compose restart completed catalog or base jobs after the BOM
+    # is written. The verified model's only remaining job is the price seed.
+    runtime.compose_run("price job did not start", "up", "-d", "--no-deps", *flags, alpha3.PRICE)
+    runtime.compose_run("price job did not complete successfully", "wait", alpha3.PRICE, timeout=120)
 
 
 def start_identity(runtime, work, helper, product, tls_paths=None):
@@ -589,7 +599,7 @@ def start_stack(args, evidence, runtime, components, model, product, *, expiry=N
     start_identity(runtime, args.work, helper, product, args.tls)
     scoped = args.profile == ALPHA3_PRIVATE
     if scoped:
-        seed_scoped_bom(runtime, product, expiry)
+        seed_scoped_bom(runtime, model["services"], product, expiry)
         evidence["scoped_bom_readback"] = "passed"
     if args.profile in HTTPS_PROFILES:
         workspace, identity = origins(product["origins"])
@@ -599,9 +609,9 @@ def start_stack(args, evidence, runtime, components, model, product, *, expiry=N
         expected = {"issuer": ISSUER, "clientId": CLIENT}
     evidence["config_and_identity_seconds"] = round(time.monotonic() - started, 2)
     started = time.monotonic()
-    runtime.compose_run("product startup failed", "up", "-d", "--no-build", "--pull", "never",
-                        *(["--no-recreate"] if scoped else []),
-                        "--wait", "--wait-timeout", "180", timeout=210)
+    if not scoped:
+        runtime.compose_run("product startup failed", "up", "-d", "--no-build", "--pull", "never",
+                            "--wait", "--wait-timeout", "180", timeout=210)
     evidence["runtime_inventory"] = runtime.check_services(model)
     if args.profile in HTTPS_PROFILES:
         if scoped:

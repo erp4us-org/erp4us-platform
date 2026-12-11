@@ -76,6 +76,7 @@ def compose_model(intake, domain, port):
     catalog["depends_on"]["master-data-seed"] = complete
     services[CATALOG] = catalog
     services["master-data"]["depends_on"][CATALOG] = complete
+    services["manufacturing"]["depends_on"]["manufacturing-seed"] = complete
     price = copy.deepcopy(services["manufacturing-seed"])
     price["command"] = ["seed-preview-automation-product"]
     price["environment"].update(ERP4US_SEED_TENANT=TENANT, ERP4US_SEED_ORGANIZATION=ORGANIZATION)

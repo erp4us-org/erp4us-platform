@@ -10,8 +10,6 @@ REALM = "erp4us-preview"
 SCOPED_DEMO_REALM = "erp4us-alpha3-demo"
 CLIENT = "erp4us-workspace"
 AUDIENCE = "erp4us-master-data"
-OIDC = f"/realms/{REALM}/protocol/openid-connect"
-
 DNS_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 HTTPS_ORIGIN = re.compile(rf"https://(?:{DNS_LABEL}\.)+[a-z][a-z0-9-]{{0,62}}")
 

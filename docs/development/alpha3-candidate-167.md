@@ -401,8 +401,8 @@ interactively as `bom-author` through the approved private forwarding using
 the generated account in `WORK/scoped-identity/credentials.json`. The
 Workspace shell and callback are available at that point. Obtain the
 short-lived access token from that session's authenticated `/v1/session`
-request in the browser's network inspector and enter it at the hidden
-terminal prompt within ten minutes and before review expiry. Do not copy it
+request in the browser's network inspector and enter it without the `Bearer`
+prefix at the hidden terminal prompt within ten minutes and before review expiry. Do not copy it
 to a command, file, log or report. The runner verifies the subject with
 Master Data, creates and reads back the exact BOM directly on the project's
 private Manufacturing bridge address, then runs the signed price job.
