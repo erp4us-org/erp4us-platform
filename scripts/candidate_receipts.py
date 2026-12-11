@@ -6,7 +6,7 @@ from io import BytesIO
 import json
 import re
 import stat
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 from alpha_product import BACKEND_ROLES
 
@@ -50,10 +50,10 @@ def checked(data, expected, field):
 
 
 def timestamp(value):
-    instant = datetime.fromisoformat(value)
-    require(instant.utcoffset() is not None and instant.utcoffset().total_seconds() == 0,
-            "expected UTC evidence timestamp")
-    return instant
+    require(isinstance(value, str) and re.fullmatch(
+        r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?(?:Z|\+00:00)", value
+    ), "expected UTC evidence timestamp")
+    return datetime.fromisoformat(value)
 
 
 class Archive(ZipFile):
@@ -74,7 +74,7 @@ class Archive(ZipFile):
     def document(self, name, pin=None):
         entry = self.getinfo(name)
         require(0 < entry.file_size <= 16 * 1024 * 1024 and not entry.is_dir()
-                and not (entry.flag_bits & 1)
+                and not (entry.flag_bits & 1) and entry.compress_type in (ZIP_DEFLATED, ZIP_STORED)
                 and stat.S_IFMT(entry.external_attr >> 16) in (0, stat.S_IFREG),
                 "producer archive member size, type or encryption")
         data = self.read(entry)
@@ -169,8 +169,9 @@ def backend_receipt(publication, archive, config_reader, now, *, fixture_schema2
         binding, config = registry_binding(image, f"ghcr.io/{BACKEND}-runtime-{role}", config_reader)
         manifest = image["manifest_digest"]
         candidate, = (item for item in handoff["images"] if item["role"] == role)
+        tag = f"dev-{build['commit']}-run-{build['run_id']}-{build['run_attempt']}"
         require(candidate["expected_reference"] == binding["image"]
-                and image["candidate_tag"] == build_tag(build)
+                and image["candidate_tag"] == tag
                 and image == {**candidate, "registry_readback": {
                     "reference": binding["image"], "manifest_digest": manifest,
                     "config_digest": binding["config_digest"],
@@ -213,10 +214,6 @@ def backend_receipt(publication, archive, config_reader, now, *, fixture_schema2
     return {"receipt_schema": schema, "selection": selected, "promotion": promotion,
             "handoff_digest": receipt["handoff_digest"], "qualification_digest": receipt["qualification_digest"],
             "components": components}
-
-
-def build_tag(source):
-    return f"dev-{source['commit']}-run-{source['run_id']}-{source['run_attempt']}"
 
 
 def workspace_receipt(archive, config_reader, now):

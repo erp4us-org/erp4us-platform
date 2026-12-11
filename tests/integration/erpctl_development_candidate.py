@@ -275,6 +275,19 @@ class DevelopmentCandidate(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("candidate signing policy differs",
                       json.loads((denied / "evidence.json").read_bytes())["failure"])
+
+        # Extracting and signing the draft's nested manifest cannot stand in for access approval.
+        draft_manifest = self.work / "draft-manifest.json"
+        draft_manifest.write_bytes(ENCODE(proposal["manifest"]))
+        shutil.copyfile(ERPCTL, draft / "erpctl")
+        sign_statement(self.work, draft_manifest, statement, self.key)
+        result = subprocess.run(
+            [ERPCTL, "release", "verify-bundle", "--domain-alpha-private", "--manifest", draft_manifest,
+             "--signature", statement, "--bundle", draft, "--output", "json", *self.trust],
+            capture_output=True, timeout=30,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(json.loads(result.stderr)["code"], "invalid_bundle")
         print(f"Fixture assembly (seconds): proposal {first:.3f}, repeat {second:.3f}, final {finalized:.3f}")
 
     def test_unchanged_digests_are_accepted_without_building(self):

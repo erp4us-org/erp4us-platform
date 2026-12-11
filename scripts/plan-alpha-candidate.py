@@ -18,7 +18,7 @@ from alpha_domain import (ALPHA3_PRIVATE, DOMAIN_ALPHA, DOMAIN_PRIVATE, DOMAIN_P
 from alpha_product import (BACKEND_ROLES, PRODUCT_ROLES, RESTRICTED_DEVELOPMENT_ALPHA,
                            STATIC_INPUTS, STORE_ROLES, alpha2_intake)
 from candidate_receipts import (Archive, InvalidReceipt, backend_receipt, check_identity_evidence,
-                                timestamp, workspace_receipt)
+                                timestamp, unique_object, workspace_receipt)
 
 
 PROFILE = Path(__file__).resolve().parents[1] / "infrastructure/alpha/restricted-compose.json"
@@ -44,14 +44,6 @@ class InvalidIntake(ValueError):
 def require(condition, field):
     if not condition:
         raise InvalidIntake(field)
-
-
-def unique_object(pairs):
-    result = {}
-    for key, value in pairs:
-        require(key not in result, "duplicate JSON key")
-        result[key] = value
-    return result
 
 
 def read_document(path):
