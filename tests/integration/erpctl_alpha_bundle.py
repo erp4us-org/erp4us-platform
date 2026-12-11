@@ -17,6 +17,7 @@ from tempfile import TemporaryDirectory
 import time
 from urllib.error import URLError
 from urllib.request import build_opener, ProxyHandler, Request
+from unittest.mock import Mock, patch
 
 from erpctl_signing import FIXTURE, new_key, sign_statement, write_trust_policy
 
@@ -240,6 +241,166 @@ def restricted_development_checks(work, cli, profile="restricted-development-alp
         verify({**review, "compose_sha256": hashlib.sha256(json.dumps(exposed).encode()).hexdigest()},
                exposed, denied=True)
     print(f"Signed {profile}: opt-in, expiry, digest and store-port checks passed")
+
+
+def alpha3_checks(work, cli):
+    import runpy
+
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import alpha3_candidate as alpha3
+    from alpha_domain import ALPHA3_PRIVATE
+
+    planner = runpy.run_path(str(ROOT / "scripts/plan-alpha-candidate.py"))
+    plan = planner["alpha3_plan"]
+    _, store_review, components = alpha3.frozen_inputs()
+    refs = {role: entry["image"] for role, entry in components.items()}
+    fixture = Fixture(work, cli, {**refs, "store": refs["mongo"], "api": refs["workspace-ui"]}, [])
+    review = {
+        "scope": alpha3.SCOPE, "decision": "review-only",
+        "origins": {"workspace": "https://workspace.test", "identity": "https://identity.test"},
+        "edge_port": 18443, "created_at": "2026-12-11T00:00:00Z",
+        "expires_at": "2026-12-13T23:00:00Z", "stop_owner": "Synthetic stop owner",
+        "private_access": "Synthetic offline access", "candidate_sha256": None,
+        "store_reachability": {role: {
+            "scan_sha256": store["scan_sha256"], "disposition": "accept-restricted-reachability",
+            "reachability": "Synthetic decision for a digest-pinned store",
+        } for role, store in store_review["stores"].items()},
+    }
+    intake, _, _ = alpha3.frozen_inputs()
+    staged_hashes = {**intake["static_inputs"], alpha3.PRINCIPAL: intake["identity"]["demo_principal_sha256"]}
+    config_ids = {entry["image"].split("@")[1]: entry["config_digest"] for entry in components.values()}
+    real_digest = plan.__globals__["digest_file"]
+
+    def render(decision, *, propose, now=datetime(2026, 12, 11, 12, tzinfo=timezone.utc)):
+        # Publication and store evidence are hash-pinned. Supply those observations
+        # offline; the original planner evidence validators have their own tests.
+        with patch.dict(plan.__globals__, {
+            "digest_file": lambda path: real_digest(path) if path == cli else
+            staged_hashes[str(path.relative_to(work / "source"))],
+            "check_platform_manifest": lambda _directory, ref: config_ids[ref],
+            "store_scan": lambda *_: None, "registry_document": lambda *_: {},
+        }):
+            return plan(decision, work, cli, 64 * 1024 * 1024, "1" * 40, propose=propose, now=now)
+
+    def reject(decision, **kwargs):
+        try:
+            render(decision, propose=True, **kwargs)
+        except ValueError:
+            return
+        raise AssertionError("invalid candidate decision accepted")
+
+    draft = render(review, propose=True)
+    assert "manifest.json" not in draft
+    model = json.loads(draft["compose.json"])
+    services = model["services"]
+    assert {name: service["ports"] for name, service in services.items() if "ports" in service} == {
+        "domain-edge": [{"host_ip": "127.0.0.1", "target": 8443, "published": "18443"}],
+    }
+    assert services[alpha3.CATALOG]["command"] == ["seed-preview-catalog-v1"]
+    assert services[alpha3.PRICE]["command"] == ["seed-preview-automation-product"]
+    assert services[alpha3.PRICE]["depends_on"][alpha3.CATALOG]["condition"] == "service_completed_successfully"
+    assert services["workspace-ui"]["depends_on"][alpha3.PRICE]["condition"] == "service_completed_successfully"
+    assert services["master-data"]["depends_on"][alpha3.CATALOG]["condition"] == "service_completed_successfully"
+    assert json.loads(draft["demo-oidc.json"])["issuer"] == "https://identity.test/realms/erp4us-alpha3-demo"
+    for port in (None, "18443", True, 0, 65536):
+        reject({**review, "edge_port": port})
+    reject({**review, "origins": {"workspace": "http://workspace.test", "identity": "https://identity.test"}})
+    reject({**review, "origins": {"workspace": "https://identity.test", "identity": "https://identity.test"}})
+    reject({**review, "store_reachability": {}})
+    reject({**review, "decision": "approved-private"})
+    reject(review, now=datetime(2026, 12, 14, tzinfo=timezone.utc))
+    approval = {**review, "decision": "approved-private", "candidate_sha256": alpha3.sha256(draft["proposal.json"])}
+    for modified in ({**approval, "edge_port": 18444}, {**approval, "decision": "review-only"}):
+        try:
+            render(modified, propose=False)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("unapproved candidate was rendered as a manifest")
+    finished = render(approval, propose=False)
+    assert json.loads(finished["manifest.json"])["upgrade_paths"] == []
+
+    def verify(files, *, option=f"--{ALPHA3_PRIVATE}", accepted=False):
+        for name, data in files.items():
+            path = fixture.manifest if name == "manifest.json" else fixture.bundle / name
+            path.write_bytes(data)
+        operator = work / "operator.json"
+        slots = {value["secret"] for service in services.values()
+                 for value in service.get("environment", {}).values() if isinstance(value, dict)}
+        operator.write_text(json.dumps({"secrets": dict.fromkeys(slots, TOKEN)}))
+        sign_statement(work, fixture.manifest, fixture.statement, fixture.key)
+        result = subprocess.run((*fixture.verify_args, option, "--operator-config", operator),
+                                capture_output=True, timeout=20)
+        if accepted:
+            assert result.returncode == 0, result.stderr.decode()
+            subprocess.run(("docker", "compose", "--env-file", "/dev/null", "-f",
+                            fixture.snapshot, "config", "--quiet"), check=True, timeout=20)
+            fixture.snapshot.unlink()
+        else:
+            assert result.returncode != 0 and not fixture.snapshot.exists(), result.stderr.decode()
+
+    # Keep successful verifier coverage independent of the public evidence clock.
+    # This fixture only adjusts the signed decision's clock, never a public bundle.
+    now = datetime.now(timezone.utc)
+    inventory = json.loads(finished["inventory.json"])
+    manifest = json.loads(finished["manifest.json"])
+    proposal = json.loads(finished["proposal.json"])
+    access = json.loads(finished["access-review.json"])
+    expires = (now + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    inventory["reviewed_at"] = (now - timedelta(minutes=5)).isoformat()
+    for store in inventory["stores"].values():
+        store["expires_at"] = expires
+    proposal["inventory"] = {key: value for key, value in inventory.items() if key != "access_review_sha256"}
+    proposal["access"]["expires_at"] = access["expires_at"] = expires
+    finished["proposal.json"] = planner["json_bytes"](proposal)
+    access["candidate_sha256"] = alpha3.sha256(finished["proposal.json"])
+    finished["access-review.json"] = planner["json_bytes"](access)
+    inventory["access_review_sha256"] = alpha3.sha256(finished["access-review.json"])
+    finished["inventory.json"] = planner["json_bytes"](inventory)
+    manifest["alpha_bundle"]["inventory_sha256"] = alpha3.sha256(finished["inventory.json"])
+    finished["manifest.json"] = planner["json_bytes"](manifest)
+    verify(finished, accepted=True)
+    verify(finished, option="--domain-alpha-private")
+    for name in ("edge.conf", "rehearsal.json", "access-review.json", "proposal.json", "compose.json"):
+        verify({**finished, name: b"substituted"})
+    print("Signed Alpha.3 fixture: frozen render, approved proposal, Compose syntax and substitution denials passed")
+
+    runner = load_product_runner()
+    runtime = Mock()
+    product = json.loads(draft["rehearsal.json"])
+    author = product["identity"]["bom_author"]
+    master_data, manufacturing = ("172.21.0.3", 8080), ("172.21.0.4", 8090)
+    token = "fixture.author.signature"
+    saved = deepcopy(alpha3.BOM)
+    saved["components"][0]["revision"] = None
+    with patch.object(runner, "owner_address", side_effect=[master_data, manufacturing]), \
+            patch.object(runner, "read_bom_author_token", return_value=token), \
+            patch.object(runner, "owner_request", side_effect=[
+                (204, b""), (204, b""), (200, json.dumps(author).encode()),
+                (201, b""), (200, json.dumps(saved).encode()),
+            ]) as requests:
+        runner.seed_scoped_bom(runtime, services, product, now + timedelta(hours=1))
+    invocations = [call.args for call in runtime.compose_run.call_args_list]
+    assert "master-data" in invocations[0] and "manufacturing" in invocations[0]
+    assert "workspace-ui" not in invocations[0] and alpha3.PRICE not in invocations[0]
+    assert invocations[1][-1] == "workspace-ui" and "--no-deps" in invocations[1]
+    assert invocations[2][-1] == alpha3.PRICE and "--no-deps" in invocations[2]
+    assert invocations[3][-2:] == ("wait", alpha3.PRICE)
+    requests.assert_any_call(manufacturing, "/v1/manufacturing/bom-revisions", token=token,
+                             document=alpha3.BOM)
+    runtime.reset_mock()
+    with patch.object(runner, "owner_address", side_effect=[master_data, manufacturing]), \
+            patch.object(runner, "read_bom_author_token", return_value="fixture.demo.signature"), \
+            patch.object(runner, "owner_request", side_effect=[
+                (204, b""), (204, b""), (200, b'{"actor_id":"fixture-demo-actor"}'),
+            ]):
+        try:
+            runner.seed_scoped_bom(runtime, services, product, now + timedelta(hours=1))
+        except runner.RehearsalError as error:
+            assert str(error) == "verified session is not the scoped BOM author"
+        else:
+            raise AssertionError("independent Demo actor reached the BOM setup")
+    assert all(alpha3.PRICE not in call.args for call in runtime.compose_run.call_args_list)
 
 
 def component_plan_checks(work, cli):
@@ -1488,7 +1649,8 @@ if __name__ == "__main__":
         else:
             for name, check in (("legacy", negative_checks), ("runtime", runtime_profile_checks),
                                 ("candidate", candidate_checks), ("component", component_plan_checks),
-                                ("restricted-development", restricted_development_checks)):
+                                ("restricted-development", restricted_development_checks),
+                                ("alpha3", alpha3_checks)):
                 work = Path(directory) / name
                 work.mkdir()
                 check(work, args.erpctl.resolve())

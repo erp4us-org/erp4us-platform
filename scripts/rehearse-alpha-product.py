@@ -3,8 +3,11 @@
 
 import argparse
 from datetime import datetime, timezone
+import getpass
 import hashlib
+from http.client import HTTPConnection, HTTPException
 import io
+from ipaddress import IPv4Address
 import json
 import os
 from pathlib import Path
@@ -12,18 +15,21 @@ import platform
 import re
 import secrets
 import shutil
+import signal
+import socket
 import ssl
 import subprocess
 import sys
 import tarfile
 import tempfile
 import time
+import warnings
 from urllib.error import URLError
 from urllib.request import HTTPSHandler, ProxyHandler, build_opener
 
-from alpha_domain import (
-    CLIENT, DOMAIN_ALPHA, DOMAIN_PRIVATE, DOMAIN_PROFILES, OIDC, REALM, configure_identity, edge_config, origins,
-)
+import alpha3_candidate as alpha3
+from alpha_domain import (ALPHA3_PRIVATE, CLIENT, DOMAIN_ALPHA, DOMAIN_PRIVATE, DOMAIN_PROFILES, REALM,
+                          SCOPED_DEMO_REALM, configure_identity, edge_config, origins)
 from alpha_product import (IDENTITY_SCRIPT, PRODUCT_ROLES, RESTRICTED_BROWSER_PROBE,
                            RESTRICTED_DEVELOPMENT_ALPHA, STATIC_INPUTS, STATIC_VOLUMES)
 
@@ -32,6 +38,8 @@ ISSUER = "https://127.0.0.1:9443/realms/erp4us-preview"
 UI_ORIGIN = "http://127.0.0.1:4200"
 DOCUMENT_LIMIT = 1024 * 1024
 OBSERVER = Path(__file__).with_name("observe-preview-runtime.py")
+PRIVATE_PROFILES = (DOMAIN_PRIVATE, ALPHA3_PRIVATE)
+HTTPS_PROFILES = (*DOMAIN_PROFILES, ALPHA3_PRIVATE)
 
 
 class RehearsalError(Exception):
@@ -84,6 +92,31 @@ def write_operator_env(snapshot, project):
     snapshot.with_name(".env").write_text(f"COMPOSE_FILE={snapshot.name}\nCOMPOSE_PROJECT_NAME={project}\n")
 
 
+def completion_jobs(services):
+    return {dependency for service in services.values()
+            for dependency, spec in service.get("depends_on", {}).items()
+            if spec["condition"] == "service_completed_successfully"}
+
+
+def check_alpha3_inputs(args, inventory, product, model):
+    intake, store_review, components = alpha3.frozen_inputs()
+    access = json.loads(verified_bytes(args.bundle / "access-review.json", inventory["access_review_sha256"]))
+    alpha3.validate_decision(access, store_review)
+    domain, port = access["origins"], access["edge_port"]
+    expected = alpha3.compose_model(intake, domain, port)
+    for service in expected["services"].values():
+        service["image"] = components[service.pop("image_role")]["image"]
+    require(model == expected and product["components"] == components
+            and product["origins"] == domain and product["edge_port"] == port
+            and product["edge_sha256"] == inventory["edge_sha256"]
+            and product["identity"] == alpha3.identity_binding(intake, domain)
+            and product["seed"] == alpha3.SEED and product["static_inputs"] == intake["static_inputs"],
+            "signed candidate differs from the frozen Alpha.3 topology")
+    principal = args.work / alpha3.PRINCIPAL
+    principal.parent.mkdir(parents=True)
+    principal.write_bytes(verified_bytes(args.inputs / alpha3.PRINCIPAL, product["identity"]["demo_principal_sha256"]))
+
+
 def prepare_inputs(args):
     model = json.loads(verified_bytes(args.bundle / "compose.json"))
     slots = {value["secret"] for service in model["services"].values()
@@ -101,6 +134,7 @@ def prepare_inputs(args):
         verification.append(f"--{args.profile}")
     verified = json.loads(command("erpctl bundle verification failed", verification))
     manifest = json.loads(verified_bytes(args.manifest, verified["manifest_sha256"]))
+    model = json.loads(verified_bytes(args.bundle / "compose.json", manifest["alpha_bundle"]["compose_sha256"]))
     inventory = json.loads(verified_bytes(
         args.bundle / "inventory.json", manifest["alpha_bundle"]["inventory_sha256"]))
     if args.profile:
@@ -110,10 +144,12 @@ def prepare_inputs(args):
         product = json.loads(verified_bytes(
             args.bundle / "rehearsal.json", inventory["rehearsal_sha256"]))
         require(product["profile"] == args.profile, "signed rehearsal profile")
-        if args.profile in DOMAIN_PROFILES:
+        if args.profile == ALPHA3_PRIVATE:
+            check_alpha3_inputs(args, inventory, product, model)
+        if args.profile in HTTPS_PROFILES:
             _, identity = origins(product["origins"])
             edge = verified_bytes(args.bundle / "edge.conf", product["edge_sha256"])
-            require(edge == edge_config(product["origins"])
+            require(edge == edge_config(product["origins"], restricted=args.profile == ALPHA3_PRIVATE)
                     and f"--hostname={identity}" in model["services"]["preview-identity"]["command"],
                     "domain edge or issuer differs from the signed topology")
             (args.work / "nginx.conf").write_bytes(edge)
@@ -139,7 +175,7 @@ def prepare_inputs(args):
         target = args.work / name
         target.parent.mkdir(exist_ok=True, parents=True)
         target.write_bytes(verified_bytes(args.inputs / name, product["static_inputs"][name]))
-    if args.profile == DOMAIN_PRIVATE:
+    if args.profile in PRIVATE_PROFILES:
         write_operator_env(snapshot, args.project)
     return verified, snapshot, components, product, ui_revision
 
@@ -167,7 +203,7 @@ class Runtime:
         return self.docker_run(f"cannot list project {kind}", kind, "ls", "-q",
                                "--filter", f"label=com.docker.compose.project={self.project}")
 
-    def preflight(self, minimum_free_bytes, *, cold=True):
+    def preflight(self, minimum_free_bytes, *, cold=True, edge_port=None):
         require(platform.system() == "Linux" and platform.machine() == "x86_64", "Linux amd64 host required")
         identity = self.docker_run("cannot query Docker host", "info", "--format",
                                    "{{json .OSType}}\n{{json .Architecture}}\n{{json .DockerRootDir}}")
@@ -179,6 +215,29 @@ class Runtime:
                 "local Docker data root unavailable or insufficient free space")
         require(not any(self.project_resources(kind) for kind in ("container", "network", "volume")),
                 "rehearsal project already exists")
+        if edge_port is not None:
+            for kind in ("container", "network", "volume"):
+                names = self.docker_run("cannot check project name collisions", kind, "ls", "--format",
+                                        "{{.Names}}" if kind == "container" else "{{.Name}}",
+                                        *(["--all"] if kind == "container" else [])).decode().splitlines()
+                require(not any(name == self.project or name.startswith((f"{self.project}_", f"{self.project}-"))
+                                for name in names), "candidate project name collision")
+            ids = self.docker_run("cannot list existing port mappings", "container", "ls", "--all", "-q")
+            require(not self.docker_run("cannot check stopped candidate containers", "container",
+                                       "ls", "--all", "-q", "--filter",
+                                       f"label=com.docker.compose.project={self.project}"),
+                    "candidate project already exists")
+            if ids:
+                binds = self.docker_run(
+                    "cannot inspect existing port mappings", "container", "inspect", "--format",
+                    "{{range .HostConfig.PortBindings}}{{range .}}{{println .HostPort}}{{end}}{{end}}",
+                    *ids.decode().split())
+                require(str(edge_port) not in binds.decode().split(), "candidate loopback port is mapped")
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+                try:
+                    listener.bind(("127.0.0.1", edge_port))
+                except OSError:
+                    raise RehearsalError("candidate loopback port is not free") from None
         self.compose_run("Compose validation failed", "config", "--quiet")
 
     def volume(self, name):
@@ -247,9 +306,7 @@ class Runtime:
         rows = self.docker_run("cannot inspect service states", "container", "inspect",
                                "--format", fmt, *(item.decode() for item in ids))
         services = model["services"]
-        jobs = {dependency for service in services.values()
-                for dependency, spec in service.get("depends_on", {}).items()
-                if spec["condition"] == "service_completed_successfully"}
+        jobs = completion_jobs(services)
         observed = {}
         for row in rows.decode().splitlines():
             project, name, ref, image_id, status, exit_code, health, ports = row.split("\t")
@@ -291,12 +348,12 @@ class Runtime:
         return observation
 
 
-def domain_https(work, origin, path):
+def domain_https(work, origin, path, port=443, *, ca=None):
     host = origin.removeprefix("https://")
     return command("TLS-verified domain request failed", [
-        "curl", "-fsS", "--noproxy", "*", "--proto", "=https", "--max-time", "5",
-        "--max-filesize", str(DOCUMENT_LIMIT), "--resolve", f"{host}:443:127.0.0.1",
-        "--cacert", work / ".erp4us-preview/provider/issuer-ca.crt", origin + path,
+        "curl", "-q", "-fsS", "--noproxy", "*", "--proto", "=https", "--max-time", "5",
+        "--max-filesize", str(DOCUMENT_LIMIT), "--connect-to", f"{host}:443:127.0.0.1:{port}",
+        "--cacert", ca or work / ".erp4us-preview/provider/issuer-ca.crt", origin + path,
     ])
 
 
@@ -309,20 +366,155 @@ def verify_discovery(discovery, issuer):
             "unexpected OIDC discovery endpoints")
 
 
+def bind_bom_author(directory, realm, policy, identity):
+    demo, = realm["users"]
+    require(demo["username"] == "demo" and set(policy["principals"]) == {demo["id"]}
+            and policy["principals"][demo["id"]]["actor_id"] == demo["id"],
+            "unexpected scoped Demo subject")
+    author = identity["bom_author"]
+    subject = author["actor_id"]
+    require(subject != demo["id"], "BOM author must be separate from Demo")
+    password = secrets.token_urlsafe(24)
+    realm["users"].append({
+        **demo, "id": subject, "username": "bom-author", "firstName": "BOM", "lastName": "Author",
+        "email": "bom-author@example.invalid",
+        "credentials": [{"type": "password", "value": password, "temporary": False}],
+    })
+    policy["principals"][subject] = author
+    credentials = directory / "credentials.json"
+    local_accounts = json.loads(verified_bytes(credentials))
+    require(local_accounts.keys() == {"demo"}, "unexpected scoped Demo account")
+    credentials.write_text(json.dumps({**local_accounts, "bom-author": password}))
+
+
+def owner_address(runtime, service, port):
+    container, = runtime.compose_run("cannot find candidate owner", "ps", "-q", service).decode().splitlines()
+    network = f"{runtime.project}_default"
+    fmt = ("{{index .Config.Labels \"com.docker.compose.project\"}}\n"
+           "{{index .Config.Labels \"com.docker.compose.service\"}}\n"
+           f"{{{{with index .NetworkSettings.Networks \"{network}\"}}}}{{{{.IPAddress}}}}{{{{end}}}}")
+    project, name, address = runtime.docker_run(
+        "cannot inspect candidate owner network", "container", "inspect", "--format", fmt, container
+    ).decode().splitlines()
+    require(project == runtime.project and name == service, "unexpected candidate owner identity")
+    ip = IPv4Address(address)
+    require(ip.is_private and not (ip.is_loopback or ip.is_link_local or ip.is_unspecified),
+            "candidate owner is not on the private project bridge")
+    return str(ip), port
+
+
+def owner_request(address, path, *, token=None, document=None):
+    connection = HTTPConnection(*address, timeout=5)
+    headers = {}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+        if path != "/v1/session":
+            headers.update({"X-ERP4US-Tenant": alpha3.TENANT, "X-ERP4US-Organization": alpha3.ORGANIZATION})
+    try:
+        if document is None:
+            connection.request("GET", path, headers=headers)
+        else:
+            headers["Content-Type"] = "application/json"
+            connection.request("POST", path, json.dumps(document), headers=headers)
+        response = connection.getresponse()
+        data = response.read(DOCUMENT_LIMIT + 1)
+        require(len(data) <= DOCUMENT_LIMIT, "candidate owner response exceeds size limit")
+        return response.status, data
+    except (HTTPException, OSError):
+        raise RehearsalError("private candidate owner request failed") from None
+    finally:
+        connection.close()
+
+
+def read_bom_author_token(expiry):
+    def expired(_signal, _frame):
+        raise RehearsalError("BOM author sign-in deadline elapsed")
+
+    timeout = min(600, int((expiry - datetime.now(timezone.utc)).total_seconds()))
+    require(timeout > 0, "store review expired before the BOM author step")
+    previous = signal.signal(signal.SIGALRM, expired)
+    signal.alarm(timeout)
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            token = getpass.getpass("Paste the BOM author's private OIDC access token (hidden): ")
+    except (EOFError, getpass.GetPassWarning):
+        raise RehearsalError("BOM author input requires a private terminal") from None
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+    require(len(token) <= 8192 and re.fullmatch(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+){2}", token),
+            "invalid BOM author access token format")
+    return token
+
+
+def seed_scoped_bom(runtime, services, product, expiry):
+    flags = ("--no-recreate", "--no-build", "--pull", "never")
+    apps = sorted(services.keys() - completion_jobs(services)
+                  - {"workspace-ui", "domain-edge", "preview-identity"})
+    runtime.compose_run("catalog and owner startup failed", "up", "-d", *flags, "--wait",
+                        "--wait-timeout", "180", *apps, timeout=210)
+    # Serve the already staged OIDC callback while the price job waits for the
+    # separate author. Public ingress remains closed under the access decision.
+    runtime.compose_run("private sign-in shell startup failed", "up", "-d", "--no-deps", *flags,
+                        "--wait", "--wait-timeout", "30", "workspace-ui", timeout=40)
+    master_data = owner_address(runtime, "master-data", 8080)
+    manufacturing = owner_address(runtime, "manufacturing", 8090)
+    deadline = time.monotonic() + 30
+    while True:
+        try:
+            if owner_request(master_data, "/health/ready")[0] == 204 and owner_request(
+                    manufacturing, "/health/ready")[0] == 204:
+                break
+        except RehearsalError:
+            pass
+        require(time.monotonic() < deadline, "candidate owners were not ready on the private bridge")
+        time.sleep(1)
+    token = read_bom_author_token(expiry)
+    author = product["identity"]["bom_author"]
+    status, data = owner_request(master_data, "/v1/session", token=token)
+    require(status == 200 and json.loads(data)["actor_id"] == author["actor_id"],
+            "verified session is not the scoped BOM author")
+    path = "/v1/manufacturing/bom-revisions"
+    bom = product["seed"]["bom"]
+    status, _ = owner_request(manufacturing, path, token=token, document=bom)
+    require(status == 201, "scoped BOM creation failed")
+    status, data = owner_request(manufacturing, f"{path}/{bom['sku']}/{bom['revision']}", token=token)
+    require(status == 200, "scoped BOM readback failed")
+    saved = json.loads(data)
+    require(saved["sku"] == bom["sku"] and saved["revision"] == bom["revision"]
+            and [{key: item[key] for key in ("sku", "pieces")} for item in saved["components"]]
+            == bom["components"] and all(item["revision"] is None for item in saved["components"]),
+            "scoped BOM readback differs from the signed seed")
+    require(datetime.now(timezone.utc) < expiry, "store review expired before the price job")
+    # Do not let Compose restart completed catalog or base jobs after the BOM
+    # is written. The verified model's only remaining job is the price seed.
+    runtime.compose_run("price job did not start", "up", "-d", "--no-deps", *flags, alpha3.PRICE)
+    runtime.compose_run("price job did not complete successfully", "wait", alpha3.PRICE, timeout=120)
+
+
 def start_identity(runtime, work, helper, product, tls_paths=None):
     clean_env = {"PATH": os.environ["PATH"], "HOME": str(work)}
     script = work / IDENTITY_SCRIPT
-    command("synthetic identity preparation failed", [sys.executable, "-I", script, "prepare"],
-            env=clean_env)
     identity = work / ".erp4us-preview"
+    scoped = product["profile"] == ALPHA3_PRIVATE
+    realm_name = SCOPED_DEMO_REALM if scoped else REALM
+    prepare = ["prepare-scoped-demo", work / "scoped-identity"] if scoped else ["prepare"]
+    if scoped:
+        identity = work / "scoped-identity"
+    command("synthetic identity preparation failed", [sys.executable, "-I", script, *prepare],
+            env=clean_env)
     cert = identity / "provider/localhost.crt"
-    realm_path = identity / "realm/erp4us-preview-realm.json"
+    realm_path = identity / f"realm/{realm_name}-realm.json"
     policy_path = identity / "identity-policy.json"
-    domain = product.get("origins") if product["profile"] in DOMAIN_PROFILES else None
+    domain = product.get("origins") if product["profile"] in HTTPS_PROFILES else None
     if domain:
         workspace, identity_origin = origins(domain)
         realm, policy = (json.loads(verified_bytes(path)) for path in (realm_path, policy_path))
-        issuer, ui_config = configure_identity(realm, policy, domain)
+        issuer, ui_config = configure_identity(realm, policy, domain, realm_name=realm_name)
+        if scoped:
+            bind_bom_author(identity, realm, policy, product["identity"])
+            require(ui_config == product["identity"]["public_config"], "scoped public OIDC mismatch")
         realm_path.write_text(json.dumps(realm))
         policy_path.write_text(json.dumps(policy))
         ca = cert.with_name("issuer-ca.crt")
@@ -350,13 +542,17 @@ def start_identity(runtime, work, helper, product, tls_paths=None):
         deadline = time.monotonic() + 90
         while True:
             try:
-                discovery = domain_https(work, identity_origin, "/realms/erp4us-preview/.well-known/openid-configuration")
+                discovery = domain_https(work, identity_origin,
+                                         f"/realms/{realm_name}/.well-known/openid-configuration",
+                                         product.get("edge_port", 443), ca=ca)
                 break
             except RehearsalError:
                 require(time.monotonic() < deadline, "domain Keycloak discovery did not become ready")
                 time.sleep(1)
         verify_discovery(json.loads(discovery), issuer)
-        jwks = json.loads(domain_https(work, identity_origin, f"{OIDC}/certs"))
+        jwks = json.loads(domain_https(work, identity_origin,
+                                      f"/realms/{realm_name}/protocol/openid-connect/certs",
+                                      product.get("edge_port", 443), ca=ca))
         require(any(key.get("use") == "sig" and key.get("alg") == "RS256" for key in jwks["keys"]),
                 "unexpected domain issuer signing keys")
         (identity / "issuer-jwks.json").write_text(json.dumps(jwks))
@@ -393,7 +589,7 @@ def check_isolated_daemon(runtime):
                 "external route exists in runtime namespace")
 
 
-def start_stack(args, evidence, runtime, components, model, product):
+def start_stack(args, evidence, runtime, components, model, product, *, expiry=None):
     started = time.monotonic()
     runtime.compose_run("product container creation failed", "create", "--no-build", "--pull", "never",
                         timeout=120)
@@ -401,18 +597,29 @@ def start_stack(args, evidence, runtime, components, model, product):
     for volume, files in STATIC_VOLUMES.items():
         runtime.stage(volume, helper, [args.work / "infrastructure/compose" / name for name in files])
     start_identity(runtime, args.work, helper, product, args.tls)
-    if args.profile in DOMAIN_PROFILES:
+    scoped = args.profile == ALPHA3_PRIVATE
+    if scoped:
+        seed_scoped_bom(runtime, model["services"], product, expiry)
+        evidence["scoped_bom_readback"] = "passed"
+    if args.profile in HTTPS_PROFILES:
         workspace, identity = origins(product["origins"])
-        expected = {"workspaceOrigin": workspace, "issuer": f"{identity}/realms/{REALM}", "clientId": CLIENT}
+        expected = (product["identity"]["public_config"] if scoped else
+                    {"workspaceOrigin": workspace, "issuer": f"{identity}/realms/{REALM}", "clientId": CLIENT})
     else:
         expected = {"issuer": ISSUER, "clientId": CLIENT}
     evidence["config_and_identity_seconds"] = round(time.monotonic() - started, 2)
     started = time.monotonic()
-    runtime.compose_run("product startup failed", "up", "-d", "--no-build", "--pull", "never",
-                        "--wait", "--wait-timeout", "180", timeout=210)
+    if not scoped:
+        runtime.compose_run("product startup failed", "up", "-d", "--no-build", "--pull", "never",
+                            "--wait", "--wait-timeout", "180", timeout=210)
     evidence["runtime_inventory"] = runtime.check_services(model)
-    if args.profile in DOMAIN_PROFILES:
-        ui_config = json.loads(domain_https(args.work, workspace, "/demo-oidc.json"))
+    if args.profile in HTTPS_PROFILES:
+        if scoped:
+            served = domain_https(args.work, workspace, "/demo-oidc.json", product["edge_port"],
+                                  ca=args.work / "scoped-identity/provider/issuer-ca.crt")
+        else:
+            served = domain_https(args.work, workspace, "/demo-oidc.json")
+        ui_config = json.loads(served)
     else:
         opener = build_opener(ProxyHandler({}))
         with opener.open(f"{UI_ORIGIN}/demo-oidc.json", timeout=5) as response:
@@ -432,8 +639,9 @@ def rehearse(args, evidence):
                     engine=runtime.docker_run("Docker version", "version", "--format",
                                               "{{.Server.Version}}").decode().strip(),
                     compose=runtime.compose_run("Compose version", "version", "--short").decode().strip())
-    private_install = args.profile == DOMAIN_PRIVATE
-    runtime.preflight(verified["minimum_free_bytes"], cold=not private_install)
+    private_install = args.profile in PRIVATE_PROFILES
+    runtime.preflight(verified["minimum_free_bytes"], cold=not private_install,
+                      edge_port=product.get("edge_port") if args.profile == ALPHA3_PRIVATE else None)
     started = time.monotonic()
     runtime.compose_run("cold product pull failed", "pull", timeout=900)
     evidence["pull_seconds" if private_install else "cold_pull_seconds"] = round(time.monotonic() - started, 2)
@@ -448,10 +656,10 @@ def rehearse(args, evidence):
                 "store risk review expired before container creation")
     if private_install:
         try:
-            start_stack(args, evidence, runtime, components, model, product)
+            start_stack(args, evidence, runtime, components, model, product, expiry=verified["risk_expires_at"])
             require(datetime.now(timezone.utc) < verified["risk_expires_at"],
                     "store risk review expired during installation")
-        except (RehearsalError, OSError, KeyError, TypeError, ValueError, KeyboardInterrupt):
+        except (RehearsalError, OSError, KeyError, TypeError, ValueError, AttributeError, KeyboardInterrupt):
             runtime.compose_run("private install failed and could not stop the project", "stop", timeout=120)
             evidence["partial_install_stopped"] = True
             raise
@@ -524,6 +732,8 @@ def main():
                           const=DOMAIN_ALPHA)
     profiles.add_argument("--domain-alpha-private", dest="profile", action="store_const",
                           const=DOMAIN_PRIVATE)
+    profiles.add_argument("--alpha3-restricted-private", dest="profile", action="store_const",
+                          const=ALPHA3_PRIVATE)
     parser.add_argument("--host-driver", type=Path,
                         help="absolute reviewed standalone isolation and probe driver")
     parser.add_argument("--prepare-only", action="store_true",
@@ -535,10 +745,10 @@ def main():
     if (not args.erpctl.is_absolute() or not args.work.is_absolute()
             or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,62}", args.project or "")):
         parser.error("absolute --erpctl, absolute new --work and a valid project name are required")
-    needs_driver = bool(args.profile and args.profile != DOMAIN_PRIVATE and not args.prepare_only)
+    needs_driver = bool(args.profile and args.profile not in PRIVATE_PROFILES and not args.prepare_only)
     if needs_driver != bool(args.host_driver and args.host_driver.is_absolute()):
         parser.error("an isolated rehearsal profile requires an absolute --host-driver")
-    if bool(args.tls) != (args.profile == DOMAIN_PRIVATE and not args.prepare_only):
+    if bool(args.tls) != (args.profile in PRIVATE_PROFILES and not args.prepare_only):
         parser.error("an approved private installation requires --tls CERT_CHAIN KEY CA_BUNDLE")
     os.umask(0o077)
     evidence = {"outcome": "failed"}
@@ -553,7 +763,7 @@ def main():
                             manifest_sha256=verified["manifest_sha256"])
         else:
             rehearse(args, evidence)
-            if args.profile == DOMAIN_PRIVATE:
+            if args.profile in PRIVATE_PROFILES:
                 evidence["outcome"] = "installed"
             else:
                 evidence["outcome"] = ("completed-with-isolated-browser-probes" if args.profile
