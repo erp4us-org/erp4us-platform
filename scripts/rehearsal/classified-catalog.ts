@@ -777,11 +777,14 @@ test('real OIDC: the scoped steward reviews, publishes and reopens inclusive dec
     page,
     identity,
     'catalog-steward',
-    `${attributes}/new?${scopeQuery()}`,
+    `${attributes}?${scopeQuery()}`,
   );
   await page
     .getByLabel('Company and organization')
     .selectOption({ label: 'NovaMotion' });
+  await page
+    .getByRole('link', { name: 'Create a reusable attribute', exact: true })
+    .click();
   const writes: string[] = [];
   page.on('request', (request) => {
     if (
