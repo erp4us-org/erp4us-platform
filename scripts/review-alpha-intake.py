@@ -177,6 +177,7 @@ def check_workspace(intake, archive, config):
     report = json.loads(checked(archive.read(name), image["sha256"][name], name))
     require(report["Metadata"]["DiffIDs"] == config["rootfs"]["diff_ids"], "Workspace scan identity")
     check_scan(report)
+    return preflight
 
 
 def check_identity(intake, evidence, config):
@@ -241,10 +242,20 @@ def check_alpha3_workspace(intake, evidence, profile):
     with ZipFile(BytesIO(checked((evidence / "ui-publication.zip").read_bytes(),
                                  publication["sha256"], "Workspace publication ZIP"))) as archive:
         checked(archive.read("publication.json"), publication["receipt_sha256"], "Workspace receipt")
-        checked(archive.read("review.json"), workspace["review_sha256"], "Workspace promotion review")
-        preflight = json.loads(archive.read("preflight.json"))
+        review = json.loads(checked(archive.read("review.json"), workspace["review_sha256"],
+                                    "Workspace promotion review"))
+        preflight = check_workspace(intake, archive, config)
         require(preflight["review_sha256"] == workspace["review_sha256"], "Workspace review binding")
-        check_workspace(intake, archive, config)
+        candidate = preflight["candidate"]
+        require(candidate["id"] == review["ui"]["artifact_id"]
+                and candidate["digest"] == review["ui"]["artifact_digest"]
+                and candidate["source"]["run_attempt"] == str(review["ui"]["run_attempt"])
+                and preflight["quality"]["run_attempt"] == review["quality"]["run_attempt"],
+                "Workspace reviewed producer and quality attempts")
+        for kind in ("runtime", "scan"):
+            artifact = preflight["original_artifacts"][kind]
+            require(all(artifact[key] == review[kind][key] for key in ("id", "digest")),
+                    f"Workspace reviewed {kind} artifact")
 
 
 def alpha3_operator_plan(profile, observed, stores, principal, parameters):
