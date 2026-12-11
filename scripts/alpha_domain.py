@@ -4,8 +4,10 @@ import re
 
 DOMAIN_ALPHA = "domain-alpha-rehearsal"
 DOMAIN_PRIVATE = "domain-alpha-private"
+ALPHA3_PRIVATE = "alpha3-restricted-private"
 DOMAIN_PROFILES = (DOMAIN_ALPHA, DOMAIN_PRIVATE)
 REALM = "erp4us-preview"
+SCOPED_DEMO_REALM = "erp4us-alpha3-demo"
 CLIENT = "erp4us-workspace"
 AUDIENCE = "erp4us-master-data"
 OIDC = f"/realms/{REALM}/protocol/openid-connect"
@@ -28,7 +30,7 @@ def origins(document):
     return workspace, identity
 
 
-def configure_model(model, domain):
+def configure_model(model, domain, *, port=443):
     _, identity = origins(domain)
     services = model["services"]
     ui = services["workspace-ui"]
@@ -50,7 +52,7 @@ def configure_model(model, domain):
         "cap_drop": ["ALL"],
         "security_opt": ["no-new-privileges:true"],
         "tmpfs": ui["tmpfs"],
-        "ports": [{"target": 8443, "published": "443", "host_ip": "127.0.0.1"}],
+        "ports": [{"target": 8443, "published": str(port), "host_ip": "127.0.0.1"}],
         "volumes": [{"type": "volume", "source": "domain-edge", "target": "/etc/erp4us/edge",
                      "read_only": True, "volume": {"nocopy": True}}],
     }
@@ -94,7 +96,40 @@ def public_workspace_locations(demo_route_fixture):
 """
 
 
-def edge_config(domain, *, public_synthetic=False, demo_route_fixture=False):
+def restricted_workspace_locations():
+    identifier = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+    segment = r"[A-Za-z0-9._-]+"
+    routes = {
+        "GET": (
+            r"/v1/(?:session|admin/(?:application-health|runtime))",
+            r"/v1/articles(?::find-by-(?:sku|name))?",
+            rf"/v1/articles/{identifier}(?:/unit-roles|/classification(?:/revisions/{segment})?)?",
+            rf"/v1/classification/(?:attributes(?:/{identifier})?|classes(?:/{identifier}/revisions/{segment}(?:/articles)?)?)",
+            rf"/v1/partners(?:/{identifier})?|/v1/units/{segment}|/v1/supplier-catalog",
+            rf"/v1/sales/orders/{identifier}|/v1/manufacturing/products",
+            rf"/v1/manufacturing/bom-revisions/{segment}/{segment}",
+        ),
+        "POST": (
+            r"/v1/(?:articles:search|partners:search|supplier-catalog:preview-prices|manufacturing/requirements:preview)",
+        ),
+        "(GET|POST)": (r"/v1/sales/orders",),
+        "(GET|HEAD)": (r"/administration",),
+    }
+    return "".join(
+        f'        location ~ "^(?:{path})$" {{\n'
+        f"            if ($request_method !~ ^{methods}$) {{ return 405; }}\n"
+        "            proxy_pass $ui;\n"
+        "        }\n"
+        for methods, paths in routes.items() for path in paths
+    ) + """        location ~ ^/(v[0-9]+|admin|administration|management|metrics)(/|$) { return 404; }
+        location / {
+            if ($request_method !~ ^(GET|HEAD)$) { return 405; }
+            proxy_pass $ui;
+        }
+"""
+
+
+def edge_config(domain, *, public_synthetic=False, demo_route_fixture=False, restricted=False):
     workspace, identity = (origin.removeprefix("https://") for origin in origins(domain))
     if demo_route_fixture and (not public_synthetic or
                                not all(host.endswith(".test") for host in (workspace, identity))):
@@ -102,6 +137,8 @@ def edge_config(domain, *, public_synthetic=False, demo_route_fixture=False):
     public_limits = public_server = identity_methods = ""
     identity_login_path = f"location /realms/{REALM}/login-actions/"
     identity_assets = "proxy_pass $keycloak;"
+    realm = SCOPED_DEMO_REALM if restricted else REALM
+    oidc = f"/realms/{realm}/protocol/openid-connect"
     workspace_locations = f"""        # These GET-only diagnostics are authorized by the owning service.
         location ~ ^/v1/admin/(application-health|runtime|diagnostic-logs)$ {{
             limit_except GET {{ deny all; }}
@@ -117,7 +154,7 @@ def edge_config(domain, *, public_synthetic=False, demo_route_fixture=False):
         }}
 """
     request_buffering = "off"
-    if public_synthetic:
+    if public_synthetic or restricted:
         request_buffering = "on"
         # Keys are independent of client IP and forwarding headers: the budget
         # is shared by all visitors, including clients behind different proxies.
@@ -151,10 +188,29 @@ def edge_config(domain, *, public_synthetic=False, demo_route_fixture=False):
 """
         workspace_locations = (f"        proxy_set_header Host {workspace};\n"
                                "        set $ui http://workspace-ui:8080;\n"
-                               + public_workspace_locations(demo_route_fixture))
+                               + (restricted_workspace_locations() if restricted
+                                  else public_workspace_locations(demo_route_fixture)))
         identity_methods = "        if ($request_method !~ ^(GET|HEAD|POST|OPTIONS)$) { return 405; }\n"
-        identity_login_path = f"location ~ ^/realms/{REALM}/login-actions/(authenticate|restart|required-action)$"
+        identity_login_path = f"location ~ ^/realms/{realm}/login-actions/(authenticate|restart|required-action)$"
         identity_assets = "if ($request_method !~ ^(GET|HEAD)$) { return 405; } proxy_pass $keycloak;"
+    identity_locations = f"""        location = /realms/{realm}/.well-known/openid-configuration {{ proxy_pass $keycloak; }}
+        location ~ ^{oidc}/(auth|token|certs|logout|logout/logout-confirm|login-status-iframe\\.html(/init)?|3p-cookies/step[12]\\.html)$ {{
+            proxy_pass $keycloak;
+        }}
+        {identity_login_path} {{ proxy_pass $keycloak; }}
+"""
+    if restricted:
+        identity_locations = "".join(
+            f'        location ~ "^(?:{path})$" {{\n'
+            f"            if ($request_method !~ ^{methods}$) {{ return 405; }}\n"
+            "            proxy_pass $keycloak;\n"
+            "        }\n"
+            for path, methods in (
+                (rf"/realms/{realm}/\.well-known/openid-configuration|{oidc}/(?:auth|certs|login-status-iframe\.html(?:/init)?|3p-cookies/step[12]\.html)", "GET"),
+                (f"{oidc}/token", "(POST|OPTIONS)"),
+                (f"{oidc}/logout(?:/logout-confirm)?|/realms/{realm}/login-actions/(?:authenticate|restart|required-action)", "(GET|POST)"),
+            )
+        )
     return f"""pid /tmp/domain-edge.pid;
 error_log /dev/stderr crit;
 events {{}}
@@ -197,12 +253,7 @@ http {{
         proxy_ssl_trusted_certificate /etc/erp4us/edge/issuer-ca.crt;
         proxy_set_header Host {identity};
         set $keycloak https://preview-identity:8443;
-        location = /realms/{REALM}/.well-known/openid-configuration {{ proxy_pass $keycloak; }}
-        location ~ ^{OIDC}/(auth|token|certs|logout|logout/logout-confirm|login-status-iframe\\.html(/init)?|3p-cookies/step[12]\\.html)$ {{
-            proxy_pass $keycloak;
-        }}
-        {identity_login_path} {{ proxy_pass $keycloak; }}
-        location /resources/ {{ {identity_assets} }}
+{identity_locations}        location /resources/ {{ {identity_assets} }}
         location / {{ return 404; }}
     }}
 }}
