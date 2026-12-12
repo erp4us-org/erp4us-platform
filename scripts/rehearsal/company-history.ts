@@ -67,7 +67,7 @@ export async function runHistory({ orders, bomsPerCompany, sources, endpoints, r
     const found: Order[] = [];
     let after: string | null = null;
     for (let page = 0; page <= Math.ceil(expected.length / 50); page++) {
-      const suffix = after ? `&after=${encodeURIComponent(after)}` : '';
+      const suffix: string = after ? `&after=${encodeURIComponent(after)}` : '';
       const result = await request<{ items: Order[]; next_after: string | null }>(
         `${orderPath}?limit=50${suffix}`, automation, [200],
       );

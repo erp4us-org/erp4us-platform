@@ -97,7 +97,7 @@ async function callOwner(page: Page, path: string, access: Record<string, string
   }
 }
 
-test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ page }) => {
+test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ page, browser }) => {
   test.setTimeout(900_000);
   const raw = process.env.ERP4US_COMPANY_CATALOGS;
   if (!raw) throw new Error('Missing isolated catalog rehearsal configuration');
@@ -821,6 +821,7 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
 
     if (run.history) {
       const [orders, bomsPerCompany] = run.history;
+      let refreshAfter = 0;
       const sources = companies.flatMap((company, index) => {
         if (company.catalog !== 'goods') return [];
         return [{
@@ -834,6 +835,16 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
         orders, bomsPerCompany, sources, endpoints: { manufacturing, sales, procurement: run.procurement },
         async request<T>(path: string, scope: Pick<Company, 'organization'>, statuses: number[],
                          data?: object, wrongTenant = false) {
+          if (performance.now() > refreshAfter) {
+            const session = await browser.newContext({ baseURL: origin, ignoreHTTPSErrors: true });
+            try {
+              bearer = await signIn(await session.newPage());
+              // Stay well within the pinned Preview realm's 15-minute bearer lifetime.
+              refreshAfter = performance.now() + 10 * 60_000;
+            } finally {
+              await session.close();
+            }
+          }
           const access = headers(scope);
           if (wrongTenant) access['x-erp4us-tenant'] = historyId(tenant, 'foreign-tenant', 1);
           const response = await call(path, access, data);

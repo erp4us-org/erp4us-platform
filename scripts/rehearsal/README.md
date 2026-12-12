@@ -494,18 +494,22 @@ by their expected keys because those owner routes have no list endpoint.
 The v2 business source is `9b29b9c91b46829f8bb5290bfe1bcfa93af58235`.
 Manufacturing can author and read scoped BOM revisions and calculate gross
 requirements from company Articles. Sales can persist and confirm single-line
-orders, but its customer snapshot requires EUR, and Manufacturing's only v2
-priced-product seed is restricted to Automation's `NM2-AUT-00002/A`. An
+orders, but its [customer snapshot][history-sales] requires EUR, and Manufacturing's
+only [v2 priced-product seed][history-price] is restricted to Automation's `NM2-AUT-00002/A`. An
 authored BOM in a second company does not make that product orderable.
 
 The configured-unit quote samples bind a real supplier to the component
 Article. A Procurement manual draft can preserve a supplier and requested
 quantity, but its owner has no Sales, BOM or plan foreign key and no path
-into planned purchase issuance. A manually requested gross quantity is not
+into [planned purchase issuance][history-purchasing]. A manually requested gross quantity is not
 an Inventory shortage. The [pinned Inventory gate][v2-inventory-scope] still
 prevents the v2 catalog project from handing a confirmed order to a saved
-stock plan. No v2 purchase issue, receipt, production run or stock movement
-follows from those drafts.
+stock plan. Scaling that path needs an Inventory owner contract for scoped
+warehouse and plan admission, followed by Procurement issuance against the
+saved shortage and receipt, then Manufacturing release/completion and
+Inventory posting against the same plan. See [Inventory #24][history-inventory]
+and [Procurement #23][history-purchasing]. No v2 purchase issue, receipt,
+production run or stock movement follows from the manual drafts.
 
 For the narrower downstream reference, run
 [`automation_receiving.py --qualified-identity`](#scoped-automation-receiving-production-and-dispatch-over-v1-with-real-oidc).
@@ -531,6 +535,10 @@ or evidence of scaled multi-company processing.
 [scope-label]: https://github.com/erp4us-org/erp4us-ui/blob/3ab59827e028290dc971cafc67523889e771ad36/src/article-api.ts#L250-L255
 [v2-backend-ci]: https://github.com/erp4us-org/erp4us/actions/runs/48431454105
 [v2-inventory-scope]: https://github.com/erp4us-org/erp4us/blob/9b29b9c91b46829f8bb5290bfe1bcfa93af58235/services/inventory/src/preview.rs#L48-L82
+[history-sales]: https://github.com/erp4us-org/erp4us/blob/9b29b9c91b46829f8bb5290bfe1bcfa93af58235/services/sales/src/domain.rs#L115-L129
+[history-price]: https://github.com/erp4us-org/erp4us/blob/9b29b9c91b46829f8bb5290bfe1bcfa93af58235/services/manufacturing/src/priced_product_seed.rs
+[history-inventory]: https://github.com/erp4us-org/erp4us/issues/24
+[history-purchasing]: https://github.com/erp4us-org/erp4us/issues/23
 [v2-ui]: https://github.com/erp4us-org/erp4us-ui/pull/176
 [manual-bookmark]: https://github.com/erp4us-org/erp4us-platform/issues/148
 [partner-ui-ci]: https://github.com/erp4us-org/erp4us-ui/actions/runs/48439597914
