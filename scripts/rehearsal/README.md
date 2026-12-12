@@ -774,7 +774,11 @@ readback. It restarts Master Data and Garage with their existing state and
 checks the same metadata and image hashes as a reader, then switches company
 and checks role, company and tenant denials. Login screens, traces and videos
 are excluded from evidence. The opt-in **Pinned runtime rehearsal** dispatch
-with `article_pim=true` runs this proof and uploads the screenshots.
+with `article_pim=true` runs this proof and uploads the screenshots:
+
+```sh
+gh workflow run runtime-rehearsal.yml --ref REVIEWED_BRANCH -f article_pim=true
+```
 
 The profile covers the Article PIM owner and Workspace only. External object
 stores, public ingress, backup/restore and downstream Sales, Inventory,

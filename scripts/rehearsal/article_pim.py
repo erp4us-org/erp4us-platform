@@ -251,7 +251,7 @@ def rehearse(work, check_config, serve, artifacts, qualified_identity):
         execution.run([*compose, "up", "--no-build", "--wait", "--wait-timeout", "90",
                        "master-data", "workspace-ui"], env, timeout=180)
         # The proxy reuses the UI image with a different listener. Check it
-        # through public-facing HTTPS instead of the image's HTTP healthcheck.
+        # through the loopback HTTPS ingress instead of the image's HTTP healthcheck.
         execution.run([*compose, "up", "-d", "--no-build", "workspace-https"], env, timeout=90)
         if b"<app-root" not in wait_https(identity, WORKSPACE_ORIGIN + "/"):
             raise RuntimeError("The HTTPS endpoint did not serve the built Workspace")
