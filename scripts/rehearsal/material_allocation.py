@@ -608,7 +608,7 @@ def install_browser(ui, env):
 
 
 def rehearse_company_catalogs(work, backend, check_config, use_qualified_identity, counts,
-                              company_reference, development):
+                              company_reference, development, company_history=None):
     total, customers, suppliers = counts
     sys.path.insert(0, str(backend / "tests/integration"))
     import execution_browser as execution
@@ -620,6 +620,7 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
     execution.run(["python3", "scripts/preview-identity.py", "prepare"], env, timeout=30)
     manifest = novamotion_v2.prepare_memberships(
         backend, Path(env["ERP4US_IDENTITY_DIR"]), PREVIEW_ISSUER, company_reference,
+        company_history=company_history is not None,
     )
     https_identity = work / "manual-draft-identity"
     https_env = env | {"ERP4US_IDENTITY_DIR": str(https_identity)}
@@ -673,6 +674,7 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
 
     ui = checkout(work, "erp4us-ui", novamotion_v2.UI)
     shutil.copyfile(HERE / "company-catalogs.ts", ui / "tests/platform-company-catalogs.spec.ts")
+    shutil.copyfile(HERE / "company-history.ts", ui / "tests/platform-company-history.ts")
     shutil.copyfile(HERE / "manual-draft.playwright.ts", ui / "playwright.manual-draft.ts")
     shutil.copyfile(HERE / "quote-model-proxy.cjs", ui / "platform-quote-model-proxy.cjs")
     proxy = ui / "proxy.cjs"
@@ -726,10 +728,11 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
                         "total": total, "seed": seed, "customers": customers, "suppliers": suppliers,
                         "development": development,
                         "procurement": f"http://127.0.0.1:{env['ERP4US_PROCUREMENT_PORT']}",
-                        "quoteSamples": quote_samples,
-                        "reference": reference,
-                    }),
-                }, check=True, timeout=960,
+                         "quoteSamples": quote_samples,
+                         "reference": reference,
+                         "history": novamotion_v2.HISTORY_PROFILES.get(company_history),
+                     }),
+                 }, check=True, timeout=1800 if company_history == "rich" else 960,
             )
         rehearse_manual_draft_bookmark(ui, execution, https_compose, https_env, manifest)
     finally:
@@ -924,7 +927,17 @@ def main():
                          help="run a bilingual v2 development fixture (quick or rich)")
     parser.add_argument("--company-reference", action="store_true",
                         help="also author one v2 BOM and verify the priced Sales order and requirements")
+    parser.add_argument("--company-history", nargs="?", const="quick",
+                        choices=novamotion_v2.HISTORY_PROFILES,
+                        help="also rehearse linked v2 business history (quick by default)")
     args = parser.parse_args()
+    if args.company_history:
+        if args.company_catalogs is not None:
+            parser.error("--company-history uses --company-profile, not --company-catalogs")
+        args.company_profile = args.company_profile or args.company_history
+        if args.company_history == "rich" and args.company_profile != "rich":
+            parser.error("rich history requires the rich catalog")
+        args.company_reference = True
     counts = None
     if args.company_profile:
         counts = novamotion_v2.DEVELOPMENT_PROFILES[args.company_profile]
@@ -962,7 +975,8 @@ def main():
                 print(f"NovaMotion development profile: {args.company_profile}", flush=True)
                 novamotion_v2.apply_development_catalog(backend)
             rehearse_company_catalogs(work, backend, args.check_config, args.qualified_identity,
-                                      counts, args.company_reference, bool(args.company_profile))
+                                      counts, args.company_reference, bool(args.company_profile),
+                                      args.company_history)
             return
         backend_pin, ui_pin = BACKEND, UI
         if args.article_search:
