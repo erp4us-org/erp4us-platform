@@ -3,16 +3,18 @@ name: Pinned runtime rehearsal
 on:
   pull_request:
     branches: [migration/platform-snapshot, main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: runtime-rehearsal-${{ github.ref }}
+  group: runtime-rehearsal-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   erpctl-build:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -38,7 +40,7 @@ jobs:
   rehearsal:
     needs: erpctl-build
     # A failed producer must fail this required check, not skip it.
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -78,6 +80,7 @@ jobs:
           COMPOSE_PROJECT_NAME: classified-catalog-${{ github.run_id }}-${{ github.run_attempt }}
         run: python3 -B scripts/rehearsal/classified_catalog.py
   exact-plan-grants:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -96,7 +99,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: [execution-quotes-search, v2-catalogs-reference, v1-automation-receiving]
+        lane: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["v2-catalogs-reference","v1-automation-receiving"]' || '["execution-quotes-search","v2-catalogs-reference","v1-automation-receiving"]') }}
     env:
       COMPOSE_PROJECT_NAME: allocation-${{ matrix.lane }}-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
@@ -116,17 +119,27 @@ jobs:
           --supplier-quote --configured-units --saved-offers
           --seed-profile scripts/rehearsal/seed-profile-v1.json --article-search
       - name: Rehearse the rich NovaMotion development catalog and quick linked history with real OIDC
-        if: matrix.lane == 'v2-catalogs-reference'
+        if: matrix.lane == 'v2-catalogs-reference' && github.event_name == 'pull_request'
         env:
           TMPDIR: ${{ runner.temp }}
         run: >-
           python3 scripts/rehearsal/material_allocation.py --qualified-identity
           --company-profile rich --company-history quick
       - name: Rehearse the same Automation v1 order through receiving, production, dispatch and saved Workspace review with real OIDC
-        if: matrix.lane == 'v1-automation-receiving'
+        if: matrix.lane == 'v1-automation-receiving' && github.event_name == 'pull_request'
         env:
           TMPDIR: ${{ runner.temp }}
         run: python3 -B scripts/rehearsal/automation_receiving.py --qualified-identity
+      - name: Measure the rich linked history with real OIDC
+        if: matrix.lane == 'v2-catalogs-reference' && github.event_name == 'workflow_dispatch'
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: python3 -B scripts/rehearsal/material_allocation.py --qualified-identity --company-history rich
+      - name: Verify the Automation journal and legacy transfer after scoped execution
+        if: matrix.lane == 'v1-automation-receiving' && github.event_name == 'workflow_dispatch'
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: python3 -B scripts/rehearsal/automation_receiving.py --qualified-identity --warehouse-history
   material-allocation:
     needs: material-allocation-lane
     if: ${{ always() }}
@@ -138,6 +151,7 @@ jobs:
           LANE_RESULT: ${{ needs.material-allocation-lane.result }}
         run: test "$LANE_RESULT" = success
   reset-reseed:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     steps:
@@ -147,6 +161,7 @@ jobs:
       - name: Qualify reset and reseed of the pinned default Preview project
         run: python3 scripts/rehearsal/reset_reseed_ci.py
   operator-entry:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     steps:
@@ -164,7 +179,7 @@ jobs:
         run: python3 scripts/rehearsal/operator_smoke_ci.py
   alpha-bundle:
     needs: erpctl-build
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:

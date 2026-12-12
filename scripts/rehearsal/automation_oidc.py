@@ -20,6 +20,8 @@ from urllib.request import (
     HTTPCookieProcessor, HTTPRedirectHandler, HTTPSHandler, ProxyHandler, build_opener,
 )
 
+import warehouse_history
+
 
 ORIGIN = "https://127.0.0.1:9443"
 ISSUER = ORIGIN + "/realms/erp4us-preview"
@@ -44,12 +46,23 @@ SUBJECTS = (
 )
 
 
-def prepare(seed_identity, identity, *, realm="erp4us-preview", issuer=ISSUER, subjects=SUBJECTS):
+def prepare(seed_identity, identity, *, realm="erp4us-preview", issuer=ISSUER, subjects=SUBJECTS,
+            warehouse=False):
     seed = json.loads((seed_identity / "identity-policy.json").read_text())
     policy_path = identity / "identity-policy.json"
     policy = json.loads(policy_path.read_text())
     if policy["issuer"] != issuer or policy["audience"] != seed["audience"]:
         raise RuntimeError("The Automation realm must use its loopback issuer and owner audience")
+    if warehouse:
+        [grant] = seed["principals"][warehouse_history.STEWARD]["grants"]
+        grant["permissions"].extend(warehouse_history.PERMISSIONS)
+        # Only the legacy writer's primary business grant; its other scopes
+        # are denial fixtures for the warehouse API.
+        [legacy_grant] = [
+            grant for grant in seed["principals"]["synthetic-writer"]["grants"]
+            if "inventory.material-plan.create" in grant["permissions"]
+        ]
+        legacy_grant["permissions"].extend(warehouse_history.PERMISSIONS + warehouse_history.TRANSFER_PERMISSIONS)
 
     realm_path = identity / "realm" / f"{realm}-realm.json"
     realm = json.loads(realm_path.read_text())
@@ -139,7 +152,7 @@ def access_token(context, username, password):
         raise RuntimeError(f"Keycloak token acquisition failed for {username} ({type(error).__name__})") from None
 
 
-def observe_receipt_checkpoints(fixture, verify):
+def observe_receipt_checkpoints(fixture, verify, *, posted=None):
     """Run the pinned owner assertions, pausing for a reader at each observed lot."""
     verify_receiving = fixture.verify_receiving
     owner_call = fixture.call
@@ -148,6 +161,9 @@ def observe_receipt_checkpoints(fixture, verify):
         batch = owner_call(fixture.PROCUREMENT, purchase_path, **issuer)
         order_id, line_id = order["purchase_order_id"], line["purchase_line_id"]
         status_path = f"{purchase_path}/{order_id}/lines/{line_id}/receipt-status"
+        sales_line = f"{proposal['order_id']}/{proposal['line_id']}"
+        receiving_path = (f"/v1/inventory/reservations/{sales_line}/material-plan"
+                          f"/purchase-orders/{order_id}/lines/{line_id}/receipts")
         selection = {
             "tenant": scope[0], "organization": scope[1], "plan": proposal["plan_id"],
             "batch": batch["batch_id"], "order": order_id, "line": line_id,
@@ -157,6 +173,10 @@ def observe_receipt_checkpoints(fixture, verify):
 
         def call(origin, path, *, subject, scope, expected=200, body=None):
             result = owner_call(origin, path, subject=subject, scope=scope, expected=expected, body=body)
+            if posted is not None and (origin, path, scope, expected) == (
+                fixture.INVENTORY, receiving_path, issuer["scope"], 201,
+            ):
+                posted(result)
             if (origin, path, subject, scope, expected, body) == (
                 fixture.PROCUREMENT, status_path, issuer["subject"], issuer["scope"], 200, None,
             ) and result["state"] == "observed":
@@ -196,7 +216,7 @@ def workspace_reader(ui):
     return verify
 
 
-def rehearse(identity, verify_receipt, evidence):
+def rehearse(identity, verify_receipt, evidence, *, warehouse=False):
     # Only this pinned fixture's token provider changes. The owner calls,
     # persistence assertions and broker recovery checks stay in Backend.
     sys.path.insert(0, str(Path.cwd() / "tests/integration"))
@@ -223,6 +243,15 @@ def rehearse(identity, verify_receipt, evidence):
 
     verify_dispatch = fixture.verify_dispatch
     dispatches = []
+    started = monotonic()
+    observations = []
+    lots = []
+    completed = []
+
+    def receipt(selection, observation):
+        verify_receipt(selection, observation)
+        if warehouse:
+            observations.append((selection, observation))
 
     def dispatch(plan, production, scope, timber, legacy, buyer):
         verify_dispatch(plan, production, scope, timber, legacy, buyer)
@@ -236,13 +265,41 @@ def rehearse(identity, verify_receipt, evidence):
             "foreignTenant": fixture.OTHER_TENANT, "foreignOrganization": timber[1],
             "record": record,
         })
+        if warehouse:
+            saved = fixture.call(fixture.INVENTORY,
+                                 f"/v1/inventory/reservations/{order}/{line}/material-plan", **buyer)
+            assert {key: saved[key] for key in ("id", "order_id", "line_id")} == plan
+            assert saved["warehouse_id"] == production["warehouseId"] == fixture.AUTOMATION_WAREHOUSE
+            path = f"{warehouse_history.WAREHOUSES}/{saved['warehouse_id']}/stock?sku={fixture.COMPONENT}"
+            fixture.call(fixture.INVENTORY, path, subject=warehouse_history.STEWARD, scope=scope, expected=404)
+            print(f"Automation proof role: GET {path} returned HTTP 404", flush=True)
+            completed.append((saved, production, record, scope, timber, legacy))
 
     with patch.object(fixture, "verify_dispatch", dispatch):
-        observe_receipt_checkpoints(fixture, verify_receipt)
+        observe_receipt_checkpoints(fixture, receipt, posted=lots.append if warehouse else None)
     if len(dispatches) != 1:
         raise RuntimeError("Expected one owner-verified saved Automation dispatch")
     evidence.write_text(json.dumps(dispatches[0]))
     print("Automation receipt, production and dispatch proof passed with distinct Keycloak actors", flush=True)
+    if warehouse:
+        [(plan, production, record, scope, timber, legacy)] = completed
+        [(selection, _), (final_selection, final)] = observations
+        assert selection == final_selection and selection["plan"] == plan["id"]
+        for sequence, lot in enumerate(lots, start=1):
+            allocation = lot["allocation_after"]
+            assert (allocation["plan_id"], allocation["purchase_order_id"], allocation["purchase_line_id"],
+                    allocation["through_receipt_sequence"]) == (plan["id"], selection["order"], selection["line"], sequence)
+        assert len(lots) == final["through_receipt_sequence"]
+        assert sum(int(lot["pieces"]) for lot in lots) == int(final["received_pieces"])
+        print("NovaMotion Automation linked execution: " + json.dumps({
+            "salesOrders": len(dispatches), "savedPlans": len(completed),
+            "issuedPurchases": len({selection["order"]}),
+            "receiptLots": len(lots), "receivedComponentEA": final["received_pieces"],
+            "productionOrders": len({production["runId"]}),
+            "shippedFinishedEA": record["pieces"],
+            "elapsedSeconds": monotonic() - started,
+        }), flush=True)
+        warehouse_history.verify(fixture, scope, timber, plan, lots, production, record, legacy)
 
 
 def review_dispatch(ui):
@@ -252,14 +309,18 @@ def review_dispatch(ui):
 
 
 if __name__ == "__main__":
-    match sys.argv[1:]:
+    arguments = sys.argv[1:]
+    warehouse = arguments[-1:] == ["--warehouse-history"]
+    if warehouse:
+        arguments.pop()
+    match arguments:
         case ["prepare", seed_identity, identity]:
-            prepare(Path(seed_identity), Path(identity))
+            prepare(Path(seed_identity), Path(identity), warehouse=warehouse)
         case ["prepare-dispatch", seed_identity, identity]:
             prepare(Path(seed_identity), Path(identity), realm=DISPATCH_REALM,
                     issuer=DISPATCH_ISSUER, subjects=(DISPATCH_READER, DISPATCH_DENIED))
         case ["rehearse", identity, ui, evidence]:
-            rehearse(Path(identity), workspace_reader(Path(ui)), Path(evidence))
+            rehearse(Path(identity), workspace_reader(Path(ui)), Path(evidence), warehouse=warehouse)
         case ["review-dispatch", ui]:
             review_dispatch(Path(ui))
         case _:

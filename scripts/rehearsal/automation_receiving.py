@@ -21,6 +21,8 @@ from source_checkout import checkout
 
 # Reviewed merge of erp4us #461.
 BACKEND = "15d8f1a6f2807fc3da84693fff93729c76da95ec"
+# Development-only owner combination, from merged erp4us #529.
+WAREHOUSE_BACKEND = "6278a4a7e58f1a879a009664f3e78fd2c6cc7de8"
 # Reviewed merge of erp4us-ui #197; covers both receipt and saved dispatch.
 WORKSPACE_UI = "4402f4703e3ef4d61cddd5aa49635e28ed3b5878"
 HERE = Path(__file__).resolve().parent
@@ -91,7 +93,7 @@ def prepare_workspace(work, env):
     return ui
 
 
-def rehearse(work, backend, check_config):
+def rehearse(work, backend, check_config, warehouse_history):
     legacy, automation = environments(work, backend)
     identity = backend / ".erp4us-preview"
     dispatch_identity = work / "dispatch-identity"
@@ -110,7 +112,8 @@ def rehearse(work, backend, check_config):
     for variable, subject in EXECUTION_ACTORS.items():
         automation[variable] = principals[subject]["actor_id"]
     run(legacy, "python3", "scripts/preview-identity.py", "prepare")
-    run(legacy, "python3", adapter, "prepare", legacy["ERP4US_IDENTITY_DIR"], str(identity))
+    history_flag = ("--warehouse-history",) if warehouse_history else ()
+    run(legacy, "python3", "-B", adapter, "prepare", legacy["ERP4US_IDENTITY_DIR"], str(identity), *history_flag)
     oidc = automation | {"ERP4US_IDENTITY_DIR": str(identity)}
     dispatch = oidc | {
         "COMPOSE_FILE": f"{oidc['COMPOSE_FILE']}:{DISPATCH_BROWSER}",
@@ -122,7 +125,7 @@ def rehearse(work, backend, check_config):
         "ERP4US_AUTOMATION_SAVED_DISPATCH": str(evidence),
     }
     run(dispatch, "python3", "scripts/preview-identity.py", "prepare-execution", str(dispatch_identity))
-    run(dispatch, "python3", adapter, "prepare-dispatch", legacy["ERP4US_IDENTITY_DIR"], str(dispatch_identity))
+    run(dispatch, "python3", "-B", adapter, "prepare-dispatch", legacy["ERP4US_IDENTITY_DIR"], str(dispatch_identity))
     for env in (legacy, automation, oidc, dispatch):
         run(env, *COMPOSE, "config", "--quiet")
     if check_config:
@@ -169,9 +172,12 @@ def rehearse(work, backend, check_config):
         legacy_oidc = legacy | {"ERP4US_IDENTITY_DIR": str(identity)}
         run(legacy_oidc, *COMPOSE, "up", "--no-build", "--no-deps", "--force-recreate", "-d",
             *LEGACY_APIS, timeout=120)
+        if warehouse_history:
+            run(legacy_oidc, *COMPOSE, "run", "--rm", "-T", "--no-deps",
+                "inventory", "provision-warehouse", timeout=60)
         run(oidc, *COMPOSE, "up", "--no-build", "--no-deps", "--force-recreate", "-d",
             "procurement", timeout=120)
-        run(oidc, "python3", adapter, "rehearse", str(identity), str(ui), str(evidence), timeout=960)
+        run(oidc, "python3", "-B", adapter, "rehearse", str(identity), str(ui), str(evidence), *history_flag, timeout=960)
 
         # Switch the loopback client and its two read APIs only after the
         # pinned owner fixture has finished, preserving the saved Sales state.
@@ -180,7 +186,7 @@ def rehearse(work, backend, check_config):
             str(dispatch_identity), timeout=120)
         run(dispatch, *COMPOSE, "up", "--no-build", "--no-deps", "--force-recreate", "-d",
             "master-data", "sales", timeout=120)
-        run(dispatch, "python3", adapter, "review-dispatch", str(ui), timeout=240)
+        run(dispatch, "python3", "-B", adapter, "review-dispatch", str(ui), timeout=240)
     finally:
         try:
             # Each model references only its own Keycloak volume after the mount override.
@@ -212,11 +218,14 @@ def main():
                       help="validate the pinned Compose models without starting services")
     mode.add_argument("--qualified-identity", action="store_true",
                       help="run the live rehearsal with the qualified Keycloak digest")
+    parser.add_argument("--warehouse-history", action="store_true",
+                        help="exercise warehouse adoption, journal and transfers after scoped execution")
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     with TemporaryDirectory(prefix="erp4us-automation-receiving-") as directory:
         work = Path(directory)
-        rehearse(work, checkout(work, "erp4us", BACKEND), args.check_config)
+        revision = WAREHOUSE_BACKEND if args.warehouse_history else BACKEND
+        rehearse(work, checkout(work, "erp4us", revision), args.check_config, args.warehouse_history)
 
 
 if __name__ == "__main__":
