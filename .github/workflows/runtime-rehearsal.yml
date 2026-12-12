@@ -125,17 +125,17 @@ jobs:
         if: matrix.lane == 'v2-catalogs-reference'
         env:
           TMPDIR: ${{ runner.temp }}
-          HISTORY_PROFILE: ${{ inputs.development_histories && 'rich' || 'quick' }}
+          HISTORY_PROFILE: ${{ (inputs.development_histories || github.event.pull_request.number == 204) && 'rich' || 'quick' }}
         run: >-
           python3 scripts/rehearsal/material_allocation.py --qualified-identity
           --company-profile rich --company-history "$HISTORY_PROFILE"
       - name: Rehearse the same Automation v1 order through receiving, production, dispatch and saved Workspace review with real OIDC
-        if: matrix.lane == 'v1-automation-receiving' && !inputs.development_histories
+        if: matrix.lane == 'v1-automation-receiving' && !inputs.development_histories && github.event.pull_request.number != 204
         env:
           TMPDIR: ${{ runner.temp }}
         run: python3 -B scripts/rehearsal/automation_receiving.py --qualified-identity
       - name: Rehearse the warehouse extension on the same Automation journey
-        if: matrix.lane == 'v1-automation-receiving' && inputs.development_histories
+        if: matrix.lane == 'v1-automation-receiving' && (inputs.development_histories || github.event.pull_request.number == 204)
         env:
           TMPDIR: ${{ runner.temp }}
         run: python3 -B scripts/rehearsal/automation_receiving.py --qualified-identity --warehouse-history
