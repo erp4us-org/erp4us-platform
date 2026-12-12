@@ -725,6 +725,7 @@ issuance beyond those fixture constraints.
 [source-workspace-ui]: https://github.com/erp4us-org/erp4us-ui/pull/245
 [sales-directory]: https://github.com/erp4us-org/erp4us/blob/0936a48a2cb0768558880343340fa1006be3b109/contracts/sales-order-directory-v1.md
 [located-admission]: https://github.com/erp4us-org/erp4us/pull/533
+[located-settlement]: https://github.com/erp4us-org/erp4us/pull/535
 
 #### Article PIM in the install-like Workspace
 
@@ -742,13 +743,15 @@ Run on an isolated local Docker daemon with Compose, OpenSSL and Node
 dependencies (the launcher uses the existing installer). Set `TMPDIR` to
 disposable storage for the pinned checkouts, generated identity and downloads.
 Only Workspace and Keycloak bind to loopback (`14201` and `9443`); the owner
-API, MongoDB and private Garage bucket have no host ports.
+API, MongoDB and private Garage bucket have no host ports. Append
+`--qualified-identity` to use the existing digest-pinned Preview Keycloak
+rehearsal image instead of the pinned Backend's development build recipe.
 
 ```sh
 # Inspect the combined Compose model without starting containers:
 python3 -B scripts/rehearsal/article_pim.py --check-config
 
-# Run the joined browser proof and retain authenticated screenshots:
+# Run the joined browser proof and retain screenshots in a new directory:
 python3 -B scripts/rehearsal/article_pim.py --artifacts "$PWD/.sortie/article-pim"
 
 # Or launch a fresh interactive profile with the same seed and no browser runner:
@@ -777,7 +780,7 @@ The profile covers the Article PIM owner and Workspace only. External object
 stores, public ingress, backup/restore and downstream Sales, Inventory,
 Procurement or Manufacturing enforcement of Article lifecycle are outside this
 proof. The existing quick, rich and located history commands retain their pins.
-[located-settlement]: https://github.com/erp4us-org/erp4us/pull/535
+
 [general-admission]: https://github.com/erp4us-org/erp4us/issues/532
 [rich-history-evidence]: https://github.com/erp4us-org/erp4us-platform/actions/runs/48920458580/job/150458126901
 [warehouse-source]: https://github.com/erp4us-org/erp4us/pull/529

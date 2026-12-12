@@ -14,7 +14,6 @@ jobs:
     timeout-minutes: 65
     env:
       COMPOSE_PROJECT_NAME: article-pim-qualification-${{ github.run_id }}-${{ github.run_attempt }}
-      TMPDIR: ${{ runner.temp }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -24,6 +23,8 @@ jobs:
           node-version: '24.22.3'
           package-manager-cache: false
       - name: Qualify real Article PIM through the source-built static Workspace
+        env:
+          TMPDIR: ${{ runner.temp }}
         run: >-
           python3 -B scripts/rehearsal/article_pim.py --qualified-identity
           --artifacts "$RUNNER_TEMP/article-pim"

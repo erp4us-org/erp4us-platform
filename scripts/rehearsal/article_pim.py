@@ -119,7 +119,7 @@ def wait_https(identity, url, status=200):
 
 
 def report_images(execution, compose, env):
-    for service in ("master-data", "preview-identity", "article-objects", "workspace-ui", "workspace-https"):
+    for service in ("master-data", "preview-identity", "mongo", "article-objects", "workspace-ui", "workspace-https"):
         container = subprocess.check_output([*compose, "ps", "-q", service], env=env, text=True,
                                             timeout=15).strip()
         image = subprocess.check_output(["docker", "inspect", "--format", "{{.Image}}", container],
@@ -277,13 +277,15 @@ def main():
     mode.add_argument("--serve", action="store_true", help="leave the synthetic profile up until interrupted")
     parser.add_argument("--qualified-identity", action="store_true",
                         help="use the pinned Preview Keycloak digest instead of building its source recipe")
-    parser.add_argument("--artifacts", type=Path, help="directory for authenticated screenshots from the browser proof")
+    parser.add_argument("--artifacts", type=Path, help="new directory for authenticated browser screenshots")
     args = parser.parse_args()
+    artifacts = args.artifacts.resolve() if args.artifacts else None
+    if artifacts and artifacts.exists():
+        parser.error("--artifacts must name a new directory so prior screenshots cannot be mistaken for this run")
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
         with TemporaryDirectory(prefix="erp4us-article-pim-") as directory:
-            rehearse(Path(directory), args.check_config, args.serve,
-                     args.artifacts.resolve() if args.artifacts else None, args.qualified_identity)
+            rehearse(Path(directory), args.check_config, args.serve, artifacts, args.qualified_identity)
     except KeyboardInterrupt:
         raise SystemExit(130) from None
 
