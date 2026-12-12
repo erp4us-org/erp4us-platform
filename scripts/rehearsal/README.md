@@ -579,6 +579,17 @@ replay and a changed-intent conflict must preserve balances; the transfer
 and reversal also replay unchanged after restart. These four legacy
 postings are separate from the six Automation journal entries.
 
+The opt-in warehouse run reads the confirmed Sales line, its saved plan,
+the issued Procurement batch and final receipt status, Manufacturing's
+completion and Sales' shipped dispatch together. It verifies the plan and
+order/line identifiers, that both received lots close the same purchase
+line at 4 EA, and that those 4 EA plus 2 opening EA reconcile with the
+6 EA consumed to make the 3 EA shipped. The four owner APIs restart
+against the same stores; the linked records, balances and scoped journals
+must read back identically. The driver reports actual counts and wall time
+for this bounded posted sample. It uses the existing qualified owner
+journey independently of the located source Workspace.
+
 Adoption reads and labels the warehouse selected by the saved plan. Scaling
 issued purchases, production orders and stock movements beyond this
 reference needs settlement and receipt routing for the general located
@@ -595,8 +606,8 @@ This option does not change the default v1 or v2 pins.
 Use the existing material-allocation launcher to bootstrap a disposable stack,
 sign in through real Preview Keycloak, and verify the rich history and browser
 journey. This opt-in uses Backend
-[`96678f4781ea083cb949204e1f2794a987fdbb50`][source-workspace-backend] and UI
-[`60e8ec349a9e0a81ddc14692dc7e17ee0b5f6e13`][source-workspace-ui].
+[`0936a48a2cb0768558880343340fa1006be3b109`][source-workspace-backend] and UI
+[`624b80edf574ec63c85b57a13dc20023a420a3bd`][source-workspace-ui].
 
 ```sh
 python3 -B scripts/rehearsal/material_allocation.py --qualified-identity \
@@ -617,8 +628,14 @@ stops the local session and removes the project volumes.
 
 The command runs the same rich history assertions (six v2 catalogs, five BOM
 scopes, 1,000 Automation orders and 1,000 manual drafts, replay and restart
-readback). It also adds the legacy NovaMotion scope for the located Inventory
-journey below.
+readback). The source run reads the [Sales order directory][sales-directory]
+by technical ID and reconciles each result with the frozen confirmed Sales
+snapshot. The retrieved `SO-…` number links each manual draft description
+to its Sales line; owner commands still take technical IDs. The test checks
+exact number lookup, foreign scopes, uniqueness within each issuing
+organization, and unchanged directory results after replay and restart.
+The source run also adds the legacy NovaMotion scope for the located
+Inventory journey below.
 In a fresh browser session it compares every `motor` result page against
 the seeded Automation catalog, opens the last result, renames that Article
 and verifies the saved revision through Master Data readback. The Article
@@ -653,8 +670,8 @@ in the stocked legacy warehouse. No balance is written directly.
   distinct confirmed `NM2-AUT-00002/A` lines from the rich history through
   serial owner calls. All 500 EA are shortage; the 2 EA of opening
   component stock are for a different SKU.
-- **Legacy NovaMotion:** two additional confirmed `NM-2000/A` orders request
-  4 EA each. The two bin placements move 5 of the 6 opening EA into bins.
+- **Legacy NovaMotion:** the first two confirmed `NM-2000/A` sample orders
+  request 4 EA each. The two bin placements move 5 of the 6 opening EA into bins.
   In a fresh OIDC browser session the operator opens the first line from
   Sales orders, picks the named warehouse, reviews and submits the actual
   scoped command, and reads 2 EA held in each bin. The test captures the
@@ -664,13 +681,21 @@ in the stocked legacy warehouse. No balance is written directly.
 
 **Terminal settlement.** The scoped `GET .../order-admissions/{order_id}/{line_id}/settlement`
 returns the immutable admission, current layout revision and terminal decision
-(null before settlement). The fixture operator uses [Backend #535][located-settlement]
-to `PUT` the decision with the reviewed revisions, confirmation event and exact
-bin commitments. Consuming the browser-admitted line posts −4 physical and
+(null before settlement). The real OIDC operator opens the saved commitment
+with [UI #245][source-workspace-ui] and reviews consumption before submitting.
+The browser sends the reviewed revisions, confirmation event and exact
+bin commitments to [Inventory][located-settlement]. The test drops the
+browser response after the real commit, then verifies that **Replay exact
+decision** returns the same saved result. It reopens the commitment and
+checks the terminal read, and captures the review and recorded stock changes.
+Consuming the browser-admitted line posts −4 physical and
 −4 held EA, with no change to free EA. Releasing the second line posts −1 held
-and +1 free EA without changing physical stock. The legacy warehouse finishes
-with 2 physical / 0 held / 2 free EA. The 100 Automation lines close via empty
-release commands with no stock effects. Original shortages remain visible.
+and +1 free EA without changing physical stock. The test verifies the
+intermediate balance of 2 physical / 0 held / 2 free EA. A third, separate
+1 EA Sales line then admits and consumes the released bin stock, leaving
+1 physical / 0 held / 1 free EA in the unlocated pool. The 100 Automation
+lines close via empty release commands with no stock effects. Original
+shortages remain visible.
 
 The test expects `201` on first admission and settlement and `200` with
 identical receipts on exact replay, including after Sales and Inventory
@@ -682,19 +707,23 @@ The settlement endpoint is the journal read for these terminal facts; zero
 releases are closures and do not count as physical movements.
 
 **Downstream gaps.** `GET /v1/inventory/reservations/{order_id}/{line_id}/material-plan`
-returns `404` for located lines. Use `GET /v1/inventory/order-admissions/{order_id}/{line_id}`
-for the original commitment. [UI #243][source-workspace-ui] reaches commitment
-readback; settlement is exercised through Inventory HTTP. As documented by
+returns HTTP `404` for the scoped located line. Use
+`GET /v1/inventory/order-admissions/{order_id}/{line_id}` (HTTP `200`) for the
+original commitment. As documented by
 [Backend #535][located-settlement], Sales ship-complete still needs a located
 commitment reference and durable posting result; Manufacturing needs verified
 run and per-bin input references; Procurement issuance and Inventory receipt
 still target the unlocated pool, pending explicit bin destination and shortage
 routing. This source run does not issue purchases, release production or
-dispatch shipments. The separate warehouse rehearsal above covers a single
-posted execution in its own fixture.
+dispatch shipments. The separate warehouse rehearsal above covers one
+posted execution in its own fixture. Its pinned Automation proof relies on
+the fixed warehouse/product, reviewed supplier quote and exact 4 EA purchase
+on that plan. Scaling posted examples needs generalized owner routing and
+issuance beyond those fixture constraints.
 
-[source-workspace-backend]: https://github.com/erp4us-org/erp4us/commit/96678f4781ea083cb949204e1f2794a987fdbb50
-[source-workspace-ui]: https://github.com/erp4us-org/erp4us-ui/pull/243
+[source-workspace-backend]: https://github.com/erp4us-org/erp4us/commit/0936a48a2cb0768558880343340fa1006be3b109
+[source-workspace-ui]: https://github.com/erp4us-org/erp4us-ui/pull/245
+[sales-directory]: https://github.com/erp4us-org/erp4us/blob/0936a48a2cb0768558880343340fa1006be3b109/contracts/sales-order-directory-v1.md
 [located-admission]: https://github.com/erp4us-org/erp4us/pull/533
 [located-settlement]: https://github.com/erp4us-org/erp4us/pull/535
 [general-admission]: https://github.com/erp4us-org/erp4us/issues/532

@@ -172,7 +172,47 @@ def verify_transfer(fixture, legacy, automation):
     return readback
 
 
-def verify(fixture, scope, timber, plan, lots, production, dispatch, legacy):
+def execution_snapshot(fixture, scope, plan, production, dispatch, selection, receipt_status):
+    """Reconcile the independent owners' final records by their saved references."""
+    order_id, line_id = plan["order_id"], plan["line_id"]
+    buyer = {"subject": STEWARD, "scope": scope}
+    issuer = {"subject": "synthetic-automation-purchase-issuer", "scope": scope}
+    reader = {"subject": "synthetic-automation-confirmer", "scope": scope}
+    completer = fixture.production_actor("completer", scope)
+    purchase_path = f"/v1/procurement/proposals/by-plan/{plan['id']}/purchase-orders"
+    sales_path = f"{fixture.ORDERS}/{order_id}"
+    reservation, _, _, completion_path = fixture.production_paths(plan)
+    order = fixture.call(fixture.SALES, sales_path, **reader)
+    assert order["id"] == order_id and order["line"]["id"] == line_id
+    assert order["confirmation_event_id"] == plan["source_event_id"]
+    assert fixture.call(fixture.SALES, f"{sales_path}/lines/{line_id}/dispatch", **reader) == dispatch
+    assert fixture.call(fixture.INVENTORY, f"{reservation}/material-plan", **buyer) == plan
+
+    batch = fixture.call(fixture.PROCUREMENT, purchase_path, **issuer)
+    purchase, = batch["purchase_orders"]
+    line, = purchase["lines"]
+    assert (batch["batch_id"], batch["state"], batch["plan_id"], batch["order_id"], batch["line_id"]) == (
+        selection["batch"], "issued", plan["id"], order_id, line_id,
+    )
+    purchase_id, purchase_line_id = purchase["purchase_order_id"], line["purchase_line_id"]
+    assert (purchase_id, purchase_line_id) == (selection["order"], selection["line"])
+    status_path = f"{purchase_path}/{purchase_id}/lines/{purchase_line_id}/receipt-status"
+    status = fixture.call(fixture.PROCUREMENT, status_path, **issuer)
+    assert status == receipt_status
+    assert status["ordered_pieces"] == status["received_pieces"] == line["pieces"]
+    assert status["open_pieces"] == "0"
+    completion = fixture.call(fixture.MANUFACTURING, completion_path, **completer)
+    assert (completion["run_id"], completion["completion_id"], completion["plan_id"]) == (
+        production["runId"], production["completionId"], plan["id"],
+    )
+    assert completion["output_pieces"] == dispatch["pieces"] == order["line"]["pieces"]
+    material, = completion["inputs"]
+    assert material["sku"] == line["sku"] == fixture.COMPONENT
+    assert int(material["pieces"]) == int(status["received_pieces"]) + 2  # verified opening stock
+    return order, batch, status, completion
+
+
+def verify(fixture, scope, timber, plan, lots, production, dispatch, legacy, selection, receipt_status):
     """Run after the pinned journey has restored Inventory's normal serve role."""
     origin = fixture.INVENTORY
     fixture.wait_until_ready(origin)
@@ -229,8 +269,12 @@ def verify(fixture, scope, timber, plan, lots, production, dispatch, legacy):
     assert snapshot() == seeded
 
     verify_legacy_readback = verify_transfer(fixture, legacy, actor)
-    fixture.manage("restart", "inventory")
-    fixture.wait_until_ready(origin)
+    execution = execution_snapshot(fixture, scope, plan, production, dispatch, selection, receipt_status)
+    owners = ("inventory", "sales", "procurement", "manufacturing")
+    fixture.automation_compose("restart", *owners)
+    for api in (origin, fixture.SALES, fixture.PROCUREMENT, fixture.MANUFACTURING):
+        fixture.wait_until_ready(api)
+    assert execution_snapshot(fixture, scope, plan, production, dispatch, selection, receipt_status) == execution
     assert snapshot() == seeded
     verify_legacy_readback()
     print("NovaMotion warehouse adoption/replay/restart: " + json.dumps({

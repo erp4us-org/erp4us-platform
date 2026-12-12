@@ -291,15 +291,17 @@ def rehearse(identity, verify_receipt, evidence, *, warehouse=False):
                     allocation["through_receipt_sequence"]) == (plan["id"], selection["order"], selection["line"], sequence)
         assert len(lots) == final["through_receipt_sequence"]
         assert sum(int(lot["pieces"]) for lot in lots) == int(final["received_pieces"])
+        warehouse_history.verify(
+            fixture, scope, timber, plan, lots, production, record, legacy, selection, final,
+        )
         print("NovaMotion Automation linked execution: " + json.dumps({
-            "salesOrders": len(dispatches), "savedPlans": len(completed),
+            "organization": scope[1], "salesOrders": len(dispatches), "savedPlans": len(completed),
             "issuedPurchases": len({selection["order"]}),
             "receiptLots": len(lots), "receivedComponentEA": final["received_pieces"],
             "productionOrders": len({production["runId"]}),
             "shippedFinishedEA": record["pieces"],
             "elapsedSeconds": monotonic() - started,
         }), flush=True)
-        warehouse_history.verify(fixture, scope, timber, plan, lots, production, record, legacy)
 
 
 def review_dispatch(ui):

@@ -6,7 +6,9 @@ import { expect, test, type Locator, type Page, type Response } from '@playwrigh
 import { novaMotion } from './support/preview-browser';
 import { historyId, runHistory, type OwnerRequestOptions } from './platform-company-history';
 import { runLocatedHistory, type LocatedConfig } from './platform-located-history';
-import { allocateInSourceWorkspace, verifyCompanySelector, verifySourceWorkspace } from './platform-source-workspace';
+import {
+  allocateInSourceWorkspace, settleInSourceWorkspace, verifyCompanySelector, verifySourceWorkspace,
+} from './platform-source-workspace';
 
 const exec = promisify(execFile);
 const origin = process.env.ERP4US_CATALOG_WORKSPACE_ORIGIN ?? 'http://127.0.0.1:4200';
@@ -919,23 +921,28 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
       if (run.located && run.workspaceArtifacts) {
         const located = run.located;
         const artifacts = run.workspaceArtifacts;
+        const inWorkspace = async <T>(journey: string, verify: (workspace: Page, bearer: string) => Promise<T>) => {
+          const context = await browser.newContext({ baseURL: origin, ignoreHTTPSErrors: true });
+          try {
+            const workspace = await context.newPage();
+            return await verify(workspace, await signIn(workspace, journey));
+          } finally {
+            await context.close();
+          }
+        };
         await test.step('Reconcile scoped admissions and settlements with Sales, stock, and journal readback', () =>
           runLocatedHistory(located, {
             automation: sources[0], neighbor: sources[1], sales, automationOrders, request,
             restart: () => restart(['inventory', 'sales']),
-            allocateInWorkspace: async (order, warehouse, command) => {
-              const context = await browser.newContext({ baseURL: origin, ignoreHTTPSErrors: true });
-              try {
-                const workspace = await context.newPage();
-                const authorization = await signIn(workspace, 'warehouse allocation');
-                return await allocateInSourceWorkspace(workspace, {
-                  bearer: authorization, tenant, organizations, artifacts, order, command,
-                  organization: located.legacyOrganization, warehouseCode: warehouse.code,
-                });
-              } finally {
-                await context.close();
-              }
-            },
+            allocateInWorkspace: (order, warehouse, command) =>
+              inWorkspace('warehouse allocation', (workspace, bearer) => allocateInSourceWorkspace(workspace, {
+                bearer, tenant, organizations, artifacts, order, command,
+                organization: located.legacyOrganization, warehouseCode: warehouse.code,
+              })),
+            settleInWorkspace: (order, intent) =>
+              inWorkspace('warehouse settlement', (workspace, bearer) => settleInSourceWorkspace(workspace, {
+                bearer, tenant, organizations, artifacts, order, intent, organization: located.legacyOrganization,
+              })),
           }));
       }
     }
