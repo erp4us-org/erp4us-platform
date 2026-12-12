@@ -141,7 +141,7 @@ def prepare_https_identity(backend, identity):
 
 
 def prepare_memberships(backend, identity, issuer, company_reference=False, manual_draft=False,
-                        company_history=False):
+                        company_history=False, source_workspace=False):
     manifest_path = backend / MANIFEST
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     policy_path = identity / "identity-policy.json"
@@ -173,6 +173,9 @@ def prepare_memberships(backend, identity, issuer, company_reference=False, manu
             ) + (
                 ["procurement.manual-draft.read", "procurement.manual-draft.write"]
                 if company_history and company["prefix"] == REFERENCE_COMPANY else []
+            ) + (
+                ["master-data.article.rename"]
+                if source_workspace and company["prefix"] == REFERENCE_COMPANY else []
             ) + (
                 BOM_PERMISSIONS + ["sales.order.read", "procurement.manual-draft.read"]
                 if company_history and company["catalog"] == "goods"

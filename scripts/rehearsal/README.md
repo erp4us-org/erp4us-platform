@@ -458,9 +458,9 @@ the large catalog with the small workflow in the existing v2 CI lane.
 `--check-config --company-history [rich]` renders Compose without starting it.
 The catalog-only and original `--company-reference` commands remain available.
 For hosted repeat measurements, manually dispatch **Pinned runtime rehearsal**
-on a ref containing this option. That event runs only the rich history and
-warehouse extension in the existing matrix; it does not cancel the required
-pull request run, which keeps its quick history and original v1 proof.
+on a ref containing this option. With default inputs it runs the rich history
+and warehouse extension in the existing matrix; it does not cancel the
+required pull request run, which keeps its quick history and original v1 proof.
 
 The browser signs in with the disposable Preview realm and uses that bearer
 with explicit tenant and organization selectors for owner HTTP requests:
@@ -590,6 +590,60 @@ upstream driver generates new execution IDs in a fresh store. The warehouse
 adoption keeps the fixed Automation warehouse UUID and stable code.
 This option does not change the default v1 or v2 pins.
 
+#### Rich source-development Workspace
+
+Use the existing material-allocation launcher to bootstrap a disposable stack,
+sign in through real Preview Keycloak, and verify the rich history and browser
+journey. This opt-in uses Backend
+[`a3a42bb3d672fad46011e527a50b197c449217df`][source-workspace-backend] and UI
+[`746a3a8e0d1390672ebda4e876ab35102e7f3052`][source-workspace-ui].
+
+```sh
+python3 -B scripts/rehearsal/material_allocation.py --qualified-identity \
+  --source-workspace "$PWD/.sortie/novamotion-workspace"
+```
+
+Run on an isolated local Docker daemon with Node and Chromium system
+dependencies available. The launcher uses the current `COMPOSE_PROJECT_NAME`
+when supplied, refuses an existing project, and requires the Workspace
+(`4200`), Keycloak (`9443`) and owner loopback ports (`18180`, `18190`,
+`18192`, `18194`) to be free. It uses `$TMPDIR` for source checkouts and npm
+and Chromium downloads. For Compose-only validation, substitute
+`--check-config` for `--qualified-identity`. For interactive use, append
+`--serve`: after readback the launcher starts the source Workspace at
+`http://127.0.0.1:4200/local-access` and prints the path to the disposable
+Preview login file. Use the `production` account from that fixture. Ctrl-C
+stops the local session and removes the project volumes.
+
+The command runs the same rich history assertions (six catalogs, five BOM
+scopes, Automation orders and manual drafts, replay and restart readback).
+In a fresh browser session it compares every `motor` result page against
+the seeded Automation catalog, opens the last result, renames that Article
+and verifies the saved revision through Master Data readback. The Article
+is outside the authored BOM and order sample. It opens a customer and a
+supplier from the real directory, checks wrong-company record visibility
+and foreign-tenant read/write denial, and saves PNGs of the authenticated
+screens. Traces and login screenshots are disabled. For hosted evidence,
+dispatch **Pinned runtime rehearsal** with `source_workspace=true` on a ref
+containing the option and download `novamotion-source-workspace-<attempt>`.
+
+**Company selection gap:** at these pins, authenticated `GET /v1/session`
+returns `200` with `grants[].tenant_id`, `organization_id` and `permissions`
+but no `tenant_name` or `organization_name`. The Backend's configurable
+display name is for the actor, and the UI falls back to abbreviated scope
+IDs. The journey checks that contract, prints the fixture company names
+beside their verified scope labels and selects by scope. Selecting directly
+by company name needs name fields on the Backend's verified session grants.
+
+This source stack has no Inventory execution workers. The saved Procurement
+records are manual drafts; scaled issued purchases, production orders and
+physical stock history still depend on [Backend #532][general-admission].
+Use the separate warehouse rehearsal above for the single posted execution
+and journal readback.
+
+[source-workspace-backend]: https://github.com/erp4us-org/erp4us/blob/a3a42bb3d672fad46011e527a50b197c449217df/services/master-data/src/session.rs
+[source-workspace-ui]: https://github.com/erp4us-org/erp4us-ui/blob/746a3a8e0d1390672ebda4e876ab35102e7f3052/src/article-api.ts
+[general-admission]: https://github.com/erp4us-org/erp4us/issues/532
 [rich-history-evidence]: https://github.com/erp4us-org/erp4us-platform/actions/runs/48920458580/job/150458126901
 [warehouse-source]: https://github.com/erp4us-org/erp4us/pull/529
 [warehouse-routing]: https://github.com/erp4us-org/erp4us/blob/6278a4a7e58f1a879a009664f3e78fd2c6cc7de8/services/inventory/src/query.rs#L226-L233
