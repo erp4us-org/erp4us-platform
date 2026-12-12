@@ -17,7 +17,7 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 import time
 
-from material_allocation import BACKEND, UI, checkout
+from material_allocation import BACKEND, UI
 from operator_preflight import ORIGIN, check_running, container_stats, listeners, preflight, verify_browser_metadata
 from operator_resources import measure
 from reset_preflight import FILES, PROJECT, Inventory, clean_environment
@@ -25,6 +25,7 @@ from reset_reseed_ci import (
     CURL, ISSUER, require, require_empty, require_qualified_identity_running,
     stage_qualified_launcher, start_preview,
 )
+from source_checkout import checkout
 
 
 SSH_PORT = 22222
@@ -271,7 +272,7 @@ def rehearse(work, ssh_directory, env):
     verify_ssh_fixture(work, env, ssh_commands)
     try:
         with measure_phase("qualified-identity-pull", work, docker_root):
-            launcher, identity_id = stage_qualified_launcher(backend, env, inventory)
+            launcher, identity_id = stage_qualified_launcher(work, backend, env, inventory)
         with measure_phase("cold-launcher-build-and-seed", work, docker_root):
             # Keep BuildKit vertices in the private launcher stream so a
             # backend build failure can be attributed without retrying it.

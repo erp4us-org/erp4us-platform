@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -10,6 +11,49 @@ import unittest
 
 
 REHEARSAL = Path(__file__).resolve().parents[2] / "scripts/rehearsal"
+
+
+class DevelopmentCatalogTests(unittest.TestCase):
+    def setUp(self):
+        self.v2 = runpy.run_path(str(REHEARSAL / "novamotion_v2.py"))
+
+    def test_development_profile_totals_reach_the_owner_seed(self):
+        for profile, expected in {"quick": (48, 24, 24), "rich": (10_000, 300, 150)}.items():
+            with self.subTest(profile=profile):
+                counts = self.v2["DEVELOPMENT_PROFILES"][profile]
+                self.assertEqual(counts, expected)
+                command = self.v2["seed_command"](["docker", "compose"], *counts)
+                self.assertEqual(command, [
+                    "docker", "compose", "run", "--rm", "-T", "--no-deps",
+                    "-e", "ERP4US_NOVAMOTION_PROFILE=v2",
+                    "-e", f"ERP4US_NOVAMOTION_ARTICLES={expected[0]}",
+                    "-e", f"ERP4US_NOVAMOTION_CUSTOMERS={expected[1]}",
+                    "-e", f"ERP4US_NOVAMOTION_SUPPLIERS={expected[2]}",
+                    "master-data-catalog-seed",
+                ])
+
+    def test_overlay_is_reproducible_and_preserves_company_and_partner_keys(self):
+        backend = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        manifest = backend / self.v2["MANIFEST"]
+        manifest.parent.mkdir(parents=True)
+        companies = [
+            {"prefix": f"NM2-{code}", "organization": code, "customer": f"{code} customer",
+             "supplier": f"{code} supplier", "families": ["original"] * 4}
+            for code in ("AUT", "TIM", "TRD", "SVC", "USA", "CHN")
+        ]
+        data = {"tenant": "fixture", "companies": companies}
+        manifest.write_text(json.dumps(data), encoding="utf-8")
+        self.v2["apply_development_catalog"](backend)
+        initial = manifest.read_bytes()
+        self.v2["apply_development_catalog"](backend)
+        self.assertEqual(manifest.read_bytes(), initial)
+        changed = json.loads(initial)
+        for company in changed["companies"]:
+            names = company.pop("families")
+            self.assertEqual(len(set(names)), 4)
+        for company in companies:
+            del company["families"]
+        self.assertEqual(changed, data)
 
 
 class RehearsalScenarioTests(unittest.TestCase):

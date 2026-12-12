@@ -36,6 +36,7 @@ type Command = [string, ...string[]];
 type Run = {
   manifest: string; backend: string; compose: Command; total: number; seed: Command;
   customers: number; suppliers: number;
+  development: boolean;
   procurement: string; quoteSamples: Record<string, string>;
   reference: { prefix: string; manufacturing: string; sales: string } | null;
 };
@@ -373,7 +374,7 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
       expect((await call(ownerSearch, access, { query: sku })).status()).toBe(403);
       expect((await call(`${articles}/${id}`, access)).status()).toBe(403);
       expect((await call(`${partners}?role=customer&limit=25`, access)).status()).toBe(403);
-      const partner = initial[0].directory[25];
+      const partner = initial[0].directory.find(row => row.roles.includes('customer'))!;
       expect((await call(partnerSearch, access, { query: partner.code, role: 'customer', limit: 10 }))
         .status()).toBe(403);
       expect((await call(goal, access, { text: `Find customer ${partner.code}`, allow_model: false }))
@@ -382,8 +383,32 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
     }
   });
 
-  await test.step('Browse and search past the first page and reopen stable scoped partner links', async () => {
+  if (run.development) {
+    await test.step('Find bilingual motor descriptions in the development catalog', async () => {
+      for (const prefix of ['NM2-AUT', 'NM2-USA']) {
+        const company = companies.find(candidate => candidate.prefix === prefix)!;
+        await selectCompany(company);
+        const { body, started } = await search('motor', company);
+        expect(body).toMatchObject({ kind: 'answer', source: 'deterministic', evidence: ownerSearch });
+        const matches: Match[] = body.data.matches;
+        expect(matches).not.toHaveLength(0);
+        expect(matches.length).toBeLessThanOrEqual(10);
+        expect(matches.every(row => row.sku.startsWith(`${prefix}-`))).toBe(true);
+        const sku = `${prefix}-00003`;
+        const target = matches.find(row => row.sku === sku)!;
+        expect(target).toMatchObject({ name: `${company.families[2]} — Series 001` });
+        await expect(links).toHaveText(matches.map(row => `${row.sku} — ${row.name}`));
+        console.log(`${prefix}: motor search to visible results at ${run.total} total Articles: `
+          + `${Math.round(performance.now() - started)} ms`);
+        const detail = await read<Article>(`${articles}/${target.id}`, company);
+        expect(detail).toMatchObject(target);
+      }
+    });
+  }
+
+  await test.step('Browse and search partners and reopen stable scoped partner links', async () => {
     const pageSize = 25;
+    const searchTarget = (rows: Partner[]) => rows[Math.min(pageSize, rows.length - 1)];
     const roleSelect = page.getByLabel('Role', { exact: true });
     const field = page.getByRole('searchbox', { name: 'Partner code or name' });
     const partnerLinks = page.getByRole('table').getByRole('link');
@@ -409,7 +434,9 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
       expect(response.status()).toBe(200);
       await expectScope(response, company);
       const items = rows.slice(0, pageSize);
-      expect(await response.json()).toEqual({ items, next_after: items.at(-1)!.code });
+      expect(await response.json()).toEqual({
+        items, next_after: rows.length > pageSize ? items.at(-1)!.code : null,
+      });
       await expect(page).toHaveURL(`${origin}${partnerHref(company, role)}`);
       await expect(roleSelect).toHaveValue(role);
       await expect(partnerLinks).toHaveText(items.map(row => row.code));
@@ -458,48 +485,60 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
       const otherRole = partnerRoles[1 - index];
       await selectCompany(company);
       const rows = initial[index].directory.filter(row => row.roles.includes(role));
-      const target = rows[pageSize];
+      const target = searchTarget(rows);
+      const targetOnFirstPage = Number(rows.length <= pageSize);
       const text = target.code.toLowerCase();
       const targetLink = page.getByRole('table').getByRole('link', { name: target.code, exact: true });
       await input.fill(`Browse ${role}s`);
       await expectFirstPage(company, role, rows, () => submit.click());
-      await expect(targetLink).toHaveCount(0);
+      await expect(targetLink).toHaveCount(targetOnFirstPage);
 
       const workspace = await lookup(text, role, company, 'workspace');
       expect(workspace.body).toEqual({ matches: [partnerMatch(target)], truncated: false });
       await openPartner(targetLink, target, company, role);
       await returnToFirstPage(company, role, rows, () => page.goBack());
-      await expect(targetLink).toHaveCount(0);
+      await expect(targetLink).toHaveCount(targetOnFirstPage);
 
       await openClassicCatalog();
       await expectFirstPage(company, role, rows, () => roleSelect.selectOption(role));
-      await expect(targetLink).toHaveCount(0);
+      await expect(targetLink).toHaveCount(targetOnFirstPage);
       const catalog = await lookup(text, role, company, 'catalog');
       expect(catalog.body).toEqual(workspace.body);
       await openPartner(targetLink, target, company, role);
+      let nameMs: number | undefined;
+      if (run.development) {
+        await returnToFirstPage(company, role, rows, () => page.goBack());
+        const found = await lookup(target.name, role, company, 'catalog');
+        expect(found.body.matches[0]).toEqual(partnerMatch(target));
+        expect(found.body.matches.length).toBeLessThanOrEqual(10);
+        await openPartner(targetLink, target, company, role);
+        nameMs = found.ms;
+      }
       samples.push({ company: company.name, role, code: target.code,
-                      workspaceMs: workspace.ms, catalogMs: catalog.ms });
+                      workspaceMs: workspace.ms, catalogMs: catalog.ms, nameMs });
 
       const breadcrumb = page.getByRole('navigation', { name: 'Breadcrumbs' })
         .getByRole('link', { name: 'Business partners', exact: true });
       await expect(breadcrumb).toHaveAttribute('href', partnerHref(company, role));
       await returnToFirstPage(company, role, rows, () => breadcrumb.click());
-      const query = new URLSearchParams({ limit: String(pageSize), role, after: rows[pageSize - 1].code });
-      const [next] = await Promise.all([
-        observe('GET', partners, query),
-        page.getByRole('button', { name: 'Next page' }).click(),
-      ]);
-      expect(next.status()).toBe(200);
-      await expectScope(next, company);
-      const secondPage: Listing<Partner> = await next.json();
-      const expected = rows.slice(pageSize, 2 * pageSize);
-      expect(secondPage).toEqual({
-        items: expected, next_after: rows.length > 2 * pageSize ? expected.at(-1)!.code : null,
-      });
-      await expect(partnerLinks).toHaveText(expected.map(row => row.code));
-      await expect(page).toHaveURL(`${origin}${partnerHref(company, role)}`);
-      await openPartner(targetLink, target, company, role);
-      await returnToFirstPage(company, role, rows, () => page.goBack());
+      const nextPage = page.getByRole('button', { name: 'Next page' });
+      if (rows.length > pageSize) {
+        const query = new URLSearchParams({ limit: String(pageSize), role, after: rows[pageSize - 1].code });
+        const [next] = await Promise.all([observe('GET', partners, query), nextPage.click()]);
+        expect(next.status()).toBe(200);
+        await expectScope(next, company);
+        const secondPage: Listing<Partner> = await next.json();
+        const expected = rows.slice(pageSize, 2 * pageSize);
+        expect(secondPage).toEqual({
+          items: expected, next_after: rows.length > 2 * pageSize ? expected.at(-1)!.code : null,
+        });
+        await expect(partnerLinks).toHaveText(expected.map(row => row.code));
+        await expect(page).toHaveURL(`${origin}${partnerHref(company, role)}`);
+        await openPartner(targetLink, target, company, role);
+        await returnToFirstPage(company, role, rows, () => page.goBack());
+      } else {
+        await expect(nextPage).toBeDisabled();
+      }
 
       // The gateway's model-off read agrees with both browser entry points.
       const gateway = await call(goal, headers(company), { text: `Find ${role} ${text}`, allow_model: false });
@@ -514,7 +553,9 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
 
       const prefix = `${company.prefix}-${role.toUpperCase()}`;
       const broad = await lookup(prefix, role, company, 'workspace');
-      expect(broad.body).toEqual({ matches: rows.slice(0, 10).map(partnerMatch), truncated: true });
+      expect(broad.body).toEqual({
+        matches: rows.slice(0, 10).map(partnerMatch), truncated: rows.length > 10,
+      });
       // The old scoped URL stays blocked after switching companies. A new
       // catalog visit through the classic entry uses the newly selected scope.
       const start = partnerRequests.length;
@@ -545,7 +586,7 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
     const company = companies[index];
     const role = partnerRoles[index];
     const rows = initial[index].directory.filter(row => row.roles.includes(role));
-    const target = rows[pageSize];
+    const target = searchTarget(rows);
     const detailHref = partnerHref(company, role, target.id);
     const heading = page.getByRole('heading', { name: target.name, exact: true });
     const signedOut = status.and(page.getByText('Sign in to browse business partners in your organization.', {
@@ -573,11 +614,12 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
     console.log(`NovaMotion v2 partner search, submit to rendered result (ms): ${JSON.stringify(samples)}`);
   });
 
-  await test.step('Read the saved quote sample with real OIDC only in the owning goods company', async () => {
+  async function readQuoteSamples() {
     const goods = companies.filter(company => company.catalog === 'goods');
     const services = companies.find(company => company.catalog === 'service');
     if (!services) throw new Error('Missing service-only company in owner manifest');
     expect(Object.keys(run.quoteSamples).sort()).toEqual(goods.map(company => company.organization).sort());
+    const receipts = [];
     for (const [index, company] of goods.entries()) {
       const id = run.quoteSamples[company.organization];
       const path = `${run.procurement}/v1/procurement/supplier-quote-drafts/${id}/configured-units`;
@@ -585,7 +627,8 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
       expect(response.status()).toBe(200);
       const catalog = initial[companies.indexOf(company)];
       const supplier = catalog.directory.find(row => row.code === `${company.prefix}-SUPPLIER`)!;
-      expect(await response.json()).toMatchObject({
+      const receipt = await response.json();
+      expect(receipt).toMatchObject({
         draft_id: id, status: 'draft',
         calculation: {
           terms: {
@@ -595,11 +638,30 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
           supplier: { id: supplier.id, code: supplier.code, name: supplier.name },
         },
       });
+      receipts.push(receipt);
       await response.dispose();
       expect((await call(path, headers(goods[(index + 1) % goods.length]))).status()).toBe(404);
       expect((await call(path, headers(services))).status()).toBe(403);
     }
-  });
+    return receipts;
+  }
+  const receipts = await test.step('Read the saved quote sample with real OIDC only in the owning goods company',
+    readQuoteSamples);
+
+  if (run.development) {
+    await test.step('Restart both catalog owners and compare retained catalog and quote receipts', async () => {
+      const owners = ['master-data', 'procurement'];
+      try {
+        const options = { cwd: run.backend, timeout: 120_000 };
+        await exec(docker, [...compose, 'restart', ...owners], options);
+        await exec(docker, [...compose, 'up', '--no-build', '--wait', '--wait-timeout', '90', ...owners], options);
+      } catch {
+        throw new Error('Restart or readiness failed for the disposable catalog owners');
+      }
+      expect(await snapshot()).toEqual(initial);
+      expect(await readQuoteSamples()).toEqual(receipts);
+    });
+  }
 
   if (run.reference) {
     const { prefix, manufacturing, sales } = run.reference;

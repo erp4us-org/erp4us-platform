@@ -4,10 +4,13 @@ import json
 import os
 import runpy
 import subprocess
+from pathlib import Path
 from time import monotonic
 from uuid import UUID, uuid5
 
 
+HERE = Path(__file__).resolve().parent
+MANIFEST = Path("services/master-data/src/novamotion-companies-v2.json")
 # Exact main CI: Backend 48431454105; UI 48439597914 and 48439597962.
 BACKEND = "9b29b9c91b46829f8bb5290bfe1bcfa93af58235"
 UI = "c133415bd78e27c0b8ff948d1a72387585e32871"
@@ -19,6 +22,11 @@ DEFAULT_ARTICLES = 120
 MAX_ARTICLES = 10_000
 CUSTOMERS = 500
 SUPPLIERS = 250
+DEVELOPMENT_PROFILES = {
+    # Total Articles, customers, suppliers across the six owner organizations.
+    "quick": (48, 24, 24),
+    "rich": (10_000, 300, 150),
+}
 QUOTES_PER_COMPANY = 4
 REFERENCE_COMPANY = "NM2-AUT"
 MANUAL_DRAFT_COMPANY = "NM2-TRD"
@@ -44,13 +52,30 @@ def article_count(value):
     return total
 
 
-def seed_command(compose, total):
+def seed_command(compose, total, customers=CUSTOMERS, suppliers=SUPPLIERS):
     return [*compose, "run", "--rm", "-T", "--no-deps",
             "-e", "ERP4US_NOVAMOTION_PROFILE=v2",
             "-e", f"ERP4US_NOVAMOTION_ARTICLES={total}",
-            "-e", f"ERP4US_NOVAMOTION_CUSTOMERS={CUSTOMERS}",
-            "-e", f"ERP4US_NOVAMOTION_SUPPLIERS={SUPPLIERS}",
+            "-e", f"ERP4US_NOVAMOTION_CUSTOMERS={customers}",
+            "-e", f"ERP4US_NOVAMOTION_SUPPLIERS={suppliers}",
             "master-data-catalog-seed"]
+
+
+def apply_development_catalog(backend):
+    """Replace only family descriptions in the disposable pinned checkout."""
+    manifest = backend / MANIFEST
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    families = json.loads((HERE / "novamotion-development-families.json").read_text(encoding="utf-8"))
+    if set(families) != {company["prefix"] for company in data["companies"]}:
+        raise ValueError("Development families must cover exactly the pinned v2 companies")
+    for company in data["companies"]:
+        names = families[company["prefix"]]
+        if (not isinstance(names, list) or len(names) != len(company["families"])
+                or any(not isinstance(name, str) or not name.strip() for name in names)
+                or len(set(names)) != len(names)):
+            raise ValueError(f"{company['prefix']}: expected four distinct Article families")
+        company["families"] = names
+    manifest.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 def seed_supplier_quotes(backend, manifest, env, per_company):
@@ -109,7 +134,7 @@ def prepare_https_identity(backend, identity):
 
 
 def prepare_memberships(backend, identity, issuer, company_reference=False, manual_draft=False):
-    manifest_path = backend / "services/master-data/src/novamotion-companies-v2.json"
+    manifest_path = backend / MANIFEST
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     policy_path = identity / "identity-policy.json"
     policy = json.loads(policy_path.read_text(encoding="utf-8"))

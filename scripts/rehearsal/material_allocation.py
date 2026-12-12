@@ -20,6 +20,7 @@ from uuid import uuid4
 import novamotion_v2
 import quote_model
 from qualified_identity import write_qualified_identity_override
+from source_checkout import checkout
 
 
 HERE = Path(__file__).resolve().parent
@@ -57,24 +58,6 @@ def load_seed_profile(path):
     if counts["companies"] != 1:
         raise ValueError("novamotion-v1 seeds exactly one company")
     return profile
-
-
-def checkout(work, repo, revision):
-    dest = work / repo
-    git_env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
-    git_env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull, GIT_TERMINAL_PROMPT="0")
-    commands = [
-        ["git", "init", "--quiet", str(dest)],
-        ["git", "-C", str(dest), "fetch", "--quiet", "--depth=1",
-         f"https://github.com/erp4us-org/{repo}.git", revision],
-        ["git", "-C", str(dest), "checkout", "--quiet", "--detach", "FETCH_HEAD"],
-    ]
-    for command in commands:
-        subprocess.run(command, env=git_env, check=True, timeout=120)
-    if subprocess.check_output(["git", "-C", dest, "rev-parse", "HEAD"], text=True).strip() != revision:
-        raise RuntimeError(f"Unexpected {repo} checkout revision")
-    print(f"Public {repo}: {revision}", flush=True)
-    return dest
 
 
 def prepare_spec(ui, backend, supplier_quote, configured_units=False, saved_offers=False,
@@ -624,8 +607,9 @@ def install_browser(ui, env):
         subprocess.run(["npm", *args], cwd=ui, env=env, check=True, timeout=timeout)
 
 
-def rehearse_company_catalogs(work, backend, check_config, use_qualified_identity, total,
-                              company_reference):
+def rehearse_company_catalogs(work, backend, check_config, use_qualified_identity, counts,
+                              company_reference, development):
+    total, customers, suppliers = counts
     sys.path.insert(0, str(backend / "tests/integration"))
     import execution_browser as execution
 
@@ -697,7 +681,7 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
 
     install_browser(ui, env)
     if use_qualified_identity:
-        write_qualified_identity_override(backend, env, override)
+        write_qualified_identity_override(work, env, override)
         compose += ["-f", str(override)]
     https_compose = [*compose, *https_overlay]
     try:
@@ -708,11 +692,11 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
         # APIs and their store start; no Inventory, broker or worker is needed.
         execution.run([*compose, "up", "--build", "--wait", "--wait-timeout", "90",
                        "master-data", "procurement"], seed_env, timeout=1200)
-        seed = novamotion_v2.seed_command(compose, total)
+        seed = novamotion_v2.seed_command(compose, total, customers, suppliers)
         started = monotonic()
         execution.run(seed, seed_env, timeout=420)
-        print(f"NovaMotion v2 initial catalog seed ({total} Articles, {novamotion_v2.CUSTOMERS} "
-              f"customers, {novamotion_v2.SUPPLIERS} suppliers): {monotonic() - started:.2f}s "
+        print(f"NovaMotion v2 initial catalog seed ({total} Articles, {customers} "
+              f"customers, {suppliers} suppliers): {monotonic() - started:.2f}s "
               "Compose wall time", flush=True)
         quote_samples = novamotion_v2.seed_supplier_quotes(
             backend, manifest, seed_env, min(novamotion_v2.QUOTES_PER_COMPANY, total // 6),
@@ -739,11 +723,11 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
                     "ERP4US_QUOTE_REGISTRY_PORT": registry_port,
                     "ERP4US_COMPANY_CATALOGS": json.dumps({
                         "manifest": str(manifest), "backend": str(backend), "compose": compose,
-                         "total": total, "seed": seed,
-                         "customers": novamotion_v2.CUSTOMERS, "suppliers": novamotion_v2.SUPPLIERS,
-                          "procurement": f"http://127.0.0.1:{env['ERP4US_PROCUREMENT_PORT']}",
-                          "quoteSamples": quote_samples,
-                          "reference": reference,
+                        "total": total, "seed": seed, "customers": customers, "suppliers": suppliers,
+                        "development": development,
+                        "procurement": f"http://127.0.0.1:{env['ERP4US_PROCUREMENT_PORT']}",
+                        "quoteSamples": quote_samples,
+                        "reference": reference,
                     }),
                 }, check=True, timeout=960,
             )
@@ -831,7 +815,7 @@ def rehearse(work, backend, ui, check_config, use_qualified_identity, supplier_q
                 quote_compose += ["-f", path]
     override = work / "identity-image.yaml"
     if use_qualified_identity:
-        write_qualified_identity_override(backend, env, override)
+        write_qualified_identity_override(work, env, override)
         compose += ["-f", str(override)]
         execution.run([*compose, "config", "--quiet"], env, timeout=30)
     elif supplier_quote:
@@ -932,19 +916,27 @@ def main():
                         help="rehearse a versioned owner seed and its expected counts in the saved-offers stack")
     parser.add_argument("--article-search", action="store_true",
                         help="join live deterministic Workspace search to the NovaMotion seed")
-    parser.add_argument("--company-catalogs", nargs="?", const=novamotion_v2.DEFAULT_ARTICLES,
-                        type=novamotion_v2.article_count, metavar="6..10000",
-                        help="run the standalone v2 catalog and quote proof (default: 120 Articles)")
+    catalog = parser.add_mutually_exclusive_group()
+    catalog.add_argument("--company-catalogs", nargs="?", const=novamotion_v2.DEFAULT_ARTICLES,
+                         type=novamotion_v2.article_count, metavar="6..10000",
+                         help="run the standalone v2 catalog and quote proof (default: 120 Articles)")
+    catalog.add_argument("--company-profile", choices=novamotion_v2.DEVELOPMENT_PROFILES,
+                         help="run a bilingual v2 development fixture (quick or rich)")
     parser.add_argument("--company-reference", action="store_true",
                         help="also author one v2 BOM and verify the priced Sales order and requirements")
     args = parser.parse_args()
-    if args.company_catalogs is not None and any((
+    counts = None
+    if args.company_profile:
+        counts = novamotion_v2.DEVELOPMENT_PROFILES[args.company_profile]
+    elif args.company_catalogs is not None:
+        counts = (args.company_catalogs, novamotion_v2.CUSTOMERS, novamotion_v2.SUPPLIERS)
+    if counts is not None and any((
         args.supplier_quote, args.configured_units, args.saved_offers, args.identity_transition_only,
         args.seed_profile, args.article_search,
     )):
-        parser.error("--company-catalogs runs separately from the v1 execution/quote profiles")
-    if args.company_reference and (args.company_catalogs is None or args.company_catalogs < 7):
-        parser.error("--company-reference requires --company-catalogs with at least 7 Articles")
+        parser.error("v2 company catalogs run separately from the v1 execution/quote profiles")
+    if args.company_reference and (counts is None or counts[0] < 7):
+        parser.error("--company-reference requires a v2 company catalog with at least 7 Articles")
     if args.identity_transition_only and not (args.supplier_quote and args.qualified_identity):
         parser.error("--identity-transition-only requires --supplier-quote and --qualified-identity")
     if args.configured_units and not args.supplier_quote:
@@ -964,10 +956,13 @@ def main():
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     with TemporaryDirectory(prefix="erp4us-allocation-") as directory:
         work = Path(directory)
-        if args.company_catalogs is not None:
+        if counts is not None:
             backend = checkout(work, "erp4us", novamotion_v2.BACKEND)
+            if args.company_profile:
+                print(f"NovaMotion development profile: {args.company_profile}", flush=True)
+                novamotion_v2.apply_development_catalog(backend)
             rehearse_company_catalogs(work, backend, args.check_config, args.qualified_identity,
-                                      args.company_catalogs, args.company_reference)
+                                      counts, args.company_reference, bool(args.company_profile))
             return
         backend_pin, ui_pin = BACKEND, UI
         if args.article_search:

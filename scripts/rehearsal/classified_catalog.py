@@ -12,11 +12,12 @@ import sys
 from tempfile import TemporaryDirectory
 
 from material_allocation import (
-    HERE, PREVIEW_ISSUER, checkout, clean_project, disposable_environment,
+    HERE, PREVIEW_ISSUER, clean_project, disposable_environment,
     install_browser, require_unused_project,
 )
 from material_allocation import start_quote_identity as start_preview_identity
 from qualified_identity import write_qualified_identity_override
+from source_checkout import checkout
 
 sys.path.insert(0, str(HERE.parent))
 from alpha3_candidate import SEED
@@ -269,7 +270,7 @@ def rehearse(work, check_config):
             probe.listen(1)
 
     override = work / "identity-image.yaml"
-    write_qualified_identity_override(backend, env, override)
+    write_qualified_identity_override(work, env, override)
     compose += ["-f", str(override)]
     execution.run([*compose, "config", "--quiet"], env, timeout=30)
     ui = checkout(work, "erp4us-ui", UI)
