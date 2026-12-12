@@ -249,15 +249,18 @@ def rehearse(work, check_config, serve, artifacts, qualified_identity):
         jwks_path.write_bytes(jwks)
         jwks_path.chmod(0o644)
         execution.run([*compose, "up", "--no-build", "--wait", "--wait-timeout", "90",
-                       "master-data", "workspace-ui", "workspace-https"], env, timeout=180)
+                       "master-data", "workspace-ui"], env, timeout=180)
+        # The proxy reuses the UI image with a different listener. Check it
+        # through public-facing HTTPS instead of the image's HTTP healthcheck.
+        execution.run([*compose, "up", "-d", "--no-build", "workspace-https"], env, timeout=90)
+        if b"<app-root" not in wait_https(identity, WORKSPACE_ORIGIN + "/"):
+            raise RuntimeError("The HTTPS endpoint did not serve the built Workspace")
+        wait_https(identity, WORKSPACE_ORIGIN + "/v1/session", status=401)
         for seed in (
             [*compose, "run", "--rm", "-T", "--no-deps", "master-data-catalog-seed"],
             seed_command(compose, *DEVELOPMENT_PROFILES["quick"]),
         ):
             execution.run(seed, env, timeout=120)
-        if b"<app-root" not in wait_https(identity, WORKSPACE_ORIGIN + "/"):
-            raise RuntimeError("The HTTPS endpoint did not serve the built Workspace")
-        wait_https(identity, WORKSPACE_ORIGIN + "/v1/session", status=401)
         report_images(execution, compose, env)
         if serve:
             print(f"Workspace: {WORKSPACE_ORIGIN}/local-access (Ctrl-C to tear down).\n"
