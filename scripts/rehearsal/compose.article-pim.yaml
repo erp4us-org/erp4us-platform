@@ -19,7 +19,7 @@ services:
     image: ${COMPOSE_PROJECT_NAME:?}-identity
     build:
       labels:
-        org.opencontainers.image.revision: ${PIM_BACKEND_REVISION:?}
+        org.erp4us.rehearsal.recipe-revision: ${PIM_BACKEND_REVISION:?}
     command:
       - start-dev
       - --import-realm

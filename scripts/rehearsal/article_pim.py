@@ -2,23 +2,25 @@
 """Build and run the real Article PIM owners and static Workspace for local qualification."""
 
 import argparse
+from base64 import b64encode
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import re
-import runpy
 import secrets
+import shutil
 import signal
 import socket
-import ssl
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
-from urllib.error import URLError
-from urllib.request import HTTPSHandler, ProxyHandler, build_opener
+from urllib.parse import urlsplit
 
-from material_allocation import HERE, clean_project, disposable_environment, require_unused_project
+from material_allocation import (
+    HERE, clean_project, disposable_environment, install_browser, require_unused_project,
+)
 from novamotion_v2 import (
     DEVELOPMENT_PROFILES, HTTPS_ISSUER, MANIFEST, WORKSPACE_HTTPS_PORT, WORKSPACE_ORIGIN,
     prepare_https_identity, seed_command,
@@ -72,8 +74,11 @@ def garage_setup(compose, env, key, region):
     garage = [*compose, "exec", "-T", "article-objects", "/garage"]
 
     def cli(*args):
-        result = subprocess.run([*garage, *args], env=env, text=True, timeout=15,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            result = subprocess.run([*garage, *args], env=env, text=True, timeout=15,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError(f"Garage fixture command timed out: {' '.join(args[:2])}") from None
         if result.returncode:
             raise RuntimeError(f"Garage fixture command failed: {' '.join(args[:2])}")
         return result.stdout.strip()
@@ -96,18 +101,20 @@ def garage_setup(compose, env, key, region):
     cli("bucket", "allow", "--read", "--write", BUCKET, "--key", "erp4us-pim")
 
 
-def wait_https(identity, path):
-    context = ssl.create_default_context(cafile=identity / "provider/localhost.crt")
-    opener = build_opener(ProxyHandler({}), HTTPSHandler(context=context))
-    deadline = monotonic() + 60
+def wait_https(identity, url, status=200):
+    endpoint = urlsplit(url)
+    command = ["curl", "--silent", "--noproxy", "*", "--cacert", str(identity / "provider/localhost.crt"),
+               "--resolve", f"{endpoint.hostname}:{endpoint.port}:127.0.0.1",
+               "--max-time", "3", "--write-out", "\n%{http_code}", url]
+    deadline = monotonic() + 90
     while True:
-        try:
-            with opener.open(WORKSPACE_ORIGIN + path, timeout=3) as response:
-                return response.read()
-        except (URLError, TimeoutError):
-            if monotonic() >= deadline:
-                raise RuntimeError(f"Workspace HTTPS did not become ready at {path}") from None
-            sleep(1)
+        probe = subprocess.run(command, capture_output=True, timeout=5)
+        body, _, code = probe.stdout.rpartition(b"\n")
+        if probe.returncode == 0 and code == str(status).encode():
+            return body
+        if monotonic() >= deadline:
+            raise RuntimeError(f"Fixture HTTPS did not return HTTP {status} at {url}")
+        sleep(1)
 
 
 def report_images(execution, compose, env):
@@ -119,10 +126,38 @@ def report_images(execution, compose, env):
         print(f"{service}: {image}", flush=True)
         execution.run(["docker", "image", "inspect", "--format",
                        "{{.Os}}/{{.Architecture}} {{json .RepoDigests}} {{index .Config.Labels "
-                       "\"org.opencontainers.image.revision\"}}", image], env, timeout=15)
+                       "\"org.opencontainers.image.revision\"}} {{index .Config.Labels "
+                       "\"org.erp4us.rehearsal.recipe-revision\"}}", image], env, timeout=15)
 
 
-def rehearse(work, check_config, serve):
+def verify_browser(work, ui, identity, scope, artifacts, execution, compose, env):
+    shutil.copyfile(HERE / "article-pim.ts", ui / "tests/platform-article-pim.spec.ts")
+    shutil.copyfile(HERE / "article-pim.playwright.ts", ui / "playwright.article-pim.ts")
+    install_browser(ui, env)
+    scope_file = work / "article-pim-scope.json"
+    scope_file.write_text(json.dumps(scope))
+    pem = subprocess.check_output(
+        ["openssl", "x509", "-in", identity / "provider/localhost.crt", "-pubkey", "-noout"], timeout=15,
+    )
+    spki = subprocess.check_output(["openssl", "pkey", "-pubin", "-outform", "DER"], input=pem, timeout=15)
+    artifacts.mkdir(parents=True, exist_ok=True)
+    browser_env = env | {
+        "PIM_SCOPE": str(scope_file), "PIM_RECEIPT": str(work / "article-pim-receipt.json"),
+        "PIM_ARTIFACTS": str(artifacts), "PIM_TLS_SPKI": b64encode(sha256(spki).digest()).decode(),
+        "NODE_EXTRA_CA_CERTS": str(identity / "provider/localhost.crt"),
+    }
+
+    def run(phase):
+        subprocess.run(["npm", "run", "test:e2e", "--", "--config", "playwright.article-pim.ts",
+                        "--grep", phase], cwd=ui, env=browser_env, check=True, timeout=180)
+
+    run("@edit")
+    execution.run([*compose, "restart", "master-data", "article-objects"], env, timeout=90)
+    wait_https(identity, WORKSPACE_ORIGIN + "/v1/session", status=401)
+    run("@restart")
+
+
+def rehearse(work, check_config, serve, artifacts):
     backend = checkout(work, "erp4us", BACKEND)
     ui = checkout(work, "erp4us-ui", UI)
     sys.path.insert(0, str(backend / "tests/integration"))
@@ -133,7 +168,7 @@ def rehearse(work, check_config, serve):
     identity = backend / ".erp4us-preview"
     env = disposable_environment(work) | {
         "ERP4US_IDENTITY_DIR": str(identity),
-        "ERP4US_UI_PUBLIC_OIDC_FILE": str(backend / "ui/public/demo-oidc.json"),
+        "ERP4US_UI_PUBLIC_OIDC_FILE": str(work / "demo-oidc.json"),
         "PIM_WORK": str(work), "PIM_UI_SOURCE": str(ui),
         "PIM_BACKEND_REVISION": BACKEND, "PIM_UI_REVISION": UI,
         "PIM_HTTPS_CONFIG": str(HERE / "article-pim-nginx.conf"),
@@ -141,7 +176,10 @@ def rehearse(work, check_config, serve):
     }
     env["ERP4US_UI_RUNTIME_IMAGE"] = f"{env['COMPOSE_PROJECT_NAME']}-workspace"
     execution.run(["sh", "scripts/init-dev.sh"], env, timeout=30)
-    prepare_identity(backend, identity, identity_fixture)
+    scope = prepare_identity(backend, identity, identity_fixture)
+    (work / "demo-oidc.json").write_text(json.dumps({
+        "workspaceOrigin": WORKSPACE_ORIGIN, "issuer": HTTPS_ISSUER, "clientId": "erp4us-workspace",
+    }))
     key = secrets.token_hex(32)
     secret_file = work / "s3-key"
     secret_file.write_text(key + "\n")
@@ -169,14 +207,19 @@ def rehearse(work, check_config, serve):
             probe.bind(("127.0.0.1", port))
             probe.listen(1)
     try:
-        execution.run([*compose, "build", "master-data", "workspace-ui", "preview-identity"],
-                      env, timeout=2400)
+        # Compose's Bake executor can schedule all targets concurrently even
+        # with COMPOSE_PARALLEL_LIMIT. Bound memory by building one at a time.
+        for service in ("workspace-ui", "master-data", "preview-identity"):
+            execution.run([*compose, "build", service], env, timeout=2400)
         execution.run([*compose, "up", "-d", "--no-build", "preview-identity", "article-objects"],
                       env, timeout=180)
         garage_setup(compose, env, key, fixture_s3.REGION)
-        configure = runpy.run_path(str(backend / "scripts/preview-identity.py"))["configure"]
-        configure.__globals__["ISSUER"] = HTTPS_ISSUER
-        configure(identity)
+        jwks = wait_https(identity, HTTPS_ISSUER + "/protocol/openid-connect/certs")
+        if not any(key.get("alg") == "RS256" and key.get("use") == "sig" for key in json.loads(jwks)["keys"]):
+            raise RuntimeError("The disposable Keycloak realm returned no RS256 signing key")
+        jwks_path = identity / "issuer-jwks.json"
+        jwks_path.write_bytes(jwks)
+        jwks_path.chmod(0o644)
         execution.run([*compose, "up", "--no-build", "--wait", "--wait-timeout", "90",
                        "master-data", "workspace-ui", "workspace-https"], env, timeout=180)
         for seed in (
@@ -184,15 +227,17 @@ def rehearse(work, check_config, serve):
             seed_command(compose, *DEVELOPMENT_PROFILES["quick"]),
         ):
             execution.run(seed, env, timeout=120)
-        if b"<app-root" not in wait_https(identity, "/"):
+        if b"<app-root" not in wait_https(identity, WORKSPACE_ORIGIN + "/"):
             raise RuntimeError("The HTTPS endpoint did not serve the built Workspace")
-        wait_https(identity, "/healthz")
+        wait_https(identity, WORKSPACE_ORIGIN + "/v1/session", status=401)
         report_images(execution, compose, env)
         if serve:
             print(f"Workspace: {WORKSPACE_ORIGIN}/local-access (Ctrl-C to tear down).\n"
                   f"Disposable Preview login file: {identity}/credentials.json\n"
                   f"Disposable TLS certificate: {identity}/provider/localhost.crt", flush=True)
             signal.pause()
+        else:
+            verify_browser(work, ui, identity, scope, artifacts or work, execution, compose, env)
     finally:
         clean_project(backend, execution, compose, env)
 
@@ -202,11 +247,13 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check-config", action="store_true", help="validate Compose without building or starting it")
     mode.add_argument("--serve", action="store_true", help="leave the synthetic profile up until interrupted")
+    parser.add_argument("--artifacts", type=Path, help="directory for authenticated screenshots from the browser proof")
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
         with TemporaryDirectory(prefix="erp4us-article-pim-") as directory:
-            rehearse(Path(directory), args.check_config, args.serve)
+            rehearse(Path(directory), args.check_config, args.serve,
+                     args.artifacts.resolve() if args.artifacts else None)
     except KeyboardInterrupt:
         raise SystemExit(130) from None
 
