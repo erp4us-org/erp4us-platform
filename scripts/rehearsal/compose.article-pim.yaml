@@ -1,0 +1,64 @@
+# Development-only overlay for the pinned Backend and Workspace source trees.
+services:
+  master-data:
+    ports: !reset []
+    networks: [default, article-objects]
+    build:
+      labels:
+        org.opencontainers.image.revision: ${PIM_BACKEND_REVISION:?}
+    environment:
+      MASTER_DATA_IMAGE_STORAGE_ENDPOINT: http://article-objects:3900
+      MASTER_DATA_IMAGE_STORAGE_BUCKET: article-images
+      MASTER_DATA_IMAGE_STORAGE_REGION: garage
+      MASTER_DATA_IMAGE_STORAGE_ACCESS_KEY_ID: ${PIM_STORAGE_KEY_ID:?}
+      MASTER_DATA_IMAGE_STORAGE_SECRET_ACCESS_KEY_FILE: /run/erp4us/s3-key
+      MASTER_DATA_IMAGE_MAX_BYTES: "5242880"
+    volumes:
+      - ${PIM_WORK:?}/s3-key:/run/erp4us/s3-key:ro
+  preview-identity:
+    image: ${COMPOSE_PROJECT_NAME:?}-identity
+    build:
+      labels:
+        org.opencontainers.image.revision: ${PIM_BACKEND_REVISION:?}
+    command:
+      - start-dev
+      - --import-realm
+      - --hostname=https://login.novamotion.localhost:9443
+      - --http-enabled=false
+      - --https-certificate-file=/opt/keycloak/preview/localhost.crt
+      - --https-certificate-key-file=/opt/keycloak/preview/localhost.key
+  article-objects:
+    image: ${PIM_GARAGE_IMAGE:?}
+    networks: [article-objects]
+    volumes:
+      - ${PIM_WORK:?}/garage.toml:/etc/garage.toml:ro
+      - article-objects:/tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+  workspace-ui:
+    ports: !reset []
+    build:
+      context: ${PIM_UI_SOURCE:?}
+      labels:
+        org.opencontainers.image.revision: ${PIM_UI_REVISION:?}
+  workspace-https:
+    # Use the same non-root nginx executable as the source Workspace runtime.
+    image: ${ERP4US_UI_RUNTIME_IMAGE:?}
+    pull_policy: never
+    ports: ["127.0.0.1:14201:8443"]
+    read_only: true
+    tmpfs:
+      - /tmp:uid=101,gid=101,mode=0700
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      disable: true
+    volumes:
+      - ${PIM_HTTPS_CONFIG:?}:/etc/nginx/conf.d/default.conf:ro
+      - ${ERP4US_IDENTITY_DIR:?}/provider:/etc/erp4us/tls:ro
+
+networks:
+  article-objects:
+    internal: true
+volumes:
+  article-objects:
