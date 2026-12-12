@@ -914,6 +914,7 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
       const automationOrders = await runHistory({
         orders, bomsPerCompany, sources, endpoints: { manufacturing, sales, procurement: run.procurement },
         request, restart: () => restart(['manufacturing', 'sales', 'procurement']),
+        numbered: Boolean(run.workspaceArtifacts),
       });
       if (run.located && run.workspaceArtifacts) {
         const located = run.located;
