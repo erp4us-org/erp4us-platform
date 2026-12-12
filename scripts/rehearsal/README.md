@@ -493,6 +493,15 @@ the same store. Each phase logs observed counts, reconciled EA totals and
 elapsed time; restart time is separate. Draft and BOM counts come from reads
 by their expected keys because those owner routes have no list endpoint.
 
+The [hosted rich run on `6f7daeb`][rich-history-evidence] observed 500 BOMs
+in five companies and 1,000 confirmed Sales orders with 1,000 lines and 1,000
+manual purchase drafts in Automation. It reconciled 5,000 ordered finished
+EA and 10,000 component EA requested and drafted. Seed took 28.84 s, replay
+19.89 s, owner restart 23.05 s and the unchanged post-restart readback
+10.63 s. The rich run recorded zero issued purchases, production orders and
+stock movements; its manual drafts do not count toward the 2,000-purchase
+target.
+
 ##### Owner boundaries
 
 The v2 business source is `9b29b9c91b46829f8bb5290bfe1bcfa93af58235`.
@@ -523,14 +532,14 @@ exclusive proof project. Its admitted Automation order and warehouse
 fixture are fixed; its owner receipts are not part of the v2 catalog history
 or evidence of scaled multi-company processing.
 
-##### Warehouse adoption after the scoped Automation execution
+##### Warehouse adoption and Inventory journal after scoped Automation execution
 
 ```sh
 python3 -B scripts/rehearsal/automation_receiving.py --check-config --warehouse-history
 python3 -B scripts/rehearsal/automation_receiving.py --qualified-identity --warehouse-history
 ```
 
-This development-only option uses the [Backend #527 merge][warehouse-source]
+This development-only option uses the [Backend #529 merge][warehouse-source]
 with the same qualified Keycloak and Workspace sources as the v1 run. It
 provisions the additional layout indexes through `inventory provision-warehouse`
 and runs the existing broker-backed Automation journey: the confirmed
@@ -538,21 +547,41 @@ and runs the existing broker-backed Automation journey: the confirmed
 2 EA from opening stock and leaves 4 EA uncovered. The plan-backed purchase
 is issued and received in lots of 1 and 3 EA. Manufacturing consumes 6 EA
 and posts 3 EA for the original line; dispatch clears that finished hold.
-The owner fixture checks replay, restart and the journal (one opening, two
-receipts, two production movements and one dispatch). The launcher reports
-observed counts and timing for this single order.
+The owner fixture checks command and message replay. The launcher reports
+observed counts and timing for the single Automation order.
 
-The explicit co-serving boundary is
+Read the saved material plan at
+`GET /v1/inventory/reservations/{order_id}/{line_id}/material-plan` with the
+scoped allocator. Its ID, order and line must match the dispatch callback;
+its warehouse UUID must match the production posting and the admitted
+fixture warehouse. The explicit co-serving boundary is then
 `GET /v1/inventory/warehouses/a295097f-937a-4fcb-99c8-6bf86ca3ad98/stock?sku=NM2-AUT-00001`:
 the Automation proof role returns `404` because [its router omits the
 warehouse API][warehouse-routing]. After the proof restores normal Inventory
 against the same store, the Automation allocator adopts that same warehouse
-as `NM2-AUT-EXECUTION`. The layout, `GENERAL` and both zero pool balances
-survive duplicate creation (`409` with unchanged readback) and restart.
-`GENERAL` has no observed stock. Wrong company and tenant are denied.
-The layout is evidence about the same physical stock, not an input used to
-choose the plan's warehouse. Scaling issued purchases, production orders
-and stock movements beyond this reference needs a general
+as `NM2-AUT-EXECUTION`. Follow the public `stock-movements` cursor and
+reconcile the six recorded postings: one opening, two receipts tied to the
+plan and posted receipt IDs, two production rows tied to the plan and
+production posting, and one dispatch tied to the saved Sales posting.
+Both pool balances reconcile to zero; `GENERAL` has no observed stock.
+Duplicate creation (`409`) and restart leave the layout, journal and stock
+readback unchanged. Wrong company and tenant are denied.
+
+The Automation order consumes and ships all its stock. To demonstrate a
+transfer without inventing inventory, the separate legacy organization uses
+2 EA from its existing `NM-2000/A` free pool. It adopts the legacy warehouse
+as `NM-LEGACY-EXECUTION`, puts stock away into `GENERAL`, transfers it to
+`TRANSFER`, reverses that transfer and returns the stock to the pool. The
+four location postings use UUIDv5 command keys derived from the warehouse
+and `NM-LEGACY-TRANSFER`. The owner journal must preserve endpoints, actor,
+business reference and reversal linkage, with zero warehouse delta. Exact
+replay and a changed-intent conflict must preserve balances; the transfer
+and reversal also replay unchanged after restart. These four legacy
+postings are separate from the six Automation journal entries.
+
+Adoption reads and labels the warehouse selected by the saved plan. Scaling
+issued purchases, production orders and stock movements beyond this
+reference needs a general
 order-to-warehouse admission API in place of the proof's
 [fixed warehouse][warehouse-admission] and [product pin][warehouse-product].
 The two profiles use separate disposable stores. The execution
@@ -561,10 +590,11 @@ upstream driver generates new execution IDs in a fresh store. The warehouse
 adoption keeps the fixed Automation warehouse UUID and stable code.
 This option does not change the default v1 or v2 pins.
 
-[warehouse-source]: https://github.com/erp4us-org/erp4us/pull/527
-[warehouse-routing]: https://github.com/erp4us-org/erp4us/blob/b648e4ecede8bdf3362ca305d1a6e6dc0e1759da/services/inventory/src/query.rs#L226-L233
-[warehouse-admission]: https://github.com/erp4us-org/erp4us/blob/b648e4ecede8bdf3362ca305d1a6e6dc0e1759da/services/inventory/src/preview.rs#L94-L111
-[warehouse-product]: https://github.com/erp4us-org/erp4us/blob/b648e4ecede8bdf3362ca305d1a6e6dc0e1759da/services/inventory/src/preview.rs#L247-L251
+[rich-history-evidence]: https://github.com/erp4us-org/erp4us-platform/actions/runs/48920458580/job/150458126901
+[warehouse-source]: https://github.com/erp4us-org/erp4us/pull/529
+[warehouse-routing]: https://github.com/erp4us-org/erp4us/blob/6278a4a7e58f1a879a009664f3e78fd2c6cc7de8/services/inventory/src/query.rs#L226-L233
+[warehouse-admission]: https://github.com/erp4us-org/erp4us/blob/6278a4a7e58f1a879a009664f3e78fd2c6cc7de8/services/inventory/src/preview.rs#L94-L111
+[warehouse-product]: https://github.com/erp4us-org/erp4us/blob/6278a4a7e58f1a879a009664f3e78fd2c6cc7de8/services/inventory/src/preview.rs#L247-L251
 [scale]: https://github.com/erp4us-org/erp4us-platform/issues/132
 [development-owner]: https://github.com/erp4us-org/erp4us/issues/518
 [development-ui]: https://github.com/erp4us-org/erp4us-ui/issues/234

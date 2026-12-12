@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: runtime-rehearsal-${{ github.event_name }}-${{ github.ref }}
+  group: runtime-rehearsal-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -96,11 +96,10 @@ jobs:
     name: material-allocation (${{ matrix.lane }})
     runs-on: ubuntu-24.04
     timeout-minutes: 65
-    continue-on-error: ${{ matrix.lane == 'warehouse-qualification-204' }}
     strategy:
       fail-fast: false
       matrix:
-        lane: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["v2-catalogs-reference","v1-automation-receiving"]' || github.event.pull_request.number == 204 && '["execution-quotes-search","v2-catalogs-reference","v1-automation-receiving","warehouse-qualification-204"]' || '["execution-quotes-search","v2-catalogs-reference","v1-automation-receiving"]') }}
+        lane: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["v2-catalogs-reference","v1-automation-receiving"]' || '["execution-quotes-search","v2-catalogs-reference","v1-automation-receiving"]') }}
     env:
       COMPOSE_PROJECT_NAME: allocation-${{ matrix.lane }}-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
@@ -136,8 +135,8 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
         run: python3 -B scripts/rehearsal/material_allocation.py --qualified-identity --company-history rich
-      - name: Exercise warehouse adoption after the scoped Automation journey
-        if: (matrix.lane == 'v1-automation-receiving' && github.event_name == 'workflow_dispatch') || matrix.lane == 'warehouse-qualification-204'
+      - name: Verify the Automation journal and legacy transfer after scoped execution
+        if: matrix.lane == 'v1-automation-receiving' && github.event_name == 'workflow_dispatch'
         env:
           TMPDIR: ${{ runner.temp }}
         run: python3 -B scripts/rehearsal/automation_receiving.py --qualified-identity --warehouse-history
