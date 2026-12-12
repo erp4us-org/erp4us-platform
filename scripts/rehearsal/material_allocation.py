@@ -688,11 +688,12 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
     ui = checkout(work, "erp4us-ui", SOURCE_WORKSPACE_UI if workspace_artifacts else novamotion_v2.UI)
     shutil.copyfile(HERE / "company-catalogs.ts", ui / "tests/platform-company-catalogs.spec.ts")
     shutil.copyfile(HERE / "company-history.ts", ui / "tests/platform-company-history.ts")
-    shutil.copyfile(HERE / "manual-draft.playwright.ts", ui / "playwright.manual-draft.ts")
-    shutil.copyfile(HERE / "quote-model-proxy.cjs", ui / "platform-quote-model-proxy.cjs")
-    proxy = ui / "proxy.cjs"
-    with proxy.open("a", encoding="utf-8") as output:
-        output.write("\nmodule.exports = { ...require('./platform-quote-model-proxy.cjs'), ...module.exports };\n")
+    shutil.copyfile(HERE / "source-workspace.ts", ui / "tests/platform-source-workspace.ts")
+    if workspace_artifacts is None:
+        shutil.copyfile(HERE / "manual-draft.playwright.ts", ui / "playwright.manual-draft.ts")
+        shutil.copyfile(HERE / "quote-model-proxy.cjs", ui / "platform-quote-model-proxy.cjs")
+        with (ui / "proxy.cjs").open("a", encoding="utf-8") as output:
+            output.write("\nmodule.exports = { ...require('./platform-quote-model-proxy.cjs'), ...module.exports };\n")
 
     install_browser(ui, env)
     if use_qualified_identity:
@@ -758,7 +759,11 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
                 print("Workspace: http://127.0.0.1:4200/local-access (Ctrl-C to tear down). "
                       f"Disposable Preview login file: {env['ERP4US_IDENTITY_DIR']}/credentials.json",
                       flush=True)
-                subprocess.run(["npm", "start"], cwd=ui, env=env, check=True)
+                try:
+                    subprocess.run(["npm", "start", "--", "--host", "127.0.0.1"],
+                                   cwd=ui, env=env, check=True)
+                except KeyboardInterrupt:
+                    pass
     finally:
         try:
             if workspace_artifacts is None:

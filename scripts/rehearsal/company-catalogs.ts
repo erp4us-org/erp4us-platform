@@ -5,6 +5,7 @@ import { promisify } from 'node:util';
 import { expect, test, type Locator, type Page, type Response } from '@playwright/test';
 import { fillKeycloakLogin, novaMotion } from './support/preview-browser';
 import { historyId, runHistory } from './platform-company-history';
+import { verifySourceWorkspace } from './platform-source-workspace';
 
 const exec = promisify(execFile);
 const origin = process.env.ERP4US_CATALOG_WORKSPACE_ORIGIN ?? 'http://127.0.0.1:4200';
@@ -202,6 +203,8 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
       const digest = createHash('sha256').update(JSON.stringify([rows, directory, unit, roles])).digest('hex');
       observed.push({ company: company.name, articles: rows.length, customers: counts.customer,
                        suppliers: counts.supplier, unit: company.unit, digest,
+                       motors: run.workspaceArtifacts && company.prefix === 'NM2-AUT'
+                         ? rows.filter(row => /\bmotor\b/i.test(row.name)) : [],
                        historyProducts: run.history ? rows.filter((_, index) => index % 4 === 1)
                          .slice(0, run.history[1]) : [],
                        sample: rows[0], referenceProduct: rows[1], last: rows.at(-1)!, directory });
@@ -223,10 +226,9 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
       run.suppliers} suppliers): ${Math.round(performance.now() - started)} ms Compose wall time`);
     expect(await snapshot()).toEqual(initial);
     console.log(`NovaMotion v2 verified: ${JSON.stringify(initial.map(
-      ({ directory, historyProducts, ...summary }) => summary))}`);
+      ({ directory, historyProducts, motors, ...summary }) => summary))}`);
   });
 
-  async function verifyLegacyWorkspace() {
   const input = page.getByRole('textbox', { name: 'What do you want to do?' });
   const submit = page.locator('#workspace-goal-entry form')
     .getByRole('button', { name: 'Continue', exact: true });
@@ -298,7 +300,7 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
     return { body: await response.json(), started };
   }
 
-  await test.step('Search and open owner rows through Workspace in every company', async () => {
+  if (!run.workspaceArtifacts) await test.step('Search and open owner rows through Workspace in every company', async () => {
     const samples = [];
     for (const [index, company] of companies.entries()) {
       const { id, sku, name } = initial[index].last;
@@ -347,7 +349,7 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
     console.log(`Workspace v2 (${run.total} total Articles), submit to rendered result (ms): ${JSON.stringify(samples)}`);
   });
 
-  await test.step('Exercise the bounded prefix and typo search against the real Automation catalog', async () => {
+  if (!run.workspaceArtifacts) await test.step('Exercise the bounded prefix and typo search against the real Automation catalog', async () => {
     const company = companies[0];
     await selectCompany(company);
     for (const text of [company.prefix, 'washdown convyeors']) {
@@ -372,7 +374,7 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
     await expect(notice).toContainText('Access changed. Search again in the current organization.');
   });
 
-  await test.step('Deny a foreign tenant and an ungranted organization at Registry and Master Data', async () => {
+  if (!run.workspaceArtifacts) await test.step('Deny a foreign tenant and an ungranted organization at Registry and Master Data', async () => {
     const { id, sku } = initial[0].sample;
     for (const access of [
       { ...headers(companies[0]), 'x-erp4us-tenant': 'a260610d-ebcf-4bb7-b871-9d221ace30a8' },
@@ -391,7 +393,7 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
     }
   });
 
-  if (run.development) {
+  if (run.development && !run.workspaceArtifacts) {
     await test.step('Find bilingual motor descriptions in the development catalog', async () => {
       for (const prefix of ['NM2-AUT', 'NM2-USA']) {
         const company = companies.find(candidate => candidate.prefix === prefix)!;
@@ -414,7 +416,7 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
     });
   }
 
-  await test.step('Browse and search partners and reopen stable scoped partner links', async () => {
+  if (!run.workspaceArtifacts) await test.step('Browse and search partners and reopen stable scoped partner links', async () => {
     const pageSize = 25;
     const searchTarget = (rows: Partner[]) => rows[Math.min(pageSize, rows.length - 1)];
     const roleSelect = page.getByLabel('Role', { exact: true });
@@ -621,9 +623,6 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
     await returnToFirstPage(company, role, rows, () => selectCompany(company));
     console.log(`NovaMotion v2 partner search, submit to rendered result (ms): ${JSON.stringify(samples)}`);
   });
-  }
-
-  if (!run.workspaceArtifacts) await verifyLegacyWorkspace();
 
   async function readQuoteSamples() {
     const goods = companies.filter(company => company.catalog === 'goods');
@@ -871,6 +870,21 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
           }
         },
       });
+    }
+  }
+
+  if (run.workspaceArtifacts) {
+    const [company, neighbor] = companies;
+    const context = await browser.newContext({ baseURL: origin, ignoreHTTPSErrors: true });
+    try {
+      const workspace = await context.newPage();
+      const authorization = await signIn(workspace);
+      await verifySourceWorkspace(workspace, {
+        bearer: authorization, tenant, company, neighbor,
+        motors: initial[0].motors, partners: initial[0].directory, artifacts: run.workspaceArtifacts,
+      });
+    } finally {
+      await context.close();
     }
   }
 
