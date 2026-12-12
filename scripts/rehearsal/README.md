@@ -437,6 +437,88 @@ does not reserve stock, persist a material plan or establish event delivery.
 The existing v1 reference still exercises downstream stages in the legacy
 scope. The v2 rehearsal does not activate the internal exact path.
 
+#### Optional linked histories (#202)
+
+Run on the same disposable local daemon and isolated Compose project as the
+catalog rehearsal. The launcher tears down the project and volumes on exit.
+Start with the small profile before trying the rich profile:
+
+```sh
+python3 -B scripts/rehearsal/material_allocation.py --qualified-identity --company-history
+python3 -B scripts/rehearsal/material_allocation.py --qualified-identity --company-history rich
+```
+
+`--company-history` adds the Automation reference and defaults to the quick
+catalog: 2 confirmed Sales orders and 2 single-line purchase **drafts** in
+Automation, and 5 authored BOMs (one in each goods company). The rich history
+uses the rich catalog: 1,000 confirmed Sales orders, 1,000 manual drafts and
+500 BOMs (100 per goods company). The Service company keeps its catalog but
+has no BOM history. `--company-profile rich --company-history quick` combines
+the large catalog with the small workflow in the existing v2 CI lane.
+`--check-config --company-history [rich]` renders Compose without starting it.
+The catalog-only and original `--company-reference` commands remain available.
+
+The browser signs in with the disposable Preview realm and uses that bearer
+with explicit tenant and organization selectors for owner HTTP requests:
+
+1. Read the scoped catalog, supplier directory and configured-unit quote
+   sample. Use the first component SKU (`…-00001`) and every fourth output
+   starting at `…-00002`, so each output is a series from the same Article
+   family. Author and read revision `A`; preview one output unit to reconcile
+   each stored BOM to 2 EA of the scoped component.
+2. In Automation, save and confirm orders for the one priced product. Cycle
+   through the seeded EUR customers and quantities 3–7 EA, checking the line,
+   EUR 1,290.00 unit price, totals and unique confirmation events. Preview the
+   confirmed line to calculate its exact gross requirement (6–14 component EA).
+3. Use that result to save a **non-binding** Procurement manual draft in
+   Automation. The order and line IDs and BOM pin are included in its
+   description; the owner snapshots the scoped supplier already verified by
+   the quote sample. The draft does not copy quote prices or imply that stock
+   was checked. Read the draft by ID and reconcile its quantity and unit.
+4. Replay the same commands and compare receipts; try a changed draft command
+   with the same ID and require a conflict. With authorized read access in
+   Timber, verify that Automation IDs are absent, and verify an unauthorized
+   tenant selector is denied. Restart the three owners and read the same BOMs,
+   Sales orders and drafts; preview the same quantities again. Sales pagination
+   must contain exactly the expected confirmed orders.
+
+Order, confirmation, purchase-draft and draft-command UUIDs are derived from
+the company UUID and `novamotion-history-v1:<kind>:<ordinal>` (UUIDv5).
+Owner-generated line/event IDs and times are checked for retention within
+the same store. Each phase logs observed counts, reconciled EA totals and
+elapsed time; restart time is separate. Draft and BOM counts come from reads
+by their expected keys because those owner routes have no list endpoint.
+
+##### Owner boundaries
+
+The v2 business source is `9b29b9c91b46829f8bb5290bfe1bcfa93af58235`.
+Manufacturing can author and read scoped BOM revisions and calculate gross
+requirements from company Articles. Sales can persist and confirm single-line
+orders, but its [customer snapshot][history-sales] requires EUR, and Manufacturing's
+only [v2 priced-product seed][history-price] is restricted to Automation's `NM2-AUT-00002/A`. An
+authored BOM in a second company does not make that product orderable.
+
+The configured-unit quote samples bind a real supplier to the component
+Article. A Procurement manual draft can preserve a supplier and requested
+quantity, but its owner has no Sales, BOM or plan foreign key and no path
+into [planned purchase issuance][history-purchasing]. A manually requested gross quantity is not
+an Inventory shortage. The [pinned Inventory gate][v2-inventory-scope] still
+prevents the v2 catalog project from handing a confirmed order to a saved
+stock plan. Scaling that path needs an Inventory owner contract for scoped
+warehouse and plan admission, followed by Procurement issuance against the
+saved shortage and receipt, then Manufacturing release/completion and
+Inventory posting against the same plan. See [Inventory #24][history-inventory]
+and [Procurement #23][history-purchasing]. No v2 purchase issue, receipt,
+production run or stock movement follows from the manual drafts.
+
+For the narrower downstream reference, run
+[`automation_receiving.py --qualified-identity`](#scoped-automation-receiving-production-and-dispatch-over-v1-with-real-oidc).
+It exercises actual plan, purchase, receipt, manufacturing and dispatch
+owners on `15d8f1a6f2807fc3da84693fff93729c76da95ec` in a separate,
+exclusive proof project. Its admitted Automation order and warehouse
+fixture are fixed; its owner receipts are not part of the v2 catalog history
+or evidence of scaled multi-company processing.
+
 [scale]: https://github.com/erp4us-org/erp4us-platform/issues/132
 [development-owner]: https://github.com/erp4us-org/erp4us/issues/518
 [development-ui]: https://github.com/erp4us-org/erp4us-ui/issues/234
@@ -453,6 +535,10 @@ scope. The v2 rehearsal does not activate the internal exact path.
 [scope-label]: https://github.com/erp4us-org/erp4us-ui/blob/3ab59827e028290dc971cafc67523889e771ad36/src/article-api.ts#L250-L255
 [v2-backend-ci]: https://github.com/erp4us-org/erp4us/actions/runs/48431454105
 [v2-inventory-scope]: https://github.com/erp4us-org/erp4us/blob/9b29b9c91b46829f8bb5290bfe1bcfa93af58235/services/inventory/src/preview.rs#L48-L82
+[history-sales]: https://github.com/erp4us-org/erp4us/blob/9b29b9c91b46829f8bb5290bfe1bcfa93af58235/services/sales/src/domain.rs#L115-L129
+[history-price]: https://github.com/erp4us-org/erp4us/blob/9b29b9c91b46829f8bb5290bfe1bcfa93af58235/services/manufacturing/src/priced_product_seed.rs
+[history-inventory]: https://github.com/erp4us-org/erp4us/issues/24
+[history-purchasing]: https://github.com/erp4us-org/erp4us/issues/23
 [v2-ui]: https://github.com/erp4us-org/erp4us-ui/pull/176
 [manual-bookmark]: https://github.com/erp4us-org/erp4us-platform/issues/148
 [partner-ui-ci]: https://github.com/erp4us-org/erp4us-ui/actions/runs/48439597914

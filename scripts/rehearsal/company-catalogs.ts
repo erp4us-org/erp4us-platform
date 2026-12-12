@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { promisify } from 'node:util';
 import { expect, test, type Locator, type Page, type Response } from '@playwright/test';
 import { fillKeycloakLogin, novaMotion } from './support/preview-browser';
+import { historyId, runHistory } from './platform-company-history';
 
 const exec = promisify(execFile);
 const origin = process.env.ERP4US_CATALOG_WORKSPACE_ORIGIN ?? 'http://127.0.0.1:4200';
@@ -39,6 +40,7 @@ type Run = {
   development: boolean;
   procurement: string; quoteSamples: Record<string, string>;
   reference: { prefix: string; manufacturing: string; sales: string } | null;
+  history: [orders: number, bomsPerCompany: number] | null;
 };
 
 test.use({ ignoreHTTPSErrors: true }); // The disposable Preview certificate only.
@@ -95,16 +97,17 @@ async function callOwner(page: Page, path: string, access: Record<string, string
   }
 }
 
-test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ page }) => {
+test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ page, browser }) => {
   test.setTimeout(900_000);
   const raw = process.env.ERP4US_COMPANY_CATALOGS;
   if (!raw) throw new Error('Missing isolated catalog rehearsal configuration');
   const run: Run = JSON.parse(raw);
+  if (run.history && run.history[0] > 2) test.setTimeout(1_740_000);
   const { companies, tenant }: { companies: Company[]; tenant: string } =
     JSON.parse(readFileSync(run.manifest, 'utf8'));
   const [docker, ...compose] = run.compose;
   let bearer = await signIn(page);
-  const headers = (company: Company) => ({
+  const headers = (company: Pick<Company, 'organization'>) => ({
     authorization: bearer,
     'x-erp4us-tenant': tenant,
     'x-erp4us-organization': company.organization,
@@ -198,7 +201,9 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
       const digest = createHash('sha256').update(JSON.stringify([rows, directory, unit, roles])).digest('hex');
       observed.push({ company: company.name, articles: rows.length, customers: counts.customer,
                        suppliers: counts.supplier, unit: company.unit, digest,
-                      sample: rows[0], referenceProduct: rows[1], last: rows.at(-1)!, directory });
+                       historyProducts: run.history ? rows.filter((_, index) => index % 4 === 1)
+                         .slice(0, run.history[1]) : [],
+                       sample: rows[0], referenceProduct: rows[1], last: rows.at(-1)!, directory });
     }
     expect(ids.size).toBe(run.total + run.customers + run.suppliers + companies.length);
     return observed;
@@ -216,7 +221,8 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
     console.log(`NovaMotion v2 catalog replay (${run.total} Articles, ${run.customers} customers, ${
       run.suppliers} suppliers): ${Math.round(performance.now() - started)} ms Compose wall time`);
     expect(await snapshot()).toEqual(initial);
-    console.log(`NovaMotion v2 verified: ${JSON.stringify(initial.map(({ directory, ...summary }) => summary))}`);
+    console.log(`NovaMotion v2 verified: ${JSON.stringify(initial.map(
+      ({ directory, historyProducts, ...summary }) => summary))}`);
   });
 
   const input = page.getByRole('textbox', { name: 'What do you want to do?' });
@@ -668,7 +674,7 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
     await test.step('Author the Automation BOM and verify the priced Sales order lifecycle', async () => {
       const index = companies.findIndex(company => company.prefix === prefix);
       const company = companies[index];
-      const other = companies.find(company => company.prefix === 'NM2-TIM');
+      const other = companies.find(company => company.prefix === (run.history ? 'NM2-SVC' : 'NM2-TIM'));
       const catalog = initial[index];
       const product = catalog?.referenceProduct;
       const component = catalog?.sample; // Also used by the verified Procurement quote sample.
@@ -726,7 +732,8 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
       // The authored BOM supplies requirements but never adds a priced Sales product.
       expect(await read(`${manufacturing}/v1/manufacturing/products`, company)).toEqual([]);
       const orders = `${sales}/v1/sales/orders`;
-      const draft = { id: randomUUID(), customer_id: customer.id, sku: product.sku,
+      const draft = { id: run.history ? historyId(company.organization, 'order', 1) : randomUUID(),
+                      customer_id: customer.id, sku: product.sku,
                       product_revision: revision, pieces: '3' };
       expect((await call(orders, foreign, draft)).status()).toBe(403);
       expect((await call(orders, access, draft)).status()).toBe(422);
@@ -777,7 +784,10 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
       expect(await read(orderDetail, company)).toEqual(saved);
 
       const confirmationPath = `${orderDetail}/confirmation`;
-      const confirmation = { command_id: randomUUID(), expected_revision: 1 };
+      const confirmation = {
+        command_id: run.history ? historyId(company.organization, 'confirmation', 1) : randomUUID(),
+        expected_revision: 1,
+      };
       expect((await call(confirmationPath, foreign, confirmation)).status()).toBe(403);
       const accepted = await call(confirmationPath, access, confirmation);
       expect(accepted.status(), 'Sales confirmation of the Automation draft').toBe(200);
@@ -808,6 +818,55 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
         + `Manufacturing previews 6 EA of ${component.sku}. First downstream gap: the pinned Inventory `
         + 'execution proof only accepts the legacy warehouse scope; no Automation reservation or saved material plan.');
     });
+
+    if (run.history) {
+      const [orders, bomsPerCompany] = run.history;
+      let refreshAfter = 0;
+      const sources = companies.flatMap((company, index) => {
+        if (company.catalog !== 'goods') return [];
+        return [{
+          ...company, component: initial[index].sample, outputs: initial[index].historyProducts,
+          customers: initial[index].directory.filter(partner =>
+            partner.roles.includes('customer') && partner.profile?.currency === 'EUR'),
+          supplier: initial[index].directory.find(partner => partner.code === `${company.prefix}-SUPPLIER`)!,
+        }];
+      });
+      await runHistory({
+        orders, bomsPerCompany, sources, endpoints: { manufacturing, sales, procurement: run.procurement },
+        async request<T>(path: string, scope: Pick<Company, 'organization'>, statuses: number[],
+                         data?: object, wrongTenant = false) {
+          if (performance.now() > refreshAfter) {
+            const session = await browser.newContext({ baseURL: origin, ignoreHTTPSErrors: true });
+            try {
+              bearer = await signIn(await session.newPage());
+              // Stay well within the pinned Preview realm's 15-minute bearer lifetime.
+              refreshAfter = performance.now() + 10 * 60_000;
+            } finally {
+              await session.close();
+            }
+          }
+          const access = headers(scope);
+          if (wrongTenant) access['x-erp4us-tenant'] = historyId(tenant, 'foreign-tenant', 1);
+          const response = await call(path, access, data);
+          try {
+            expect(statuses, path.split('?')[0]).toContain(response.status());
+            return response.ok() ? await response.json() as T : undefined as T;
+          } finally {
+            await response.dispose();
+          }
+        },
+        async restart() {
+          const owners = ['manufacturing', 'sales', 'procurement'];
+          const options = { cwd: run.backend, timeout: 120_000 };
+          try {
+            await exec(docker, [...compose, 'restart', ...owners], options);
+            await exec(docker, [...compose, 'up', '--no-build', '--wait', '--wait-timeout', '90', ...owners], options);
+          } catch {
+            throw new Error('Restart or readiness failed for the disposable history owners');
+          }
+        },
+      });
+    }
   }
 
   const options = { cwd: run.backend, timeout: 15_000 };

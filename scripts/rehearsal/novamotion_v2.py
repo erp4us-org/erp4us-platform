@@ -27,12 +27,19 @@ DEVELOPMENT_PROFILES = {
     "quick": (48, 24, 24),
     "rich": (10_000, 300, 150),
 }
+HISTORY_PROFILES = {
+    # Confirmed Sales orders (Automation only), authored BOMs per goods company.
+    "quick": (2, 1),
+    "rich": (1000, 100),
+}
 QUOTES_PER_COMPANY = 4
 REFERENCE_COMPANY = "NM2-AUT"
 MANUAL_DRAFT_COMPANY = "NM2-TRD"
-REFERENCE_PERMISSIONS = [
+BOM_PERMISSIONS = [
     "manufacturing.bom-revision.create",
     "manufacturing.plan.read",
+]
+REFERENCE_PERMISSIONS = BOM_PERMISSIONS + [
     "sales.order.draft.create",
     "sales.order.read",
     "sales.order.confirm",
@@ -133,7 +140,8 @@ def prepare_https_identity(backend, identity):
         os.umask(previous_umask)
 
 
-def prepare_memberships(backend, identity, issuer, company_reference=False, manual_draft=False):
+def prepare_memberships(backend, identity, issuer, company_reference=False, manual_draft=False,
+                        company_history=False):
     manifest_path = backend / MANIFEST
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     policy_path = identity / "identity-policy.json"
@@ -162,6 +170,13 @@ def prepare_memberships(backend, identity, issuer, company_reference=False, manu
             ) + (
                 REFERENCE_PERMISSIONS
                 if company_reference and company["prefix"] == REFERENCE_COMPANY else []
+            ) + (
+                ["procurement.manual-draft.read", "procurement.manual-draft.write"]
+                if company_history and company["prefix"] == REFERENCE_COMPANY else []
+            ) + (
+                BOM_PERMISSIONS + ["sales.order.read", "procurement.manual-draft.read"]
+                if company_history and company["catalog"] == "goods"
+                and company["prefix"] != REFERENCE_COMPANY else []
             ),
         }
         for company in companies
