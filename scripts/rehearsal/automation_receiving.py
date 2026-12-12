@@ -21,8 +21,8 @@ from source_checkout import checkout
 
 # Reviewed merge of erp4us #461.
 BACKEND = "15d8f1a6f2807fc3da84693fff93729c76da95ec"
-# Development-only owner combination, from merged erp4us #527.
-WAREHOUSE_BACKEND = "b648e4ecede8bdf3362ca305d1a6e6dc0e1759da"
+# Development-only owner combination, from merged erp4us #529.
+WAREHOUSE_BACKEND = "6278a4a7e58f1a879a009664f3e78fd2c6cc7de8"
 # Reviewed merge of erp4us-ui #197; covers both receipt and saved dispatch.
 WORKSPACE_UI = "4402f4703e3ef4d61cddd5aa49635e28ed3b5878"
 HERE = Path(__file__).resolve().parent
@@ -219,7 +219,7 @@ def main():
     mode.add_argument("--qualified-identity", action="store_true",
                       help="run the live rehearsal with the qualified Keycloak digest")
     parser.add_argument("--warehouse-history", action="store_true",
-                        help="exercise #527 warehouse adoption after the scoped Automation journey")
+                        help="exercise warehouse adoption, journal and transfers after scoped execution")
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     with TemporaryDirectory(prefix="erp4us-automation-receiving-") as directory:
