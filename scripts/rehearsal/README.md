@@ -581,8 +581,8 @@ postings are separate from the six Automation journal entries.
 
 Adoption reads and labels the warehouse selected by the saved plan. Scaling
 issued purchases, production orders and stock movements beyond this
-reference needs a general
-order-to-warehouse admission API in place of the proof's
+reference needs settlement and receipt routing for the general located
+admissions described below. The legacy execution proof still uses its
 [fixed warehouse][warehouse-admission] and [product pin][warehouse-product].
 The two profiles use separate disposable stores. The execution
 proof replays its saved order and command IDs in the same store; the
@@ -595,7 +595,7 @@ This option does not change the default v1 or v2 pins.
 Use the existing material-allocation launcher to bootstrap a disposable stack,
 sign in through real Preview Keycloak, and verify the rich history and browser
 journey. This opt-in uses Backend
-[`a3a42bb3d672fad46011e527a50b197c449217df`][source-workspace-backend] and UI
+[`9706b6a908406eb625e684ba43706588baa69ed7`][source-workspace-backend] and UI
 [`746a3a8e0d1390672ebda4e876ab35102e7f3052`][source-workspace-ui].
 
 ```sh
@@ -607,7 +607,7 @@ Run on an isolated local Docker daemon with Node and Chromium system
 dependencies available. The launcher uses the current `COMPOSE_PROJECT_NAME`
 when supplied, refuses an existing project, and requires the Workspace
 (`4200`), Keycloak (`9443`) and owner loopback ports (`18180`, `18190`,
-`18192`, `18194`) to be free. It uses `$TMPDIR` for source checkouts and npm
+`18192`, `18193`, `18194`) to be free. It uses `$TMPDIR` for source checkouts and npm
 and Chromium downloads. For Compose-only validation, substitute
 `--check-config` for `--qualified-identity`. For interactive use, append
 `--serve`: after readback the launcher starts the source Workspace at
@@ -615,8 +615,10 @@ and Chromium downloads. For Compose-only validation, substitute
 Preview login file. Use the `production` account from that fixture. Ctrl-C
 stops the local session and removes the project volumes.
 
-The command runs the same rich history assertions (six catalogs, five BOM
-scopes, Automation orders and manual drafts, replay and restart readback).
+The command runs the same rich history assertions (six v2 catalogs, five BOM
+scopes, 1,000 Automation orders and 1,000 manual drafts, replay and restart
+readback). It also adds the legacy NovaMotion scope for the located admission
+journey below.
 In a fresh browser session it compares every `motor` result page against
 the seeded Automation catalog, opens the last result, renames that Article
 and verifies the saved revision through Master Data readback. The Article
@@ -635,14 +637,49 @@ IDs. The journey checks that contract, prints the fixture company names
 beside their verified scope labels and selects by scope. Selecting directly
 by company name needs name fields on the Backend's verified session grants.
 
-This source stack has no Inventory execution workers. The saved Procurement
-records are manual drafts; scaled issued purchases, production orders and
-physical stock history still depend on [Backend #532][general-admission].
-Use the separate warehouse rehearsal above for the single posted execution
-and journal readback.
+**Located admission and stock.** The source-only Compose model runs standard
+Inventory `serve` with the pinned `sales:8092` peer for [Backend #533][located-admission].
+It leaves the automatic Inventory worker and Sales relay stopped, so this
+command owns each line's admission before any legacy reservation can win.
+The owner's scoped fixture commands seed the opening stock. The legacy
+seed uses the receiving-capable Inventory build for physical balances; the
+receiving routes are disabled. The rehearsal adopts both owner warehouse
+IDs by stable codes under the real OIDC actor and creates two picking bins
+in the stocked legacy warehouse. No balance is written directly.
 
-[source-workspace-backend]: https://github.com/erp4us-org/erp4us/blob/a3a42bb3d672fad46011e527a50b197c449217df/services/master-data/src/session.rs
+- **Automation:** `PUT /v1/inventory/order-admissions/{order_id}/{line_id}` with
+  the owner warehouse ID and both reviewed revisions admits two distinct
+  confirmed `NM2-AUT-00002/A` lines from the rich history. All 7 EA are
+  shortage; the 2 EA of opening component stock are for a different SKU.
+- **Legacy NovaMotion:** two additional confirmed `NM-2000/A` orders request
+  4 EA each. The two bin placements move 5 of the 6 opening EA into bins.
+  The first order holds 2 EA in each bin; the second holds the remaining
+  1 EA in bin B and reports 3 EA short. The warehouse retains 6 physical EA,
+  5 held EA, and 1 free EA in the unlocated pool.
+
+The test checks `201` on each first admission and `200` with the same
+receipt on exact replay. Scoped reads, stale revisions, wrong-company and
+foreign-tenant denials, stock, and the original journal are checked before
+and after restart. The run log reports observed admission, quantity and
+journal counts and elapsed time for seeding, exact replay and restart.
+Opening journal entries and bin placements are distinct from order
+commitments, which do not post physical movements.
+
+**Settlement gap:** `GET /v1/inventory/reservations/{order_id}/{line_id}/material-plan`
+returns `404` for the newly located Automation line. The supported read is
+`GET /v1/inventory/order-admissions/{order_id}/{line_id}`, which returns the
+original commitments and shortage. [Backend #534][located-settlement] owns
+settling those specific commitments and the owner routing for actual receipt
+and dispatch postings; individual bin-reservation settlement does not apply.
+The source Workspace still records only manual purchase drafts and issues
+no purchases, releases no production, and dispatches no shipments. Use the
+separate warehouse rehearsal above for the single posted execution and
+journal readback against its own fixture.
+
+[source-workspace-backend]: https://github.com/erp4us-org/erp4us/blob/9706b6a908406eb625e684ba43706588baa69ed7/services/master-data/src/session.rs
 [source-workspace-ui]: https://github.com/erp4us-org/erp4us-ui/blob/746a3a8e0d1390672ebda4e876ab35102e7f3052/src/article-api.ts
+[located-admission]: https://github.com/erp4us-org/erp4us/pull/533
+[located-settlement]: https://github.com/erp4us-org/erp4us/issues/534
 [general-admission]: https://github.com/erp4us-org/erp4us/issues/532
 [rich-history-evidence]: https://github.com/erp4us-org/erp4us-platform/actions/runs/48920458580/job/150458126901
 [warehouse-source]: https://github.com/erp4us-org/erp4us/pull/529

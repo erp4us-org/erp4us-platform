@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { promisify } from 'node:util';
 import { expect, test, type Locator, type Page, type Response } from '@playwright/test';
 import { fillKeycloakLogin, novaMotion } from './support/preview-browser';
-import { historyId, runHistory } from './platform-company-history';
+import { historyId, runHistory, type OwnerRequest } from './platform-company-history';
 import { runLocatedHistory, type LocatedConfig } from './platform-located-history';
 import { verifySourceWorkspace } from './platform-source-workspace';
 
@@ -839,36 +839,39 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
           supplier: initial[index].directory.find(partner => partner.code === `${company.prefix}-SUPPLIER`)!,
         }];
       });
-      async function request<T>(path: string, scope: Pick<Company, 'organization'>, statuses: number[],
-                                data?: object, wrongTenant = false, method?: 'PUT') {
-          if (performance.now() > refreshAfter) {
-            const session = await browser.newContext({ baseURL: origin, ignoreHTTPSErrors: true });
-            try {
-              bearer = await signIn(await session.newPage());
-              // Stay well within the pinned Preview realm's 15-minute bearer lifetime.
-              refreshAfter = performance.now() + 10 * 60_000;
-            } finally {
-              await session.close();
-            }
-          }
-          const access = headers(scope);
-          if (wrongTenant) access['x-erp4us-tenant'] = historyId(tenant, 'foreign-tenant', 1);
-          const response = await callOwner(page, path, access, data, method);
+      const request: OwnerRequest = async <T>(
+        path: string, scope: Pick<Company, 'organization'>, statuses: number[], data?: object,
+        { wrongTenant = false, method } = {},
+      ): Promise<T> => {
+        if (performance.now() > refreshAfter) {
+          const session = await browser.newContext({ baseURL: origin, ignoreHTTPSErrors: true });
           try {
-            expect(statuses, path.split('?')[0]).toContain(response.status());
-            return response.ok() ? await response.json() as T : undefined as T;
+            bearer = await signIn(await session.newPage());
+            // Stay well within the pinned Preview realm's 15-minute bearer lifetime.
+            refreshAfter = performance.now() + 10 * 60_000;
           } finally {
-            await response.dispose();
+            await session.close();
           }
-      }
+        }
+        const access = headers(scope);
+        if (wrongTenant) access['x-erp4us-tenant'] = historyId(tenant, 'foreign-tenant', 1);
+        const verb = method ?? (data ? 'POST' : 'GET');
+        const response = await callOwner(page, path, access, data, verb);
+        try {
+          expect(statuses, `${verb} ${path.split('?')[0]}`).toContain(response.status());
+          return response.ok() ? await response.json() as T : undefined as T;
+        } finally {
+          await response.dispose();
+        }
+      };
       async function restart(owners: string[]) {
-          const options = { cwd: run.backend, timeout: 120_000 };
-          try {
-            await exec(docker, [...compose, 'restart', ...owners], options);
-            await exec(docker, [...compose, 'up', '--no-build', '--wait', '--wait-timeout', '90', ...owners], options);
-          } catch {
-            throw new Error('Restart or readiness failed for the disposable history owners');
-          }
+        const options = { cwd: run.backend, timeout: 120_000 };
+        try {
+          await exec(docker, [...compose, 'restart', ...owners], options);
+          await exec(docker, [...compose, 'up', '--no-build', '--wait', '--wait-timeout', '90', ...owners], options);
+        } catch {
+          throw new Error('Restart or readiness failed for the disposable history owners');
+        }
       }
       const automationOrders = await runHistory({
         orders, bomsPerCompany, sources, endpoints: { manufacturing, sales, procurement: run.procurement },

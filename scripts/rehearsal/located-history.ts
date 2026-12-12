@@ -43,7 +43,7 @@ export async function runLocatedHistory(config: LocatedConfig, {
   );
   const [customer] = partners.items;
   expect(customer.code).toBe('CUS-ATLAS');
-  const legacyOrders = [];
+  const legacyOrders: Order[] = [];
   for (const ordinal of [1, 2]) {
     const id = historyId(legacy.organization, 'located-order', ordinal);
     const draft = { id, customer_id: customer.id, sku: legacySku, product_revision: revision, pieces: '4' };
@@ -122,19 +122,20 @@ export async function runLocatedHistory(config: LocatedConfig, {
     };
   });
   const target = checks[0];
-  await request(target.path, automation, [409], { ...target.command, expected_order_revision: 1 }, false, 'PUT');
-  await request(target.path, neighbor, [403], target.command, false, 'PUT');
-  await request(target.path, automation, [403], target.command, true, 'PUT');
+  const put = { method: 'PUT' } as const;
+  await request(target.path, automation, [409], { ...target.command, expected_order_revision: 1 }, put);
+  await request(target.path, neighbor, [403], target.command, put);
+  await request(target.path, automation, [403], target.command, { ...put, wrongTenant: true });
   await request(stocked.path, automation, [404]);
   for (const check of checks) {
     await request(check.path, check.scope, [404]);
-    expect(await request(check.path, check.scope, [201], check.command, false, 'PUT')).toEqual(check.expected);
+    expect(await request(check.path, check.scope, [201], check.command, put)).toEqual(check.expected);
   }
   await request(target.path, legacy, [404]);
   await request(target.path, neighbor, [404]);
   await request(target.path, automation, [409], {
     ...target.command, expected_warehouse_revision: 2,
-  }, false, 'PUT');
+  }, put);
   // Located admissions are deliberately absent from the legacy plan contract.
   await request(`${inventory}/reservations/${target.key}/material-plan`, automation, [404]);
 
@@ -164,7 +165,7 @@ export async function runLocatedHistory(config: LocatedConfig, {
       expect(await request(placement, legacy, [200], command)).toEqual({ movement_id: command.movement_id });
     }
     for (const check of checks) {
-      expect(await request(check.path, check.scope, [200], check.command, false, 'PUT')).toEqual(check.expected);
+      expect(await request(check.path, check.scope, [200], check.command, put)).toEqual(check.expected);
     }
   }
 

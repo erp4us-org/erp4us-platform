@@ -18,7 +18,7 @@ export type Order = {
   confirmation_event_id: string;
 };
 export type OwnerRequest = <T>(path: string, company: { organization: string }, statuses: number[],
-  data?: object, wrongTenant?: boolean, method?: 'PUT') => Promise<T>;
+  data?: object, options?: { wrongTenant?: boolean; method?: 'PUT' }) => Promise<T>;
 type Requirement = { sku: string; name: string; pieces: string; unit: string };
 type ManualDraft = { draft_id: string; line: { quantity: string } };
 type Reads = { boms: unknown[]; requirements: unknown[]; orders: Order[]; drafts: ManualDraft[] };
@@ -182,7 +182,7 @@ export async function runHistory({ orders, bomsPerCompany, sources, endpoints, r
         await request(draftDetail, neighbor, [404]);
         await request(`${bomPath}/${output.sku}/${revision}`, neighbor, [404]);
         if (mode === 'replay') await request(draftDetail, neighbor, [403], purchase);
-        await request(orderDetail, automation, [403], undefined, true);
+        await request(orderDetail, automation, [403], undefined, { wrongTenant: true });
       }
     }
 
