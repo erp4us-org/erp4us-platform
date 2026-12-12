@@ -20,6 +20,8 @@ from urllib.request import (
     HTTPCookieProcessor, HTTPRedirectHandler, HTTPSHandler, ProxyHandler, build_opener,
 )
 
+import warehouse_history
+
 
 ORIGIN = "https://127.0.0.1:9443"
 ISSUER = ORIGIN + "/realms/erp4us-preview"
@@ -44,12 +46,16 @@ SUBJECTS = (
 )
 
 
-def prepare(seed_identity, identity, *, realm="erp4us-preview", issuer=ISSUER, subjects=SUBJECTS):
+def prepare(seed_identity, identity, *, realm="erp4us-preview", issuer=ISSUER, subjects=SUBJECTS,
+            warehouse=False):
     seed = json.loads((seed_identity / "identity-policy.json").read_text())
     policy_path = identity / "identity-policy.json"
     policy = json.loads(policy_path.read_text())
     if policy["issuer"] != issuer or policy["audience"] != seed["audience"]:
         raise RuntimeError("The Automation realm must use its loopback issuer and owner audience")
+    if warehouse:
+        [grant] = seed["principals"][warehouse_history.STEWARD]["grants"]
+        grant["permissions"].extend(warehouse_history.PERMISSIONS)
 
     realm_path = identity / "realm" / f"{realm}-realm.json"
     realm = json.loads(realm_path.read_text())
@@ -196,7 +202,7 @@ def workspace_reader(ui):
     return verify
 
 
-def rehearse(identity, verify_receipt, evidence):
+def rehearse(identity, verify_receipt, evidence, *, warehouse=False):
     # Only this pinned fixture's token provider changes. The owner calls,
     # persistence assertions and broker recovery checks stay in Backend.
     sys.path.insert(0, str(Path.cwd() / "tests/integration"))
@@ -223,6 +229,14 @@ def rehearse(identity, verify_receipt, evidence):
 
     verify_dispatch = fixture.verify_dispatch
     dispatches = []
+    started = monotonic()
+    receipts = []
+    completed = []
+
+    def receipt(selection, observation):
+        verify_receipt(selection, observation)
+        if warehouse:
+            receipts.append((selection, observation))
 
     def dispatch(plan, production, scope, timber, legacy, buyer):
         verify_dispatch(plan, production, scope, timber, legacy, buyer)
@@ -236,13 +250,32 @@ def rehearse(identity, verify_receipt, evidence):
             "foreignTenant": fixture.OTHER_TENANT, "foreignOrganization": timber[1],
             "record": record,
         })
+        if warehouse:
+            path = f"{warehouse_history.WAREHOUSES}/{plan['warehouse_id']}/stock?sku={fixture.COMPONENT}"
+            fixture.call(fixture.INVENTORY, path, subject=warehouse_history.STEWARD, scope=scope, expected=404)
+            print(f"Automation proof role: GET {path} returned HTTP 404", flush=True)
+            completed.append((plan, production, scope, timber))
 
     with patch.object(fixture, "verify_dispatch", dispatch):
-        observe_receipt_checkpoints(fixture, verify_receipt)
+        observe_receipt_checkpoints(fixture, receipt)
     if len(dispatches) != 1:
         raise RuntimeError("Expected one owner-verified saved Automation dispatch")
     evidence.write_text(json.dumps(dispatches[0]))
     print("Automation receipt, production and dispatch proof passed with distinct Keycloak actors", flush=True)
+    if warehouse:
+        [(plan, production, scope, timber)] = completed
+        assert plan["warehouse_id"] == production["warehouseId"] == fixture.AUTOMATION_WAREHOUSE
+        assert all(selection["plan"] == plan["id"] for selection, _ in receipts)
+        print("NovaMotion Automation linked execution: " + json.dumps({
+            "salesOrders": len(dispatches), "savedPlans": len(completed),
+            "issuedPurchases": len({selection["order"] for selection, _ in receipts}),
+            "receiptLots": len(receipts), "receivedComponentEA": receipts[-1][1]["received_pieces"],
+            "productionOrders": len({posting["runId"] for _, posting, _, _ in completed}),
+            "shippedFinishedEA": dispatches[0]["record"]["pieces"],
+            "stockMovementsIncludingOpening": fixture.stock(scope)["movements"],
+            "elapsedSeconds": monotonic() - started,
+        }), flush=True)
+        warehouse_history.verify(fixture, scope, timber)
 
 
 def review_dispatch(ui):
@@ -252,14 +285,18 @@ def review_dispatch(ui):
 
 
 if __name__ == "__main__":
-    match sys.argv[1:]:
+    arguments = sys.argv[1:]
+    warehouse = arguments[-1:] == ["--warehouse-history"]
+    if warehouse:
+        arguments.pop()
+    match arguments:
         case ["prepare", seed_identity, identity]:
-            prepare(Path(seed_identity), Path(identity))
+            prepare(Path(seed_identity), Path(identity), warehouse=warehouse)
         case ["prepare-dispatch", seed_identity, identity]:
             prepare(Path(seed_identity), Path(identity), realm=DISPATCH_REALM,
                     issuer=DISPATCH_ISSUER, subjects=(DISPATCH_READER, DISPATCH_DENIED))
         case ["rehearse", identity, ui, evidence]:
-            rehearse(Path(identity), workspace_reader(Path(ui)), Path(evidence))
+            rehearse(Path(identity), workspace_reader(Path(ui)), Path(evidence), warehouse=warehouse)
         case ["review-dispatch", ui]:
             review_dispatch(Path(ui))
         case _:

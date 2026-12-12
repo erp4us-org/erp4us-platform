@@ -457,6 +457,10 @@ has no BOM history. `--company-profile rich --company-history quick` combines
 the large catalog with the small workflow in the existing v2 CI lane.
 `--check-config --company-history [rich]` renders Compose without starting it.
 The catalog-only and original `--company-reference` commands remain available.
+The existing **Pinned runtime rehearsal** workflow can also be dispatched
+with `development_histories=true` on a ref containing this option. That run
+selects the rich history and warehouse extension in the existing matrix;
+pull requests keep their original quick history and v1 proof.
 
 The browser signs in with the disposable Preview realm and uses that bearer
 with explicit tenant and organization selectors for owner HTTP requests:
@@ -519,6 +523,41 @@ exclusive proof project. Its admitted Automation order and warehouse
 fixture are fixed; its owner receipts are not part of the v2 catalog history
 or evidence of scaled multi-company processing.
 
+##### Warehouse adoption after the scoped Automation execution
+
+```sh
+python3 -B scripts/rehearsal/automation_receiving.py --check-config --warehouse-history
+python3 -B scripts/rehearsal/automation_receiving.py --qualified-identity --warehouse-history
+```
+
+This development-only option uses the [Backend #527 merge][warehouse-source]
+with the same qualified Keycloak and Workspace sources as the v1 run. It
+provisions the additional layout indexes through `inventory provision-warehouse`
+and runs the existing broker-backed Automation journey: the confirmed
+3 EA Sales line needs 6 EA of the component; the real stock plan holds
+2 EA from opening stock and leaves 4 EA uncovered. The plan-backed purchase
+is issued and received in lots of 1 and 3 EA. Manufacturing consumes 6 EA
+and posts 3 EA for the original line; dispatch clears that finished hold.
+The owner fixture checks replay, restart and the journal (one opening, two
+receipts, two production movements and one dispatch). The launcher reports
+observed counts and timing for this single order.
+
+The explicit co-serving boundary is
+`GET /v1/inventory/warehouses/a295097f-937a-4fcb-99c8-6bf86ca3ad98/stock?sku=NM2-AUT-00001`:
+the Automation proof role returns `404` because [its router omits the
+warehouse API][warehouse-routing]. After the proof restores normal Inventory
+against the same store, the Automation allocator adopts that same warehouse
+as `NM2-AUT-EXECUTION`. The layout, `GENERAL` and both zero pool balances
+survive duplicate creation (`409` with unchanged readback) and restart.
+`GENERAL` has no observed stock. Wrong company and tenant are denied.
+The layout is evidence about the same physical stock, not an input used to
+choose the plan's warehouse. A general order-to-warehouse admission API and
+the proof's fixed Automation tuple remain the dependencies for scaling
+issued purchases, production orders and stock movements beyond this
+reference. This option does not change the default v1 or v2 pins.
+
+[warehouse-source]: https://github.com/erp4us-org/erp4us/pull/527
+[warehouse-routing]: https://github.com/erp4us-org/erp4us/blob/b648e4ecede8bdf3362ca305d1a6e6dc0e1759da/services/inventory/src/query.rs#L226-L233
 [scale]: https://github.com/erp4us-org/erp4us-platform/issues/132
 [development-owner]: https://github.com/erp4us-org/erp4us/issues/518
 [development-ui]: https://github.com/erp4us-org/erp4us-ui/issues/234

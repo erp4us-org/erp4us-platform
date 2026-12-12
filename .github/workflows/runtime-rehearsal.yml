@@ -3,6 +3,12 @@ name: Pinned runtime rehearsal
 on:
   pull_request:
     branches: [migration/platform-snapshot, main]
+  workflow_dispatch:
+    inputs:
+      development_histories:
+        description: Run rich linked history and the #527 warehouse extension in the existing lanes
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -115,18 +121,24 @@ jobs:
           python3 scripts/rehearsal/material_allocation.py --qualified-identity
           --supplier-quote --configured-units --saved-offers
           --seed-profile scripts/rehearsal/seed-profile-v1.json --article-search
-      - name: Rehearse the rich NovaMotion development catalog and quick linked history with real OIDC
+      - name: Rehearse the rich NovaMotion development catalog and linked history with real OIDC
         if: matrix.lane == 'v2-catalogs-reference'
         env:
           TMPDIR: ${{ runner.temp }}
+          HISTORY_PROFILE: ${{ inputs.development_histories && 'rich' || 'quick' }}
         run: >-
           python3 scripts/rehearsal/material_allocation.py --qualified-identity
-          --company-profile rich --company-history quick
+          --company-profile rich --company-history "$HISTORY_PROFILE"
       - name: Rehearse the same Automation v1 order through receiving, production, dispatch and saved Workspace review with real OIDC
-        if: matrix.lane == 'v1-automation-receiving'
+        if: matrix.lane == 'v1-automation-receiving' && !inputs.development_histories
         env:
           TMPDIR: ${{ runner.temp }}
         run: python3 -B scripts/rehearsal/automation_receiving.py --qualified-identity
+      - name: Rehearse the warehouse extension on the same Automation journey
+        if: matrix.lane == 'v1-automation-receiving' && inputs.development_histories
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: python3 -B scripts/rehearsal/automation_receiving.py --qualified-identity --warehouse-history
   material-allocation:
     needs: material-allocation-lane
     if: ${{ always() }}
