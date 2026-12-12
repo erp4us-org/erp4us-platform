@@ -1,18 +1,61 @@
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
+import { novaMotion } from './support/preview-browser';
 
 type Company = { name: string; organization: string };
 type Motor = { id: string; sku: string; name: string; revision: number };
 type Partner = { code: string; name: string; roles: readonly string[] };
+type Grant = {
+  tenant_id: string; organization_id: string; tenant_name?: string; organization_name?: string;
+};
+
+export async function verifyCompanySelector(
+  page: Page, bearer: string, tenant: string, organizations: string[],
+) {
+  const response = await page.request.get('/v1/session', {
+    headers: { authorization: bearer }, maxRedirects: 0, timeout: 10_000,
+  });
+  let grants: Grant[];
+  try {
+    expect(response.status(), 'GET /v1/session').toBe(200);
+    ({ grants } = await response.json());
+  } finally {
+    await response.dispose();
+  }
+  const scopeKey = (grant: Grant) => `${grant.tenant_id}/${grant.organization_id}`;
+  expect(grants.map(scopeKey).sort(), 'exact verified fixture scopes')
+    .toEqual(organizations.map(organization => `${tenant}/${organization}`).sort());
+
+  const selector = page.getByLabel('Company and organization');
+  // Both pinned shells use the index in verified grant order as the option value.
+  const values = grants.map((_, index) => String(index));
+  const options = selector.locator('option');
+  expect(await options.evaluateAll(rows => rows.map(row => (row as HTMLOptionElement).value)),
+    'one option per verified grant, in session order').toEqual(values);
+  const labels = grants.map(grant => {
+    const company = grant.tenant_name?.trim();
+    const organization = grant.organization_name?.trim();
+    const tenantId = grant.tenant_id.slice(0, 8);
+    const organizationId = grant.organization_id.slice(0, 8);
+    if (company || organization) return `${company || tenantId} / ${organization || organizationId}`;
+    // The pinned UI has an existing display label for this exact legacy scope.
+    if (grant.tenant_id === novaMotion['x-erp4us-tenant'] &&
+        grant.organization_id === novaMotion['x-erp4us-organization']) return 'NovaMotion';
+    return `${tenantId} / ${organizationId}`;
+  });
+  await expect(options).toHaveText(labels);
+  return new Map(grants.map((grant, index) => [grant.organization_id, values[index]]));
+}
 
 export async function verifySourceWorkspace(page: Page, fixture: {
   bearer: string; tenant: string; company: Company; neighbor: Company;
-  motors: Motor[]; partners: Partner[]; artifacts: string;
+  organizations: string[]; motors: Motor[]; partners: Partner[]; artifacts: string;
 }) {
-  const { bearer, tenant, company, neighbor, motors, partners, artifacts } = fixture;
+  const { bearer, tenant, company, neighbor, organizations, motors, partners, artifacts } = fixture;
   const scope = page.getByLabel('Company and organization');
-  const fallbackLabel = (org: Company) => `${tenant.slice(0, 8)} / ${org.organization.slice(0, 8)}`;
+  const values = await verifyCompanySelector(page, bearer, tenant, organizations);
+  const selectCompany = (org: Company) => scope.selectOption({ value: values.get(org.organization)! });
   const headers = {
     authorization: bearer,
     'x-erp4us-tenant': tenant,
@@ -36,20 +79,9 @@ export async function verifySourceWorkspace(page: Page, fixture: {
   await mkdir(artifacts, { recursive: true });
 
   await test.step('Select the verified Automation company', async () => {
-    const response = await owner('/v1/session');
-    expect(response.status(), 'GET /v1/session').toBe(200);
-    const { grants } = await response.json() as { grants: {
-      tenant_id: string; organization_id: string; organization_name?: string; tenant_name?: string;
-    }[] };
-    const grant = grants.find(row => row.tenant_id === tenant && row.organization_id === company.organization);
-    expect(grant, 'signed-in Automation grant').toBeDefined();
-    expect(grant?.organization_name, 'pinned Backend returns scope IDs without company names').toBeUndefined();
-    expect(grant?.tenant_name).toBeUndefined();
-    for (const org of [company, neighbor]) {
-      console.log(`Verified company scope: ${org.name} = ${fallbackLabel(org)}`);
-    }
-    console.log('GET /v1/session: 200, no grant display names; using the Workspace scope labels.');
-    await scope.selectOption({ label: fallbackLabel(company) });
+    await selectCompany(company);
+    console.log(`Verified Automation scope ${tenant}/${company.organization}: ${
+      (await scope.locator('option:checked').innerText()).trim()}`);
     await page.screenshot({ path: join(artifacts, '01-company-scope.png') });
   });
 
@@ -118,7 +150,7 @@ export async function verifySourceWorkspace(page: Page, fixture: {
     await expect(main.getByRole('heading', { name: revisedName, exact: true })).toBeVisible();
     await page.screenshot({ path: join(artifacts, '03-article-edit-readback.png') });
 
-    await scope.selectOption({ label: fallbackLabel(neighbor) });
+    await selectCompany(neighbor);
     await expect(main.getByText(/Select the company and organization from the link/)).toBeVisible();
     await expect(main.getByRole('heading', { name: revisedName, exact: true })).toHaveCount(0);
     await expect(main.getByRole('button', { name: 'Edit name' })).toHaveCount(0);
@@ -133,7 +165,7 @@ export async function verifySourceWorkspace(page: Page, fixture: {
     const retained = await owner(path);
     expect(retained.status()).toBe(200);
     expect(await retained.json()).toEqual(saved);
-    await scope.selectOption({ label: fallbackLabel(company) });
+    await selectCompany(company);
   });
 
   await test.step('Find a customer and supplier from the same company by code', async () => {

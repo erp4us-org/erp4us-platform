@@ -629,13 +629,14 @@ screens. Traces and login screenshots are disabled. For hosted evidence,
 dispatch **Pinned runtime rehearsal** with `source_workspace=true` on a ref
 containing the option and download `novamotion-source-workspace-<attempt>`.
 
-**Company selection gap:** at these pins, authenticated `GET /v1/session`
-returns `200` with `grants[].tenant_id`, `organization_id` and `permissions`
-but no `tenant_name` or `organization_name`. The Backend's configurable
-display name is for the actor, and the UI falls back to abbreviated scope
-IDs. The journey checks that contract, prints the fixture company names
-beside their verified scope labels and selects by scope. Selecting directly
-by company name needs name fields on the Backend's verified session grants.
+**Company selection:** the browser test compares authenticated `GET /v1/session`
+grants against the exact fixture scopes and checks the corresponding selector
+values independently of display labels. When the verified grants supply names,
+the test expects the UI to show them. At these pins the Backend's configurable
+display name is for the actor; without grant names the UI shows abbreviated
+scope IDs, with the existing `NovaMotion` label for the legacy fixture scope.
+The test selects by the verified scope's option value to avoid ambiguity
+between display labels.
 
 **Located admission and stock.** The source-only Compose model runs standard
 Inventory `serve` with the pinned `sales:8092` peer for [Backend #533][located-admission].

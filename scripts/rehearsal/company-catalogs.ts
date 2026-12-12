@@ -6,7 +6,7 @@ import { expect, test, type Locator, type Page, type Response } from '@playwrigh
 import { fillKeycloakLogin, novaMotion } from './support/preview-browser';
 import { historyId, runHistory, type OwnerRequestOptions } from './platform-company-history';
 import { runLocatedHistory, type LocatedConfig } from './platform-located-history';
-import { verifySourceWorkspace } from './platform-source-workspace';
+import { verifyCompanySelector, verifySourceWorkspace } from './platform-source-workspace';
 
 const exec = promisify(execFile);
 const origin = process.env.ERP4US_CATALOG_WORKSPACE_ORIGIN ?? 'http://127.0.0.1:4200';
@@ -118,15 +118,12 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
     'x-erp4us-organization': company.organization,
   });
   const selector = page.getByLabel('Company and organization');
-  const label = (company: Pick<Company, 'organization'>) => `${tenant.slice(0, 8)} / ${company.organization.slice(0, 8)}`;
+  const organizations = companies.map(company => company.organization);
+  if (run.located) organizations.push(run.located.legacyOrganization);
+  const scopeValues = await verifyCompanySelector(page, bearer, tenant, organizations);
   const defaultScope = await selector.inputValue();
-  const defaultLabel = (await selector.locator('option:checked').innerText()).trim();
   const companyCount = (total: number, index: number) =>
     Math.floor(total / companies.length) + Number(index < total % companies.length);
-  const expectedLabels = companies.map(label);
-  if (run.located) expectedLabels.push(label({ organization: run.located.legacyOrganization }));
-  expect((await selector.locator('option').allTextContents()).map(text => text.trim()).sort())
-    .toEqual(expectedLabels.sort());
 
   const call = (path: string, access: Record<string, string>, data?: object) =>
     callOwner(page, path, access, data);
@@ -242,7 +239,7 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
   const notice = page.locator('#workspace-goal-notice');
 
   async function selectCompany(company: Company) {
-    await selector.selectOption({ label: label(company) });
+    await selector.selectOption({ value: scopeValues.get(company.organization)! });
     // The pinned Workspace resets its form in a scope-change effect.
     await expect(input, `Workspace input reset for ${company.name}`).toHaveValue('');
   }
@@ -597,7 +594,7 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
 
     // Both companies are granted. Use a bookmark outside the default
     // selection to prove that even a granted link cannot change scope itself.
-    const index = Number(defaultLabel === label(companies[0]));
+    const index = Number(defaultScope === scopeValues.get(companies[0].organization));
     const company = companies[index];
     const role = partnerRoles[index];
     const rows = initial[index].directory.filter(row => row.roles.includes(role));
@@ -895,7 +892,7 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
       const workspace = await context.newPage();
       const authorization = await signIn(workspace);
       await verifySourceWorkspace(workspace, {
-        bearer: authorization, tenant, company, neighbor,
+        bearer: authorization, tenant, company, neighbor, organizations,
         motors: initial[0].motors, partners: initial[0].directory, artifacts: run.workspaceArtifacts,
       });
     } finally {
