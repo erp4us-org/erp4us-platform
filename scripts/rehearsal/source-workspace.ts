@@ -2,6 +2,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { novaMotion } from './support/preview-browser';
+import type { Order } from './platform-company-history';
 
 type Company = { name: string; organization: string };
 type Motor = { id: string; sku: string; name: string; revision: number };
@@ -46,6 +47,42 @@ export async function verifyCompanySelector(
   });
   await expect(options).toHaveText(labels);
   return new Map(grants.map((grant, index) => [grant.organization_id, values[index]]));
+}
+
+export async function allocateInSourceWorkspace(page: Page, fixture: {
+  bearer: string; tenant: string; organization: string; organizations: string[]; artifacts: string;
+  order: Order; warehouseCode: string; command: object;
+}) {
+  const { bearer, tenant, organization, organizations, artifacts, order, warehouseCode, command } = fixture;
+  const values = await verifyCompanySelector(page, bearer, tenant, organizations);
+  const scope = page.getByLabel('Company and organization');
+  await scope.selectOption({ value: values.get(organization)! });
+  await page.getByRole('link', { name: 'Sales orders', exact: true }).click();
+  await page.getByRole('link', { name: order.id, exact: true }).click();
+  await page.getByRole('link', { name: 'Allocate confirmed line in a warehouse' }).click();
+  const bookmark = `/sales/orders/${order.id}/warehouse-allocation/${order.line.id}?tenant=${tenant}&organization=${organization}`;
+  await expect(page).toHaveURL(bookmark);
+  await page.getByLabel('Choose an active warehouse').selectOption({ label: `${warehouseCode} · ${warehouseCode}` });
+  await page.getByRole('button', { name: 'Review warehouse allocation' }).click();
+  await expect(page.getByRole('region', { name: 'Review warehouse allocation' })).toBeVisible();
+  await mkdir(artifacts, { recursive: true });
+  await page.screenshot({ path: join(artifacts, '05-allocation-review.png') });
+
+  const path = `/v1/inventory/order-admissions/${order.id}/${order.line.id}`;
+  const [submitted] = await Promise.all([
+    page.waitForResponse(response => response.url() === new URL(path, page.url()).href &&
+      response.request().method() === 'PUT'),
+    page.getByRole('button', { name: 'Submit reviewed allocation' }).click(),
+  ]);
+  expect(submitted.status(), `PUT ${path}`).toBe(201);
+  expect(submitted.request().postDataJSON()).toEqual(command);
+  expect(await submitted.request().headerValue('x-erp4us-tenant')).toBe(tenant);
+  expect(await submitted.request().headerValue('x-erp4us-organization')).toBe(organization);
+  const commitment = page.getByRole('region', { name: 'Original warehouse commitment' });
+  await expect(commitment).toBeVisible();
+  await expect(commitment.getByRole('listitem')).toHaveText(['A · Picking bin A: 2 EA', 'B · Picking bin B: 2 EA']);
+  await page.screenshot({ path: join(artifacts, '06-allocation-commitment.png') });
+  return submitted.json() as Promise<unknown>;
 }
 
 export async function verifySourceWorkspace(page: Page, fixture: {

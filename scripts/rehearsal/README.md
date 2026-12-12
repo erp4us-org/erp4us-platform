@@ -595,8 +595,8 @@ This option does not change the default v1 or v2 pins.
 Use the existing material-allocation launcher to bootstrap a disposable stack,
 sign in through real Preview Keycloak, and verify the rich history and browser
 journey. This opt-in uses Backend
-[`9706b6a908406eb625e684ba43706588baa69ed7`][source-workspace-backend] and UI
-[`746a3a8e0d1390672ebda4e876ab35102e7f3052`][source-workspace-ui].
+[`96678f4781ea083cb949204e1f2794a987fdbb50`][source-workspace-backend] and UI
+[`60e8ec349a9e0a81ddc14692dc7e17ee0b5f6e13`][source-workspace-ui].
 
 ```sh
 python3 -B scripts/rehearsal/material_allocation.py --qualified-identity \
@@ -617,7 +617,7 @@ stops the local session and removes the project volumes.
 
 The command runs the same rich history assertions (six v2 catalogs, five BOM
 scopes, 1,000 Automation orders and 1,000 manual drafts, replay and restart
-readback). It also adds the legacy NovaMotion scope for the located admission
+readback). It also adds the legacy NovaMotion scope for the located Inventory
 journey below.
 In a fresh browser session it compares every `motor` result page against
 the seeded Automation catalog, opens the last result, renames that Article
@@ -649,38 +649,54 @@ IDs by stable codes under the real OIDC actor and creates two picking bins
 in the stocked legacy warehouse. No balance is written directly.
 
 - **Automation:** `PUT /v1/inventory/order-admissions/{order_id}/{line_id}` with
-  the owner warehouse ID and both reviewed revisions admits two distinct
-  confirmed `NM2-AUT-00002/A` lines from the rich history. All 7 EA are
-  shortage; the 2 EA of opening component stock are for a different SKU.
+  the owner warehouse ID and both reviewed revisions admits the first 100
+  distinct confirmed `NM2-AUT-00002/A` lines from the rich history through
+  serial owner calls. All 500 EA are shortage; the 2 EA of opening
+  component stock are for a different SKU.
 - **Legacy NovaMotion:** two additional confirmed `NM-2000/A` orders request
   4 EA each. The two bin placements move 5 of the 6 opening EA into bins.
-  The first order holds 2 EA in each bin; the second holds the remaining
-  1 EA in bin B and reports 3 EA short. The warehouse retains 6 physical EA,
-  5 held EA, and 1 free EA in the unlocated pool.
+  In a fresh OIDC browser session the operator opens the first line from
+  Sales orders, picks the named warehouse, reviews and submits the actual
+  scoped command, and reads 2 EA held in each bin. The test captures the
+  review and original commitments. The second order holds the remaining
+  1 EA in bin B and reports 3 EA short. At admission the warehouse has
+  6 physical EA, 5 held EA and 1 free EA in the unlocated pool.
 
-The test checks `201` on each first admission and `200` with the same
-receipt on exact replay. Scoped reads, stale revisions, wrong-company and
-foreign-tenant denials, stock, and the original journal are checked before
-and after restart. The run log reports observed admission, quantity and
-journal counts and elapsed time for seeding, exact replay and restart.
-Opening journal entries and bin placements are distinct from order
-commitments, which do not post physical movements.
+**Terminal settlement.** The scoped `GET .../order-admissions/{order_id}/{line_id}/settlement`
+returns the immutable admission, current layout revision and terminal decision
+(null before settlement). The fixture operator uses [Backend #535][located-settlement]
+to `PUT` the decision with the reviewed revisions, confirmation event and exact
+bin commitments. Consuming the browser-admitted line posts −4 physical and
+−4 held EA, with no change to free EA. Releasing the second line posts −1 held
+and +1 free EA without changing physical stock. The legacy warehouse finishes
+with 2 physical / 0 held / 2 free EA. The 100 Automation lines close via empty
+release commands with no stock effects. Original shortages remain visible.
 
-**Settlement gap:** `GET /v1/inventory/reservations/{order_id}/{line_id}/material-plan`
-returns `404` for the newly located Automation line. The supported read is
-`GET /v1/inventory/order-admissions/{order_id}/{line_id}`, which returns the
-original commitments and shortage. [Backend #534][located-settlement] owns
-settling those specific commitments and the owner routing for actual receipt
-and dispatch postings; individual bin-reservation settlement does not apply.
-The source Workspace still records only manual purchase drafts and issues
-no purchases, releases no production, and dispatches no shipments. Use the
-separate warehouse rehearsal above for the single posted execution and
-journal readback against its own fixture.
+The test expects `201` on first admission and settlement and `200` with
+identical receipts on exact replay, including after Sales and Inventory
+restart. It also checks mismatched commitments, changed terminal intent,
+forbidden scope and the unchanged legacy movement list. The run log reports
+admissions, shortages, quantity effects, warehouse movement rows, distinct
+terminal facts and elapsed times for admission, settlement, replay and restart.
+The settlement endpoint is the journal read for these terminal facts; zero
+releases are closures and do not count as physical movements.
 
-[source-workspace-backend]: https://github.com/erp4us-org/erp4us/blob/9706b6a908406eb625e684ba43706588baa69ed7/services/master-data/src/session.rs
-[source-workspace-ui]: https://github.com/erp4us-org/erp4us-ui/blob/746a3a8e0d1390672ebda4e876ab35102e7f3052/src/article-api.ts
+**Downstream gaps.** `GET /v1/inventory/reservations/{order_id}/{line_id}/material-plan`
+returns `404` for located lines. Use `GET /v1/inventory/order-admissions/{order_id}/{line_id}`
+for the original commitment. [UI #243][source-workspace-ui] reaches commitment
+readback; settlement is exercised through Inventory HTTP. As documented by
+[Backend #535][located-settlement], Sales ship-complete still needs a located
+commitment reference and durable posting result; Manufacturing needs verified
+run and per-bin input references; Procurement issuance and Inventory receipt
+still target the unlocated pool, pending explicit bin destination and shortage
+routing. This source run does not issue purchases, release production or
+dispatch shipments. The separate warehouse rehearsal above covers a single
+posted execution in its own fixture.
+
+[source-workspace-backend]: https://github.com/erp4us-org/erp4us/commit/96678f4781ea083cb949204e1f2794a987fdbb50
+[source-workspace-ui]: https://github.com/erp4us-org/erp4us-ui/pull/243
 [located-admission]: https://github.com/erp4us-org/erp4us/pull/533
-[located-settlement]: https://github.com/erp4us-org/erp4us/issues/534
+[located-settlement]: https://github.com/erp4us-org/erp4us/pull/535
 [general-admission]: https://github.com/erp4us-org/erp4us/issues/532
 [rich-history-evidence]: https://github.com/erp4us-org/erp4us-platform/actions/runs/48920458580/job/150458126901
 [warehouse-source]: https://github.com/erp4us-org/erp4us/pull/529
