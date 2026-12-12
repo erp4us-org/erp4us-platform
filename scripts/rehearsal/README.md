@@ -437,6 +437,32 @@ does not reserve stock, persist a material plan or establish event delivery.
 The existing v1 reference still exercises downstream stages in the legacy
 scope. The v2 rehearsal does not activate the internal exact path.
 
+#### Linked-history owner boundaries (#202)
+
+The v2 business source is `9b29b9c91b46829f8bb5290bfe1bcfa93af58235`.
+Manufacturing can author and read scoped BOM revisions and calculate gross
+requirements from company Articles. Sales can persist and confirm single-line
+orders, but its customer snapshot requires EUR, and Manufacturing's only v2
+priced-product seed is restricted to Automation's `NM2-AUT-00002/A`. An
+authored BOM in a second company does not make that product orderable.
+
+The configured-unit quote samples bind a real supplier to the component
+Article. A Procurement manual draft can preserve a supplier and requested
+quantity, but its owner has no Sales, BOM or plan foreign key and no path
+into planned purchase issuance. A manually requested gross quantity is not
+an Inventory shortage. The [pinned Inventory gate][v2-inventory-scope] still
+prevents the v2 catalog project from handing a confirmed order to a saved
+stock plan. No v2 purchase issue, receipt, production run or stock movement
+follows from those drafts.
+
+For the narrower downstream reference, run
+[`automation_receiving.py --qualified-identity`](#scoped-automation-receiving-production-and-dispatch-over-v1-with-real-oidc).
+It exercises actual plan, purchase, receipt, manufacturing and dispatch
+owners on `15d8f1a6f2807fc3da84693fff93729c76da95ec` in a separate,
+exclusive proof project. Its admitted Automation order and warehouse
+fixture are fixed; its owner receipts are not part of the v2 catalog history
+or evidence of scaled multi-company processing.
+
 [scale]: https://github.com/erp4us-org/erp4us-platform/issues/132
 [development-owner]: https://github.com/erp4us-org/erp4us/issues/518
 [development-ui]: https://github.com/erp4us-org/erp4us-ui/issues/234
