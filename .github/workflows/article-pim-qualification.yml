@@ -1,0 +1,36 @@
+name: Draft 210 Article PIM qualification
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  article-pim-qualification:
+    if: github.event.pull_request.number == 210
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    env:
+      COMPOSE_PROJECT_NAME: article-pim-qualification-${{ github.run_id }}-${{ github.run_attempt }}
+      TMPDIR: ${{ runner.temp }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Qualify real Article PIM through the source-built static Workspace
+        run: >-
+          python3 -B scripts/rehearsal/article_pim.py --qualified-identity
+          --artifacts "$RUNNER_TEMP/article-pim"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: article-pim-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/article-pim/article-pim-*.png
+          if-no-files-found: warn
+          retention-days: 7

@@ -25,6 +25,7 @@ from novamotion_v2 import (
     DEVELOPMENT_PROFILES, HTTPS_ISSUER, MANIFEST, WORKSPACE_HTTPS_PORT, WORKSPACE_ORIGIN,
     prepare_https_identity, seed_command,
 )
+from qualified_identity import write_qualified_identity_override
 from source_checkout import checkout
 
 
@@ -130,6 +131,26 @@ def report_images(execution, compose, env):
                        "\"org.erp4us.rehearsal.recipe-revision\"}}", image], env, timeout=15)
 
 
+def check_networks(compose, env):
+    model = json.loads(subprocess.check_output(
+        [*compose, "config", "--format", "json"], env=env, timeout=30,
+    ))
+    ports = sorted(
+        (name, port.get("host_ip"), str(port["published"]))
+        for name, service in model["services"].items()
+        for port in service.get("ports", [])
+    )
+    expected = [("preview-identity", "127.0.0.1", "9443"),
+                ("workspace-https", "127.0.0.1", str(WORKSPACE_HTTPS_PORT))]
+    attachments = sorted(
+        name for name, service in model["services"].items()
+        if "article-objects" in service.get("networks", {})
+    )
+    if (ports != expected or attachments != ["article-objects", "master-data"]
+            or model["networks"]["article-objects"].get("internal") is not True):
+        raise RuntimeError("The Article PIM profile must keep owners and object storage private")
+
+
 def verify_browser(work, ui, identity, scope, artifacts, execution, compose, env):
     shutil.copyfile(HERE / "article-pim.ts", ui / "tests/platform-article-pim.spec.ts")
     shutil.copyfile(HERE / "article-pim.playwright.ts", ui / "playwright.article-pim.ts")
@@ -157,7 +178,7 @@ def verify_browser(work, ui, identity, scope, artifacts, execution, compose, env
     run("@restart")
 
 
-def rehearse(work, check_config, serve, artifacts):
+def rehearse(work, check_config, serve, artifacts, qualified_identity):
     backend = checkout(work, "erp4us", BACKEND)
     ui = checkout(work, "erp4us-ui", UI)
     sys.path.insert(0, str(backend / "tests/integration"))
@@ -169,7 +190,7 @@ def rehearse(work, check_config, serve, artifacts):
     env = disposable_environment(work) | {
         "ERP4US_IDENTITY_DIR": str(identity),
         "ERP4US_UI_PUBLIC_OIDC_FILE": str(work / "demo-oidc.json"),
-        "PIM_WORK": str(work), "PIM_UI_SOURCE": str(ui),
+        "PIM_WORK": str(work), "PIM_UI_SOURCE": str(ui), "PIM_BACKEND_SOURCE": str(backend),
         "PIM_BACKEND_REVISION": BACKEND, "PIM_UI_REVISION": UI,
         "PIM_HTTPS_CONFIG": str(HERE / "article-pim-nginx.conf"),
         "PIM_GARAGE_IMAGE": fixture_s3.IMAGE, "PIM_STORAGE_KEY_ID": "GK" + secrets.token_hex(12),
@@ -190,11 +211,10 @@ def rehearse(work, check_config, serve, artifacts):
     ))
     compose = ["docker", "compose", "--project-directory", str(backend),
                "--env-file", env["ERP4US_ENV_FILE"], "-f", str(backend / "compose.yaml"),
-               "-f", str(backend / "compose.manufacturing.yaml"),
                "-f", str(backend / "compose.preview-identity.yaml"),
                "-f", str(ui / "runtime/compose.yaml"), "-f", str(ui / "runtime/compose.oidc.yaml"),
                "-f", str(HERE / "compose.article-pim.yaml")]
-    execution.run([*compose, "config", "--quiet"], env, timeout=30)
+    check_networks(compose, env)
     if check_config:
         return
 
@@ -206,10 +226,18 @@ def rehearse(work, check_config, serve, artifacts):
             probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             probe.bind(("127.0.0.1", port))
             probe.listen(1)
+    if qualified_identity:
+        override = work / "identity-image.yaml"
+        write_qualified_identity_override(work, env, override)
+        compose += ["-f", str(override)]
+        check_networks(compose, env)
     try:
         # Compose's Bake executor can schedule all targets concurrently even
         # with COMPOSE_PARALLEL_LIMIT. Bound memory by building one at a time.
-        for service in ("workspace-ui", "master-data", "preview-identity"):
+        services = ["workspace-ui", "master-data"]
+        if not qualified_identity:
+            services.append("preview-identity")
+        for service in services:
             execution.run([*compose, "build", service], env, timeout=2400)
         execution.run([*compose, "up", "-d", "--no-build", "preview-identity", "article-objects"],
                       env, timeout=180)
@@ -247,13 +275,15 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check-config", action="store_true", help="validate Compose without building or starting it")
     mode.add_argument("--serve", action="store_true", help="leave the synthetic profile up until interrupted")
+    parser.add_argument("--qualified-identity", action="store_true",
+                        help="use the pinned Preview Keycloak digest instead of building its source recipe")
     parser.add_argument("--artifacts", type=Path, help="directory for authenticated screenshots from the browser proof")
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
         with TemporaryDirectory(prefix="erp4us-article-pim-") as directory:
             rehearse(Path(directory), args.check_config, args.serve,
-                     args.artifacts.resolve() if args.artifacts else None)
+                     args.artifacts.resolve() if args.artifacts else None, args.qualified_identity)
     except KeyboardInterrupt:
         raise SystemExit(130) from None
 

@@ -15,6 +15,10 @@ services:
       MASTER_DATA_IMAGE_MAX_BYTES: "5242880"
     volumes:
       - ${PIM_WORK:?}/s3-key:/run/erp4us/s3-key:ro
+  master-data-catalog-seed:
+    extends:
+      file: ${PIM_BACKEND_SOURCE:?}/compose.manufacturing.yaml
+      service: master-data-catalog-seed
   preview-identity:
     image: ${COMPOSE_PROJECT_NAME:?}-identity
     build:
