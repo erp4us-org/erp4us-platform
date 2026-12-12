@@ -726,6 +726,65 @@ issuance beyond those fixture constraints.
 [sales-directory]: https://github.com/erp4us-org/erp4us/blob/0936a48a2cb0768558880343340fa1006be3b109/contracts/sales-order-directory-v1.md
 [located-admission]: https://github.com/erp4us-org/erp4us/pull/533
 [located-settlement]: https://github.com/erp4us-org/erp4us/pull/535
+
+#### Article PIM in the install-like Workspace
+
+Build the real Master Data owner at
+[`429dc7a0f373a97023bf438a94647bad9e1c77c7`](https://github.com/erp4us-org/erp4us/pull/539)
+and the static Workspace at
+[`c494cea8b2f5e5a92ae76eb5d3d1df9a5836c72b`](https://github.com/erp4us-org/erp4us-ui/pull/251).
+The launcher reports the running image IDs, platforms, source labels and
+registry digests (where applicable). The source builds are local to the
+disposable daemon. A release or static product installation needs its own
+matching qualified artifacts; these builds do not qualify any published image.
+
+Run on an isolated local Docker daemon with Compose, OpenSSL and Node
+`24.22.3`. The browser mode also needs Playwright's Chromium system
+dependencies (the launcher uses the existing installer). Set `TMPDIR` to
+disposable storage for the pinned checkouts, generated identity and downloads.
+Only Workspace and Keycloak bind to loopback (`14201` and `9443`); the owner
+API, MongoDB and private Garage bucket have no host ports. Append
+`--qualified-identity` to use the existing digest-pinned Preview Keycloak
+rehearsal image instead of the pinned Backend's development build recipe.
+
+```sh
+# Inspect the combined Compose model without starting containers:
+python3 -B scripts/rehearsal/article_pim.py --check-config
+
+# Run the joined browser proof and retain screenshots in a new directory:
+python3 -B scripts/rehearsal/article_pim.py --artifacts "$PWD/.sortie/article-pim"
+
+# Or launch a fresh interactive profile with the same seed and no browser runner:
+python3 -B scripts/rehearsal/article_pim.py --serve
+```
+
+In serve mode, use the printed Workspace URL and generated fixture login file.
+Trust the printed disposable TLS certificate only in the local test profile.
+`production` is an Article steward in NovaMotion and a reader in the other
+company; `auditor` is an Article reader in both. The owner seed loads the
+legacy NovaMotion catalog and a quick v2 catalog. Stopping the launcher
+removes the selected project's volumes and source images. Rerun the same
+command to reseed. The launcher honors `COMPOSE_PROJECT_NAME` and refuses to
+reuse existing project resources.
+
+The browser proof uses real Keycloak sign-in. It checks reviewed policy,
+replacement and image edits, a 5 MiB upload through both HTTPS and static
+Workspace proxies, rejection above the owner limit, and original and thumbnail
+readback. It restarts Master Data and Garage with their existing state and
+checks the same metadata and image hashes as a reader, then switches company
+and checks role, company and tenant denials. Login screens, traces and videos
+are excluded from evidence. The opt-in **Pinned runtime rehearsal** dispatch
+with `article_pim=true` runs this proof and uploads the screenshots:
+
+```sh
+gh workflow run runtime-rehearsal.yml --ref REVIEWED_BRANCH -f article_pim=true
+```
+
+The profile covers the Article PIM owner and Workspace only. External object
+stores, public ingress, backup/restore and downstream Sales, Inventory,
+Procurement or Manufacturing enforcement of Article lifecycle are outside this
+proof. The existing quick, rich and located history commands retain their pins.
+
 [general-admission]: https://github.com/erp4us-org/erp4us/issues/532
 [rich-history-evidence]: https://github.com/erp4us-org/erp4us-platform/actions/runs/48920458580/job/150458126901
 [warehouse-source]: https://github.com/erp4us-org/erp4us/pull/529
