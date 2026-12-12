@@ -17,8 +17,8 @@ type Order = {
   confirmation_event_id: string;
 };
 type Requirement = { sku: string; name: string; pieces: string; unit: string };
-type ManualDraft = { line: { quantity: string } };
-type Reads = { boms: unknown[]; requirements: unknown[]; orders: Order[]; drafts: unknown[] };
+type ManualDraft = { draft_id: string; line: { quantity: string } };
+type Reads = { boms: unknown[]; requirements: unknown[]; orders: Order[]; drafts: ManualDraft[] };
 type Phase = 'seed' | 'replay' | 'restart-read';
 
 export function historyId(organization: string, kind: string, ordinal: number) {
@@ -114,6 +114,7 @@ export async function runHistory({ orders, bomsPerCompany, sources, endpoints, r
 
     let requested = 0;
     let drafted = 0;
+    let ordered = 0;
     const { id, code, name } = automation.supplier;
     const supplier = { id, code, name };
     for (let ordinal = 1; ordinal <= orders; ordinal++) {
@@ -143,6 +144,7 @@ export async function runHistory({ orders, bomsPerCompany, sources, endpoints, r
         line: { sku: command.sku, product_revision: revision, pieces: command.pieces, unit: 'EA', unit_price: '1290.00' },
       });
       observed.orders.push(order);
+      ordered += Number(order.line.pieces);
       const need = await requirements(automation, order.line.sku, order.line.pieces);
       observed.requirements.push(need);
       const material = need.materials[0];
@@ -184,11 +186,14 @@ export async function runHistory({ orders, bomsPerCompany, sources, endpoints, r
     await verifySalesList(observed.orders);
     expect(new Set(observed.orders.map(order => order.line.id)).size).toBe(orders);
     expect(new Set(observed.orders.map(order => order.confirmation_event_id)).size).toBe(orders);
+    expect(new Set(observed.drafts.map(draft => draft.draft_id)).size).toBe(orders);
+    expect(requested).toBe(2 * ordered);
     expect(drafted).toBe(requested);
     console.log(`NovaMotion linked history ${mode}: ${JSON.stringify({
       companies: sources.map(company => ({ company: company.prefix, boms: company.outputs.length })),
       boms: observed.boms.length, confirmedOrders: observed.orders.length, salesLines: observed.orders.length,
-      manualPurchaseDrafts: observed.drafts.length, requestedComponentEA: requested, draftedComponentEA: drafted,
+      manualPurchaseDrafts: observed.drafts.length, orderedFinishedEA: ordered,
+      requestedComponentEA: requested, draftedComponentEA: drafted,
       issuedPurchases: 0, productionOrders: 0, stockMovements: 0,
       elapsedSeconds: (performance.now() - started) / 1000,
     })}`);
