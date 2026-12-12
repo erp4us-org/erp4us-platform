@@ -5,6 +5,7 @@ import { promisify } from 'node:util';
 import { expect, test, type Locator, type Page, type Response } from '@playwright/test';
 import { fillKeycloakLogin, novaMotion } from './support/preview-browser';
 import { historyId, runHistory } from './platform-company-history';
+import { runLocatedHistory, type LocatedConfig } from './platform-located-history';
 import { verifySourceWorkspace } from './platform-source-workspace';
 
 const exec = promisify(execFile);
@@ -43,6 +44,7 @@ type Run = {
   reference: { prefix: string; manufacturing: string; sales: string } | null;
   history: [orders: number, bomsPerCompany: number] | null;
   workspaceArtifacts?: string | null;
+  located?: LocatedConfig | null;
 };
 
 test.use({ ignoreHTTPSErrors: true }); // The disposable Preview certificate only.
@@ -89,10 +91,11 @@ async function reopenWithSso(page: Page, href: string, navigate: () => Promise<u
   throw new Error('Missing verified browser bearer after sign-in');
 }
 
-async function callOwner(page: Page, path: string, access: Record<string, string>, data?: object) {
+async function callOwner(page: Page, path: string, access: Record<string, string>, data?: object,
+                         method = data ? 'POST' : 'GET') {
   try {
     return await page.request.fetch(path, {
-      headers: access, method: data ? 'POST' : 'GET', data, maxRedirects: 0, timeout: 10_000,
+      headers: access, method, data, maxRedirects: 0, timeout: 10_000,
     });
   } catch {
     throw new Error(`Catalog owner request failed: ${path.split('?')[0]}`);
@@ -115,13 +118,15 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
     'x-erp4us-organization': company.organization,
   });
   const selector = page.getByLabel('Company and organization');
-  const label = (company: Company) => `${tenant.slice(0, 8)} / ${company.organization.slice(0, 8)}`;
+  const label = (company: Pick<Company, 'organization'>) => `${tenant.slice(0, 8)} / ${company.organization.slice(0, 8)}`;
   const defaultScope = await selector.inputValue();
   const defaultLabel = (await selector.locator('option:checked').innerText()).trim();
   const companyCount = (total: number, index: number) =>
     Math.floor(total / companies.length) + Number(index < total % companies.length);
+  const expectedLabels = companies.map(label);
+  if (run.located) expectedLabels.push(label({ organization: run.located.legacyOrganization }));
   expect((await selector.locator('option').allTextContents()).map(text => text.trim()).sort())
-    .toEqual(companies.map(label).sort());
+    .toEqual(expectedLabels.sort());
 
   const call = (path: string, access: Record<string, string>, data?: object) =>
     callOwner(page, path, access, data);
@@ -819,8 +824,7 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
       expect(planned.status(), 'Manufacturing requirements for the confirmed Automation line').toBe(200);
       expect(await planned.json()).toEqual(originalRequirements);
       console.log(`NovaMotion v2 ${prefix}: confirmed ${product.sku}/${revision} × 3 at EUR 1290.00/EA; `
-        + `Manufacturing previews 6 EA of ${component.sku}. First downstream gap: the pinned Inventory `
-        + 'execution proof only accepts the legacy warehouse scope; no Automation reservation or saved material plan.');
+        + `Manufacturing previews 6 EA of ${component.sku}.`);
     });
 
     if (run.history) {
@@ -835,10 +839,8 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
           supplier: initial[index].directory.find(partner => partner.code === `${company.prefix}-SUPPLIER`)!,
         }];
       });
-      await runHistory({
-        orders, bomsPerCompany, sources, endpoints: { manufacturing, sales, procurement: run.procurement },
-        async request<T>(path: string, scope: Pick<Company, 'organization'>, statuses: number[],
-                         data?: object, wrongTenant = false) {
+      async function request<T>(path: string, scope: Pick<Company, 'organization'>, statuses: number[],
+                                data?: object, wrongTenant = false, method?: 'PUT') {
           if (performance.now() > refreshAfter) {
             const session = await browser.newContext({ baseURL: origin, ignoreHTTPSErrors: true });
             try {
@@ -851,16 +853,15 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
           }
           const access = headers(scope);
           if (wrongTenant) access['x-erp4us-tenant'] = historyId(tenant, 'foreign-tenant', 1);
-          const response = await call(path, access, data);
+          const response = await callOwner(page, path, access, data, method);
           try {
             expect(statuses, path.split('?')[0]).toContain(response.status());
             return response.ok() ? await response.json() as T : undefined as T;
           } finally {
             await response.dispose();
           }
-        },
-        async restart() {
-          const owners = ['manufacturing', 'sales', 'procurement'];
+      }
+      async function restart(owners: string[]) {
           const options = { cwd: run.backend, timeout: 120_000 };
           try {
             await exec(docker, [...compose, 'restart', ...owners], options);
@@ -868,8 +869,19 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
           } catch {
             throw new Error('Restart or readiness failed for the disposable history owners');
           }
-        },
+      }
+      const automationOrders = await runHistory({
+        orders, bomsPerCompany, sources, endpoints: { manufacturing, sales, procurement: run.procurement },
+        request, restart: () => restart(['manufacturing', 'sales', 'procurement']),
       });
+      if (run.located) {
+        const located = run.located;
+        await test.step('Reconcile scoped located admissions with Sales, stock, and journal readback', () =>
+          runLocatedHistory(located, {
+            automation: sources[0], neighbor: sources[1], sales, automationOrders, request,
+            restart: () => restart(['inventory', 'sales']),
+          }));
+      }
     }
   }
 
@@ -892,6 +904,7 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
   const { stdout: services } = await exec(docker, [...compose, 'ps', '--services', '--status', 'running'], options);
   const expectedServices = ['master-data', 'mongo', 'preview-identity', 'procurement'];
   if (run.reference) expectedServices.push('manufacturing', 'sales');
+  if (run.located) expectedServices.push('inventory');
   expect(services.trim().split('\n').sort()).toEqual(expectedServices.sort());
   try {
     const { stdout } = await exec(docker, [...compose, 'ps', '-q', '--status', 'running'], options);
