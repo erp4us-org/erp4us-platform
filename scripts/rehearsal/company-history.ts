@@ -17,8 +17,9 @@ export type Order = {
   line: { id: string; sku: string; product_revision: string; pieces: string };
   confirmation_event_id: string;
 };
+export type OwnerRequestOptions = { wrongTenant?: boolean; method?: 'PUT' };
 export type OwnerRequest = <T>(path: string, company: { organization: string }, statuses: number[],
-  data?: object, options?: { wrongTenant?: boolean; method?: 'PUT' }) => Promise<T>;
+  data?: object, options?: OwnerRequestOptions) => Promise<T>;
 type Requirement = { sku: string; name: string; pieces: string; unit: string };
 type ManualDraft = { draft_id: string; line: { quantity: string } };
 type Reads = { boms: unknown[]; requirements: unknown[]; orders: Order[]; drafts: ManualDraft[] };

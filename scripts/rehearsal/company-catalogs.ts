@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { promisify } from 'node:util';
 import { expect, test, type Locator, type Page, type Response } from '@playwright/test';
 import { fillKeycloakLogin, novaMotion } from './support/preview-browser';
-import { historyId, runHistory, type OwnerRequest } from './platform-company-history';
+import { historyId, runHistory, type OwnerRequestOptions } from './platform-company-history';
 import { runLocatedHistory, type LocatedConfig } from './platform-located-history';
 import { verifySourceWorkspace } from './platform-source-workspace';
 
@@ -839,10 +839,10 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
           supplier: initial[index].directory.find(partner => partner.code === `${company.prefix}-SUPPLIER`)!,
         }];
       });
-      const request: OwnerRequest = async <T>(
+      async function request<T>(
         path: string, scope: Pick<Company, 'organization'>, statuses: number[], data?: object,
-        { wrongTenant = false, method } = {},
-      ): Promise<T> => {
+        { wrongTenant = false, method }: OwnerRequestOptions = {},
+      ): Promise<T> {
         if (performance.now() > refreshAfter) {
           const session = await browser.newContext({ baseURL: origin, ignoreHTTPSErrors: true });
           try {
@@ -863,7 +863,7 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
         } finally {
           await response.dispose();
         }
-      };
+      }
       async function restart(owners: string[]) {
         const options = { cwd: run.backend, timeout: 120_000 };
         try {
