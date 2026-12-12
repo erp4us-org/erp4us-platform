@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: runtime-rehearsal-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: runtime-rehearsal-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.source_workspace && 'source-workspace' || 'standard' }}
   cancel-in-progress: true
 
 jobs:
