@@ -42,7 +42,8 @@ AUTOMATION_WAREHOUSE = "a295097f-937a-4fcb-99c8-6bf86ca3ad98"
 LOCATED_OPERATE = [
     "inventory.warehouse.read", "inventory.reservation.read",
     "inventory.warehouse.write", "inventory.warehouse-stock.read",
-    "inventory.warehouse-stock.reserve", "inventory.warehouse-stock.journal.read",
+    "inventory.warehouse-stock.reserve", "inventory.warehouse-stock.settle",
+    "inventory.warehouse-stock.journal.read",
 ]
 BOM_PERMISSIONS = [
     "manufacturing.bom-revision.create",
