@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { promisify } from 'node:util';
 import { expect, test, type Locator, type Page, type Response } from '@playwright/test';
-import { fillKeycloakLogin, novaMotion } from './support/preview-browser';
+import { novaMotion } from './support/preview-browser';
 import { historyId, runHistory, type OwnerRequestOptions } from './platform-company-history';
 import { runLocatedHistory, type LocatedConfig } from './platform-located-history';
 import { verifyCompanySelector, verifySourceWorkspace } from './platform-source-workspace';
@@ -49,25 +49,66 @@ type Run = {
 
 test.use({ ignoreHTTPSErrors: true }); // The disposable Preview certificate only.
 
-async function signIn(page: Page) {
+async function signIn(page: Page, purpose: string) {
   const identity = process.env.ERP4US_IDENTITY_DIR;
   if (!identity) throw new Error('Missing disposable Preview identity directory');
-  const passwords = JSON.parse(readFileSync(`${identity}/credentials.json`, 'utf8'));
+  const authorizationEndpoint = `${issuer}/protocol/openid-connect/auth`;
+  const tokenEndpoint = `${issuer}/protocol/openid-connect/token`;
+  const callback = `${origin}/auth/callback`;
+  const sessionEndpoint = `${origin}/v1/session`;
+  const endpoint = (url: URL) => url.origin + url.pathname;
+  const statuses = new Map<string, number>();
+  const observe = (response: Response) => {
+    const target = endpoint(new URL(response.url()));
+    if ([authorizationEndpoint, tokenEndpoint, callback, sessionEndpoint].includes(target)) {
+      statuses.set(target, response.status());
+    }
+  };
+  let phase = 'open Workspace access';
+  page.on('response', observe);
   try {
-    await page.goto('/local-access');
-    const [session] = await Promise.all([
-      page.waitForRequest(`${origin}/v1/session`),
-      fillKeycloakLogin(page, issuer, 'production', passwords.production),
+    const entry = await page.goto(`${origin}/local-access`);
+    if (entry?.status() !== 200 || page.url() !== `${origin}/local-access`) {
+      throw new Error('Unexpected Workspace access route');
+    }
+    phase = 'verify Keycloak authorization target';
+    await Promise.all([
+      page.waitForURL(url => endpoint(url) === authorizationEndpoint, { waitUntil: 'commit', timeout: 15_000 }),
+      page.getByRole('button', { name: 'Sign in with Keycloak' }).click({ timeout: 15_000 }),
     ]);
+    const authorization = new URL(page.url());
+    if (authorization.searchParams.get('redirect_uri') !== callback ||
+        authorization.searchParams.get('client_id') !== 'erp4us-workspace') {
+      throw new Error('Unexpected Workspace OIDC client or redirect');
+    }
+    phase = 'fill disposable Keycloak form';
+    const passwords = JSON.parse(readFileSync(`${identity}/credentials.json`, 'utf8'));
+    await page.locator('#username').fill('production', { timeout: 10_000 });
+    await page.locator('#password').fill(passwords.production, { timeout: 10_000 });
+    phase = 'submit login and verify browser session';
+    const [session] = await Promise.all([
+      page.waitForResponse(response => response.url() === sessionEndpoint &&
+        response.request().method() === 'GET', { timeout: 20_000 }),
+      page.locator('#kc-login').click({ timeout: 15_000 }),
+    ]);
+    if (statuses.get(callback) !== 200 || statuses.get(tokenEndpoint) !== 200 || session.status() !== 200) {
+      throw new Error('OIDC callback, token exchange or session did not succeed');
+    }
+    const bearer = await session.request().headerValue('authorization');
+    if (!bearer?.startsWith('Bearer ')) throw new Error('Missing verified browser bearer');
+    phase = 'verify signed-in Workspace';
+    await expect(page).toHaveURL(`${origin}/`, { timeout: 20_000 });
     await expect(page.getByLabel('Company and organization')).toBeVisible({ timeout: 20_000 });
-    await expect(page).toHaveURL(`${origin}/`);
-    const bearer = await session.headerValue('authorization');
-    if (bearer?.startsWith('Bearer ')) return bearer;
+    return bearer;
   } catch {
-    // Login failure diagnostics must not display fixture credentials or OIDC callback URLs.
-    throw new Error('Disposable Keycloak catalog-reader login failed');
+    const status = (target: string) => statuses.get(target) ?? 'not observed';
+    // Playwright errors can include credentials or callback queries. Report only fixed phases and statuses.
+    throw new Error(`Disposable Keycloak login (${purpose}) failed at ${phase} `
+      + `(authorize: ${status(authorizationEndpoint)}, callback: ${status(callback)}, `
+      + `token: ${status(tokenEndpoint)}, session: ${status(sessionEndpoint)})`);
+  } finally {
+    page.off('response', observe);
   }
-  throw new Error('Missing verified browser bearer');
 }
 
 async function reopenWithSso(page: Page, href: string, navigate: () => Promise<unknown>, signedOut: Locator) {
@@ -111,7 +152,7 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
   const { companies, tenant }: { companies: Company[]; tenant: string } =
     JSON.parse(readFileSync(run.manifest, 'utf8'));
   const [docker, ...compose] = run.compose;
-  let bearer = await signIn(page);
+  let bearer = await signIn(page, 'catalog entry');
   const headers = (company: Pick<Company, 'organization'>) => ({
     authorization: bearer,
     'x-erp4us-tenant': tenant,
@@ -843,7 +884,7 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
         if (performance.now() > refreshAfter) {
           const session = await browser.newContext({ baseURL: origin, ignoreHTTPSErrors: true });
           try {
-            bearer = await signIn(await session.newPage());
+            bearer = await signIn(await session.newPage(), 'history bearer renewal');
             // Stay well within the pinned Preview realm's 15-minute bearer lifetime.
             refreshAfter = performance.now() + 10 * 60_000;
           } finally {
@@ -890,7 +931,7 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
     const context = await browser.newContext({ baseURL: origin, ignoreHTTPSErrors: true });
     try {
       const workspace = await context.newPage();
-      const authorization = await signIn(workspace);
+      const authorization = await signIn(workspace, 'fresh Workspace after owner restart');
       await verifySourceWorkspace(workspace, {
         bearer: authorization, tenant, company, neighbor, organizations,
         motors: initial[0].motors, partners: initial[0].directory, artifacts: run.workspaceArtifacts,
@@ -931,7 +972,7 @@ test('real HTTPS OIDC: reopen the owner-saved manual purchase draft bookmark', a
   const neighbor = companies.find(candidate => candidate.prefix === 'NM2-TIM');
   if (!company || !neighbor) throw new Error('Missing manual draft rehearsal scopes');
 
-  let bearer = await signIn(page);
+  let bearer = await signIn(page, 'purchase draft entry');
   const headers = (scope: Company) => ({
     authorization: bearer,
     'x-erp4us-tenant': tenant,
