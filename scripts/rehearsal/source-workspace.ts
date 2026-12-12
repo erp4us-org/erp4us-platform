@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { novaMotion } from './support/preview-browser';
 import type { Order } from './platform-company-history';
+import type { Settlement, SettlementIntent } from './platform-located-history';
 
 type Company = { name: string; organization: string };
 type Motor = { id: string; sku: string; name: string; revision: number };
@@ -54,14 +55,7 @@ export async function allocateInSourceWorkspace(page: Page, fixture: {
   order: Order; warehouseCode: string; command: object;
 }) {
   const { bearer, tenant, organization, organizations, artifacts, order, warehouseCode, command } = fixture;
-  const values = await verifyCompanySelector(page, bearer, tenant, organizations);
-  const scope = page.getByLabel('Company and organization');
-  await scope.selectOption({ value: values.get(organization)! });
-  await page.getByRole('link', { name: 'Sales orders', exact: true }).click();
-  await page.getByRole('link', { name: order.id, exact: true }).click();
-  await page.getByRole('link', { name: 'Allocate confirmed line in a warehouse' }).click();
-  const bookmark = `/sales/orders/${order.id}/warehouse-allocation/${order.line.id}?tenant=${tenant}&organization=${organization}`;
-  await expect(page).toHaveURL(bookmark);
+  await openWarehouseAllocation(page, bearer, tenant, organization, organizations, order);
   await page.getByLabel('Choose an active warehouse').selectOption({ label: `${warehouseCode} · ${warehouseCode}` });
   await page.getByRole('button', { name: 'Review warehouse allocation' }).click();
   await expect(page.getByRole('region', { name: 'Review warehouse allocation' })).toBeVisible();
@@ -83,6 +77,90 @@ export async function allocateInSourceWorkspace(page: Page, fixture: {
   await expect(commitment.getByRole('listitem')).toHaveText(['A · Picking bin A: 2 EA', 'B · Picking bin B: 2 EA']);
   await page.screenshot({ path: join(artifacts, '06-allocation-commitment.png') });
   return submitted.json() as Promise<unknown>;
+}
+
+async function openWarehouseAllocation(
+  page: Page, bearer: string, tenant: string, organization: string, organizations: string[], order: Order,
+) {
+  const values = await verifyCompanySelector(page, bearer, tenant, organizations);
+  await page.getByLabel('Company and organization').selectOption({ value: values.get(organization)! });
+  await page.getByRole('link', { name: 'Sales orders', exact: true }).click();
+  await page.getByRole('link', { name: order.id, exact: true }).click();
+  await page.getByRole('link', { name: 'Allocate confirmed line in a warehouse' }).click();
+  await expect(page).toHaveURL(
+    `/sales/orders/${order.id}/warehouse-allocation/${order.line.id}?tenant=${tenant}&organization=${organization}`,
+  );
+}
+
+export async function settleInSourceWorkspace(page: Page, fixture: {
+  bearer: string; tenant: string; organization: string; organizations: string[]; artifacts: string;
+  order: Order; intent: SettlementIntent;
+}): Promise<Settlement> {
+  const { bearer, tenant, organization, organizations, artifacts, order, intent } = fixture;
+  await openWarehouseAllocation(page, bearer, tenant, organization, organizations, order);
+  const region = page.getByRole('region', { name: 'Settle the warehouse commitment' });
+  await region.getByLabel('Settlement reason').fill(intent.reason);
+  await region.getByRole('button', { name: 'Review consumption' }).click();
+  await expect(region.getByRole('heading', { name: 'Review consumption' })).toBeVisible();
+  const quantity = intent.commitments.reduce((sum, hold) => sum + Number(hold.quantity), 0);
+  for (const text of [`Physical stock change -${quantity} EA`, `Held stock change -${quantity} EA`, 'Free stock change 0 EA']) {
+    await expect(region).toContainText(text, { useInnerText: true });
+  }
+  await page.screenshot({ path: join(artifacts, '07-settlement-review.png') });
+
+  const endpoint = new URL(`/v1/inventory/order-admissions/${order.id}/${order.line.id}/settlement`, page.url()).href;
+  let submissions = 0;
+  let loseReadback = true;
+  let committed: Settlement | undefined;
+  let replayed: Settlement | undefined;
+  // Lose the response after the real Inventory commit, then exercise the UI's
+  // exact replay. The owner responses and persisted result are never mocked.
+  await page.route(endpoint, async route => {
+    const request = route.request();
+    if (request.method() === 'PUT') {
+      expect(await request.headerValue('x-erp4us-tenant')).toBe(tenant);
+      expect(await request.headerValue('x-erp4us-organization')).toBe(organization);
+      expect(request.postDataJSON()).toEqual(intent);
+      const owner = await route.fetch({ maxRedirects: 0 });
+      try {
+        submissions++;
+        expect(owner.status(), `Inventory settlement attempt ${submissions}`).toBe(submissions === 1 ? 201 : 200);
+        if (submissions === 1) {
+          committed = await owner.json();
+          return await route.abort('connectionreset');
+        }
+        replayed = await owner.json();
+        return await route.fulfill({ response: owner });
+      } finally {
+        await owner.dispose();
+      }
+    }
+    if (submissions === 1 && loseReadback) {
+      loseReadback = false;
+      return route.abort('connectionreset');
+    }
+    return route.continue();
+  });
+  await region.getByRole('button', { name: 'Submit reviewed settlement' }).click();
+  await expect(region).toContainText('still unconfirmed');
+  await region.getByRole('button', { name: 'Replay exact decision' }).click();
+  await expect(region.getByRole('heading', { name: 'Consumed', exact: true })).toBeVisible();
+  expect(submissions).toBe(2);
+  expect(replayed).toEqual(committed);
+  await page.unroute(endpoint);
+  await page.getByRole('link', { name: 'Saved customer order', exact: true }).click();
+  const [readback] = await Promise.all([
+    page.waitForResponse(response => response.url() === endpoint && response.request().method() === 'GET'),
+    page.getByRole('link', { name: 'Allocate confirmed line in a warehouse' }).click(),
+  ]);
+  expect(readback.status()).toBe(200);
+  expect((await readback.json()).settlement).toEqual(committed);
+  await expect(region).toContainText('Recorded stock changes');
+  await expect(region).toContainText(intent.reason);
+  await expect(region.getByRole('button')).toHaveCount(0);
+  await page.screenshot({ path: join(artifacts, '08-settlement-readback.png') });
+  if (!committed) throw new Error('Inventory did not return a committed settlement');
+  return committed;
 }
 
 export async function verifySourceWorkspace(page: Page, fixture: {
