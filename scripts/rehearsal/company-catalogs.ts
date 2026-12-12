@@ -6,7 +6,7 @@ import { expect, test, type Locator, type Page, type Response } from '@playwrigh
 import { novaMotion } from './support/preview-browser';
 import { historyId, runHistory, type OwnerRequestOptions } from './platform-company-history';
 import { runLocatedHistory, type LocatedConfig } from './platform-located-history';
-import { verifyCompanySelector, verifySourceWorkspace } from './platform-source-workspace';
+import { allocateInSourceWorkspace, verifyCompanySelector, verifySourceWorkspace } from './platform-source-workspace';
 
 const exec = promisify(execFile);
 const origin = process.env.ERP4US_CATALOG_WORKSPACE_ORIGIN ?? 'http://127.0.0.1:4200';
@@ -915,12 +915,26 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
         orders, bomsPerCompany, sources, endpoints: { manufacturing, sales, procurement: run.procurement },
         request, restart: () => restart(['manufacturing', 'sales', 'procurement']),
       });
-      if (run.located) {
+      if (run.located && run.workspaceArtifacts) {
         const located = run.located;
-        await test.step('Reconcile scoped located admissions with Sales, stock, and journal readback', () =>
+        const artifacts = run.workspaceArtifacts;
+        await test.step('Reconcile scoped admissions and settlements with Sales, stock, and journal readback', () =>
           runLocatedHistory(located, {
             automation: sources[0], neighbor: sources[1], sales, automationOrders, request,
             restart: () => restart(['inventory', 'sales']),
+            allocateInWorkspace: async (order, warehouse, command) => {
+              const context = await browser.newContext({ baseURL: origin, ignoreHTTPSErrors: true });
+              try {
+                const workspace = await context.newPage();
+                const authorization = await signIn(workspace, 'warehouse allocation');
+                return await allocateInSourceWorkspace(workspace, {
+                  bearer: authorization, tenant, organizations, artifacts, order, command,
+                  organization: located.legacyOrganization, warehouseCode: warehouse.code,
+                });
+              } finally {
+                await context.close();
+              }
+            },
           }));
       }
     }
