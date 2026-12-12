@@ -41,6 +41,7 @@ type Run = {
   procurement: string; quoteSamples: Record<string, string>;
   reference: { prefix: string; manufacturing: string; sales: string } | null;
   history: [orders: number, bomsPerCompany: number] | null;
+  workspaceArtifacts?: string | null;
 };
 
 test.use({ ignoreHTTPSErrors: true }); // The disposable Preview certificate only.
@@ -225,6 +226,7 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
       ({ directory, historyProducts, ...summary }) => summary))}`);
   });
 
+  async function verifyLegacyWorkspace() {
   const input = page.getByRole('textbox', { name: 'What do you want to do?' });
   const submit = page.locator('#workspace-goal-entry form')
     .getByRole('button', { name: 'Continue', exact: true });
@@ -619,6 +621,9 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
     await returnToFirstPage(company, role, rows, () => selectCompany(company));
     console.log(`NovaMotion v2 partner search, submit to rendered result (ms): ${JSON.stringify(samples)}`);
   });
+  }
+
+  if (!run.workspaceArtifacts) await verifyLegacyWorkspace();
 
   async function readQuoteSamples() {
     const goods = companies.filter(company => company.catalog === 'goods');

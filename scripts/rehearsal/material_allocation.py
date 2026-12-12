@@ -37,6 +37,8 @@ SAVED_OFFERS_UI = "c4f841a433677f33aba4a400e8be2d37067f73e8"
 # from the Workspace goal. Keep the v2 Automation and HTTPS bookmark pins separate.
 ARTICLE_SEARCH_BACKEND = "f422b30763dc785df15c7b1b6f2d42b52d818b74"
 ARTICLE_SEARCH_UI = "93ee3a4b74d971ae57f6931130877ad705b9748a"
+SOURCE_WORKSPACE_BACKEND = "a3a42bb3d672fad46011e527a50b197c449217df"
+SOURCE_WORKSPACE_UI = "746a3a8e0d1390672ebda4e876ab35102e7f3052"
 EXECUTION_OVERLAY = "tests/integration/compose.execution-proof.yaml"
 PREVIEW_ISSUER = "https://127.0.0.1:9443/realms/erp4us-preview"
 SEED_SERVICES = ("manufacturing-seed", "master-data-seed", "inventory-seed")
@@ -608,7 +610,8 @@ def install_browser(ui, env):
 
 
 def rehearse_company_catalogs(work, backend, check_config, use_qualified_identity, counts,
-                              company_reference, development, company_history=None):
+                              company_reference, development, company_history=None,
+                              workspace_artifacts=None, serve=False):
     total, customers, suppliers = counts
     sys.path.insert(0, str(backend / "tests/integration"))
     import execution_browser as execution
@@ -620,14 +623,15 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
     execution.run(["python3", "scripts/preview-identity.py", "prepare"], env, timeout=30)
     manifest = novamotion_v2.prepare_memberships(
         backend, Path(env["ERP4US_IDENTITY_DIR"]), PREVIEW_ISSUER, company_reference,
-        company_history=company_history is not None,
+        company_history=company_history is not None, source_workspace=workspace_artifacts is not None,
     )
     https_identity = work / "manual-draft-identity"
     https_env = env | {"ERP4US_IDENTITY_DIR": str(https_identity)}
-    novamotion_v2.prepare_https_identity(backend, https_identity)
-    novamotion_v2.prepare_memberships(
-        backend, https_identity, novamotion_v2.HTTPS_ISSUER, manual_draft=True,
-    )
+    if workspace_artifacts is None:
+        novamotion_v2.prepare_https_identity(backend, https_identity)
+        novamotion_v2.prepare_memberships(
+            backend, https_identity, novamotion_v2.HTTPS_ISSUER, manual_draft=True,
+        )
     https_overlay = ["-f", str(HERE / "compose.manual-draft.yaml")]
     synthetic_identity = work / "catalog-seed-identity"
     seed_env = env | {
@@ -639,8 +643,15 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
     compose = ["docker", "compose"] if shutil.which("docker") else ["docker-compose"]
     compose += ["--env-file", env["ERP4US_ENV_FILE"], "-f", "compose.yaml",
                 "-f", "compose.delivery.yaml", "-f", "compose.manufacturing.yaml",
-                 "-f", "compose.procurement.yaml", "-f", "compose.preview-identity.yaml",
-                 "-f", "tests/integration/compose.novamotion-v2.yaml"]
+                "-f", "compose.procurement.yaml", "-f", "compose.preview-identity.yaml"]
+    if workspace_artifacts is None:
+        compose += ["-f", "tests/integration/compose.novamotion-v2.yaml"]
+    else:
+        # The newer owner's v2 overlay also configures Inventory workers.
+        # This catalog/history run only needs Procurement's local review key.
+        review_override = work / "quote-review.yaml"
+        write_quote_review_override(review_override)
+        compose += ["-f", str(review_override)]
     reference = None
     if company_reference:
         compose += ["-f", "compose.sales.yaml"]
@@ -659,11 +670,13 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
     execution.run([*compose, "config", "--quiet"], env, timeout=30)
     if check_config:
         execution.run([*compose, "config", "--quiet"], seed_env, timeout=30)
-        execution.run([*compose, *https_overlay, "config", "--quiet"], https_env, timeout=30)
+        if workspace_artifacts is None:
+            execution.run([*compose, *https_overlay, "config", "--quiet"], https_env, timeout=30)
         return
     require_unused_project(backend, env)
-    ports = [4200, novamotion_v2.WORKSPACE_HTTPS_PORT, 9443,
-             int(env["ERP4US_PORT"]), int(env["ERP4US_PROCUREMENT_PORT"])]
+    ports = [4200, 9443, int(env["ERP4US_PORT"]), int(env["ERP4US_PROCUREMENT_PORT"])]
+    if workspace_artifacts is None:
+        ports.append(novamotion_v2.WORKSPACE_HTTPS_PORT)
     if reference:
         ports += [int(env["ERP4US_MANUFACTURING_PORT"]), int(env["ERP4US_SALES_PORT"])]
     for port in ports:
@@ -672,7 +685,7 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
             probe.bind(("127.0.0.1", port))
             probe.listen(1)
 
-    ui = checkout(work, "erp4us-ui", novamotion_v2.UI)
+    ui = checkout(work, "erp4us-ui", SOURCE_WORKSPACE_UI if workspace_artifacts else novamotion_v2.UI)
     shutil.copyfile(HERE / "company-catalogs.ts", ui / "tests/platform-company-catalogs.spec.ts")
     shutil.copyfile(HERE / "company-history.ts", ui / "tests/platform-company-history.ts")
     shutil.copyfile(HERE / "manual-draft.playwright.ts", ui / "playwright.manual-draft.ts")
@@ -712,17 +725,16 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
             execution.run([*compose, "up", "--build", "--wait", "--wait-timeout", "90",
                            "manufacturing", "sales"], env, timeout=1200)
         config = json.loads((backend / "ui/public/demo-oidc.json").read_text(encoding="utf-8"))
-        (ui / "public/demo-oidc.json").write_text(json.dumps(config | {
-            "workspaceArticleSearch": True,
-            "workspaceIntentGateway": True,
-        }), encoding="utf-8")
-        executable = quote_model.build_registry(work, backend, env)
-        with quote_model.registry(executable, work, env) as registry_port:
+        if workspace_artifacts is None:
+            config.update(workspaceArticleSearch=True, workspaceIntentGateway=True)
+        (ui / "public/demo-oidc.json").write_text(json.dumps(config), encoding="utf-8")
+
+        def verify_catalogs(**browser_env):
             subprocess.run(
                 ["npm", "run", "test:e2e", "--", "--workers=1", "--trace=off", "--grep",
                  "NovaMotion v2 company catalogs", "tests/platform-company-catalogs.spec.ts"],
                 cwd=ui, env=env | {
-                    "ERP4US_QUOTE_REGISTRY_PORT": registry_port,
+                    **browser_env,
                     "ERP4US_COMPANY_CATALOGS": json.dumps({
                         "manifest": str(manifest), "backend": str(backend), "compose": compose,
                         "total": total, "seed": seed, "customers": customers, "suppliers": suppliers,
@@ -731,14 +743,27 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
                          "quoteSamples": quote_samples,
                          "reference": reference,
                          "history": novamotion_v2.HISTORY_PROFILES.get(company_history),
+                         "workspaceArtifacts": str(workspace_artifacts) if workspace_artifacts else None,
                      }),
                  }, check=True, timeout=1800 if company_history == "rich" else 960,
             )
-        rehearse_manual_draft_bookmark(ui, execution, https_compose, https_env, manifest)
+        if workspace_artifacts is None:
+            executable = quote_model.build_registry(work, backend, env)
+            with quote_model.registry(executable, work, env) as registry_port:
+                verify_catalogs(ERP4US_QUOTE_REGISTRY_PORT=registry_port)
+            rehearse_manual_draft_bookmark(ui, execution, https_compose, https_env, manifest)
+        else:
+            verify_catalogs()
+            if serve:
+                print("Workspace: http://127.0.0.1:4200/local-access (Ctrl-C to tear down). "
+                      f"Disposable Preview login file: {env['ERP4US_IDENTITY_DIR']}/credentials.json",
+                      flush=True)
+                subprocess.run(["npm", "start"], cwd=ui, env=env, check=True)
     finally:
         try:
-            execution.run([*https_compose, "down", "--volumes", "--remove-orphans"],
-                          https_env, timeout=180)
+            if workspace_artifacts is None:
+                execution.run([*https_compose, "down", "--volumes", "--remove-orphans"],
+                              https_env, timeout=180)
         finally:
             # The original Keycloak volume is no longer mounted in the HTTPS
             # model. Tear down the original model to remove that volume too.
@@ -925,12 +950,24 @@ def main():
                          help="run the standalone v2 catalog and quote proof (default: 120 Articles)")
     catalog.add_argument("--company-profile", choices=novamotion_v2.DEVELOPMENT_PROFILES,
                          help="run a bilingual v2 development fixture (quick or rich)")
+    catalog.add_argument("--source-workspace", type=Path, metavar="SCREENSHOT_DIR",
+                         help="rehearse the rich history on the pinned source-development Workspace")
+    parser.add_argument("--serve", action="store_true",
+                        help="keep the source Workspace running on loopback after readback")
     parser.add_argument("--company-reference", action="store_true",
                         help="also author one v2 BOM and verify the priced Sales order and requirements")
     parser.add_argument("--company-history", nargs="?", const="quick",
                         choices=novamotion_v2.HISTORY_PROFILES,
                         help="also rehearse linked v2 business history (quick by default)")
     args = parser.parse_args()
+    if args.serve and (args.source_workspace is None or args.check_config):
+        parser.error("--serve requires a live --source-workspace rehearsal")
+    workspace_artifacts = None
+    if args.source_workspace is not None:
+        if args.company_history not in (None, "rich"):
+            parser.error("--source-workspace always uses rich linked history")
+        args.company_history = "rich"
+        workspace_artifacts = args.source_workspace.resolve()
     if args.company_history:
         if args.company_catalogs is not None:
             parser.error("--company-history uses --company-profile, not --company-catalogs")
@@ -970,13 +1007,14 @@ def main():
     with TemporaryDirectory(prefix="erp4us-allocation-") as directory:
         work = Path(directory)
         if counts is not None:
-            backend = checkout(work, "erp4us", novamotion_v2.BACKEND)
+            backend = checkout(work, "erp4us", SOURCE_WORKSPACE_BACKEND
+                               if workspace_artifacts else novamotion_v2.BACKEND)
             if args.company_profile:
                 print(f"NovaMotion development profile: {args.company_profile}", flush=True)
                 novamotion_v2.apply_development_catalog(backend)
             rehearse_company_catalogs(work, backend, args.check_config, args.qualified_identity,
                                       counts, args.company_reference, bool(args.company_profile),
-                                      args.company_history)
+                                      args.company_history, workspace_artifacts, args.serve)
             return
         backend_pin, ui_pin = BACKEND, UI
         if args.article_search:
