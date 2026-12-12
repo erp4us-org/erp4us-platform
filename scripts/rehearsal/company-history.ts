@@ -11,11 +11,15 @@ type Source = {
   customers: Partner[];
   supplier: Partner;
 };
-type Order = {
+export type Order = {
   id: string;
+  revision: number;
   line: { id: string; sku: string; product_revision: string; pieces: string };
   confirmation_event_id: string;
 };
+export type OwnerRequestOptions = { wrongTenant?: boolean; method?: 'PUT' };
+export type OwnerRequest = <T>(path: string, company: { organization: string }, statuses: number[],
+  data?: object, options?: OwnerRequestOptions) => Promise<T>;
 type Requirement = { sku: string; name: string; pieces: string; unit: string };
 type ManualDraft = { draft_id: string; line: { quantity: string } };
 type Reads = { boms: unknown[]; requirements: unknown[]; orders: Order[]; drafts: ManualDraft[] };
@@ -38,7 +42,7 @@ export async function runHistory({ orders, bomsPerCompany, sources, endpoints, r
   bomsPerCompany: number;
   sources: Source[];
   endpoints: { manufacturing: string; sales: string; procurement: string };
-  request: <T>(path: string, company: Source, statuses: number[], data?: object, wrongTenant?: boolean) => Promise<T>;
+  request: OwnerRequest;
   restart: () => Promise<void>;
 }) {
   const [automation, neighbor] = sources;
@@ -179,7 +183,7 @@ export async function runHistory({ orders, bomsPerCompany, sources, endpoints, r
         await request(draftDetail, neighbor, [404]);
         await request(`${bomPath}/${output.sku}/${revision}`, neighbor, [404]);
         if (mode === 'replay') await request(draftDetail, neighbor, [403], purchase);
-        await request(orderDetail, automation, [403], undefined, true);
+        await request(orderDetail, automation, [403], undefined, { wrongTenant: true });
       }
     }
 
@@ -210,4 +214,5 @@ export async function runHistory({ orders, bomsPerCompany, sources, endpoints, r
     console.log(`NovaMotion linked history owner restart: ${(performance.now() - started) / 1000}s`);
     expect(await phase('restart-read')).toEqual(seeded);
   });
+  return seeded.orders;
 }

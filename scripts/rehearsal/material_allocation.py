@@ -37,7 +37,7 @@ SAVED_OFFERS_UI = "c4f841a433677f33aba4a400e8be2d37067f73e8"
 # from the Workspace goal. Keep the v2 Automation and HTTPS bookmark pins separate.
 ARTICLE_SEARCH_BACKEND = "f422b30763dc785df15c7b1b6f2d42b52d818b74"
 ARTICLE_SEARCH_UI = "93ee3a4b74d971ae57f6931130877ad705b9748a"
-SOURCE_WORKSPACE_BACKEND = "a3a42bb3d672fad46011e527a50b197c449217df"
+SOURCE_WORKSPACE_BACKEND = "9706b6a908406eb625e684ba43706588baa69ed7"
 SOURCE_WORKSPACE_UI = "746a3a8e0d1390672ebda4e876ab35102e7f3052"
 EXECUTION_OVERLAY = "tests/integration/compose.execution-proof.yaml"
 PREVIEW_ISSUER = "https://127.0.0.1:9443/realms/erp4us-preview"
@@ -651,7 +651,9 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
         # This catalog/history run only needs Procurement's local review key.
         review_override = work / "quote-review.yaml"
         write_quote_review_override(review_override)
-        compose += ["-f", str(review_override)]
+        compose += ["-f", str(review_override), "-f", "compose.inventory.yaml",
+                    "-f", "tests/integration/compose.order-admission.yaml",
+                    "-f", str(HERE / "compose.source-inventory.yaml")]
     reference = None
     if company_reference:
         compose += ["-f", "compose.sales.yaml"]
@@ -679,6 +681,8 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
         ports.append(novamotion_v2.WORKSPACE_HTTPS_PORT)
     if reference:
         ports += [int(env["ERP4US_MANUFACTURING_PORT"]), int(env["ERP4US_SALES_PORT"])]
+    if workspace_artifacts:
+        ports.append(int(env["ERP4US_INVENTORY_PORT"]))
     for port in ports:
         with socket.socket() as probe:
             probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -689,6 +693,7 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
     shutil.copyfile(HERE / "company-catalogs.ts", ui / "tests/platform-company-catalogs.spec.ts")
     shutil.copyfile(HERE / "company-history.ts", ui / "tests/platform-company-history.ts")
     shutil.copyfile(HERE / "source-workspace.ts", ui / "tests/platform-source-workspace.ts")
+    shutil.copyfile(HERE / "located-history.ts", ui / "tests/platform-located-history.ts")
     if workspace_artifacts is None:
         shutil.copyfile(HERE / "manual-draft.playwright.ts", ui / "playwright.manual-draft.ts")
         shutil.copyfile(HERE / "quote-model-proxy.cjs", ui / "platform-quote-model-proxy.cjs")
@@ -724,7 +729,34 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
                        "master-data", "procurement"], env, timeout=180)
         if reference:
             execution.run([*compose, "up", "--build", "--wait", "--wait-timeout", "90",
-                           "manufacturing", "sales"], env, timeout=1200)
+                           "manufacturing", "sales", *(["inventory"] if workspace_artifacts else [])],
+                          env, timeout=1500 if workspace_artifacts else 1200)
+        located = None
+        if workspace_artifacts:
+            owner_manifest = json.loads(manifest.read_text(encoding="utf-8"))
+            [automation] = [company for company in owner_manifest["companies"]
+                            if company["prefix"] == novamotion_v2.REFERENCE_COMPANY]
+            located = {
+                "inventory": f"http://127.0.0.1:{env['ERP4US_INVENTORY_PORT']}",
+                "legacyOrganization": novamotion_v2.LEGACY_ORGANIZATION,
+                "legacyWarehouse": novamotion_v2.LEGACY_WAREHOUSE,
+                "automationWarehouse": novamotion_v2.AUTOMATION_WAREHOUSE,
+            }
+            run_seed = [*compose, "run", "--rm", "-T", "--no-deps"]
+            started = monotonic()
+            for command in (
+                ["master-data-seed"],
+                ["-e", "ERP4US_NOVAMOTION_PROFILE=v1", "master-data-catalog-seed"],
+                ["manufacturing-seed"],
+                ["inventory-seed", "provision-warehouse"],
+                ["inventory-seed"],
+                ["-e", "ERP4US_INVENTORY_AUTOMATION_PROOF=1",
+                 "-e", f"INVENTORY_TENANT_ID={owner_manifest['tenant']}",
+                 "-e", f"INVENTORY_ORGANIZATION_ID={automation['organization']}",
+                 "-e", f"INVENTORY_WAREHOUSE_ID={located['automationWarehouse']}", "inventory-seed"],
+            ):
+                execution.run([*run_seed, *command], env, timeout=60)
+            print(f"NovaMotion located owner fixture seed: {monotonic() - started:.2f}s", flush=True)
         config = json.loads((backend / "ui/public/demo-oidc.json").read_text(encoding="utf-8"))
         if workspace_artifacts is None:
             config.update(workspaceArticleSearch=True, workspaceIntentGateway=True)
@@ -744,7 +776,8 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
                          "quoteSamples": quote_samples,
                          "reference": reference,
                          "history": novamotion_v2.HISTORY_PROFILES.get(company_history),
-                         "workspaceArtifacts": str(workspace_artifacts) if workspace_artifacts else None,
+                          "workspaceArtifacts": str(workspace_artifacts) if workspace_artifacts else None,
+                         "located": located,
                      }),
                  }, check=True, timeout=1800 if company_history == "rich" else 960,
             )

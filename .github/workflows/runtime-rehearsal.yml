@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       source_workspace:
-        description: Rehearse the rich NovaMotion history in the merged source Workspace
+        description: Rehearse rich NovaMotion history and located admissions in the source Workspace
         type: boolean
         default: false
 
@@ -140,7 +140,7 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
         run: python3 -B scripts/rehearsal/material_allocation.py --qualified-identity --company-history rich
-      - name: Rehearse rich history in the source Workspace with real OIDC
+      - name: Rehearse rich history and located admissions in the source Workspace with real OIDC
         if: matrix.lane == 'v2-catalogs-reference' && github.event_name == 'workflow_dispatch' && inputs.source_workspace
         env:
           TMPDIR: ${{ runner.temp }}

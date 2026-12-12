@@ -35,15 +35,25 @@ HISTORY_PROFILES = {
 QUOTES_PER_COMPANY = 4
 REFERENCE_COMPANY = "NM2-AUT"
 MANUAL_DRAFT_COMPANY = "NM2-TRD"
+# Scoped owner fixtures at the source Workspace Backend pin.
+LEGACY_ORGANIZATION = "3e793fb5-75a7-45f6-8f66-45a58fcec674"
+LEGACY_WAREHOUSE = "49e7372b-0b8d-4363-b610-99ce38348825"
+AUTOMATION_WAREHOUSE = "a295097f-937a-4fcb-99c8-6bf86ca3ad98"
+LOCATED_OPERATE = [
+    "inventory.warehouse.read", "inventory.reservation.read",
+    "inventory.warehouse.write", "inventory.warehouse-stock.read",
+    "inventory.warehouse-stock.reserve", "inventory.warehouse-stock.journal.read",
+]
 BOM_PERMISSIONS = [
     "manufacturing.bom-revision.create",
     "manufacturing.plan.read",
 ]
-REFERENCE_PERMISSIONS = BOM_PERMISSIONS + [
+SALES_PERMISSIONS = [
     "sales.order.draft.create",
     "sales.order.read",
     "sales.order.confirm",
 ]
+REFERENCE_PERMISSIONS = BOM_PERMISSIONS + SALES_PERMISSIONS
 PERMISSIONS = [
     "master-data.article.read",
     "master-data.article-unit-roles.read",
@@ -174,8 +184,11 @@ def prepare_memberships(backend, identity, issuer, company_reference=False, manu
                 ["procurement.manual-draft.read", "procurement.manual-draft.write"]
                 if company_history and company["prefix"] == REFERENCE_COMPANY else []
             ) + (
-                ["master-data.article.rename"]
+                ["master-data.article.rename", "inventory.material-plan.read", *LOCATED_OPERATE]
                 if source_workspace and company["prefix"] == REFERENCE_COMPANY else []
+            ) + (
+                ["inventory.reservation.read"]
+                if source_workspace and company["prefix"] == "NM2-TIM" else []
             ) + (
                 BOM_PERMISSIONS + ["sales.order.read", "procurement.manual-draft.read"]
                 if company_history and company["catalog"] == "goods"
@@ -184,5 +197,13 @@ def prepare_memberships(backend, identity, issuer, company_reference=False, manu
         }
         for company in companies
     ]
+    if source_workspace:
+        production["grants"].append({
+            "tenant_id": manifest["tenant"],
+            "organization_id": LEGACY_ORGANIZATION,
+            "permissions": PERMISSIONS + SALES_PERMISSIONS + LOCATED_OPERATE + [
+                "manufacturing.plan.read", "inventory.warehouse-stock.place",
+            ],
+        })
     policy_path.write_text(json.dumps(policy), encoding="utf-8")
     return manifest_path

@@ -1,0 +1,6 @@
+# Use the owner's physical opening seed without enabling the receiving routes.
+services:
+  inventory:
+    build:
+      args:
+        ERP4US_INVENTORY_RECEIVING_PROOF_BUILD: "1"

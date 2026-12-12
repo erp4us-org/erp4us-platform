@@ -3,9 +3,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { promisify } from 'node:util';
 import { expect, test, type Locator, type Page, type Response } from '@playwright/test';
-import { fillKeycloakLogin, novaMotion } from './support/preview-browser';
-import { historyId, runHistory } from './platform-company-history';
-import { verifySourceWorkspace } from './platform-source-workspace';
+import { novaMotion } from './support/preview-browser';
+import { historyId, runHistory, type OwnerRequestOptions } from './platform-company-history';
+import { runLocatedHistory, type LocatedConfig } from './platform-located-history';
+import { verifyCompanySelector, verifySourceWorkspace } from './platform-source-workspace';
 
 const exec = promisify(execFile);
 const origin = process.env.ERP4US_CATALOG_WORKSPACE_ORIGIN ?? 'http://127.0.0.1:4200';
@@ -43,29 +44,71 @@ type Run = {
   reference: { prefix: string; manufacturing: string; sales: string } | null;
   history: [orders: number, bomsPerCompany: number] | null;
   workspaceArtifacts?: string | null;
+  located?: LocatedConfig | null;
 };
 
 test.use({ ignoreHTTPSErrors: true }); // The disposable Preview certificate only.
 
-async function signIn(page: Page) {
+async function signIn(page: Page, purpose: string) {
   const identity = process.env.ERP4US_IDENTITY_DIR;
   if (!identity) throw new Error('Missing disposable Preview identity directory');
-  const passwords = JSON.parse(readFileSync(`${identity}/credentials.json`, 'utf8'));
+  const authorizationEndpoint = `${issuer}/protocol/openid-connect/auth`;
+  const tokenEndpoint = `${issuer}/protocol/openid-connect/token`;
+  const callback = `${origin}/auth/callback`;
+  const sessionEndpoint = `${origin}/v1/session`;
+  const endpoint = (url: URL) => url.origin + url.pathname;
+  const statuses = new Map<string, number>();
+  const observe = (response: Response) => {
+    const target = endpoint(new URL(response.url()));
+    if ([authorizationEndpoint, tokenEndpoint, callback, sessionEndpoint].includes(target)) {
+      statuses.set(target, response.status());
+    }
+  };
+  let phase = 'open Workspace access';
+  page.on('response', observe);
   try {
-    await page.goto('/local-access');
-    const [session] = await Promise.all([
-      page.waitForRequest(`${origin}/v1/session`),
-      fillKeycloakLogin(page, issuer, 'production', passwords.production),
+    const entry = await page.goto(`${origin}/local-access`);
+    if (entry?.status() !== 200 || page.url() !== `${origin}/local-access`) {
+      throw new Error('Unexpected Workspace access route');
+    }
+    phase = 'verify Keycloak authorization target';
+    await Promise.all([
+      page.waitForURL(url => endpoint(url) === authorizationEndpoint, { waitUntil: 'commit', timeout: 15_000 }),
+      page.getByRole('button', { name: 'Sign in with Keycloak' }).click({ timeout: 15_000 }),
     ]);
+    const authorization = new URL(page.url());
+    if (authorization.searchParams.get('redirect_uri') !== callback ||
+        authorization.searchParams.get('client_id') !== 'erp4us-workspace') {
+      throw new Error('Unexpected Workspace OIDC client or redirect');
+    }
+    phase = 'fill disposable Keycloak form';
+    const passwords = JSON.parse(readFileSync(`${identity}/credentials.json`, 'utf8'));
+    await page.locator('#username').fill('production', { timeout: 10_000 });
+    await page.locator('#password').fill(passwords.production, { timeout: 10_000 });
+    phase = 'submit login and verify browser session';
+    const [session] = await Promise.all([
+      page.waitForResponse(response => response.url() === sessionEndpoint &&
+        response.request().method() === 'GET', { timeout: 20_000 }),
+      page.locator('#kc-login').click({ timeout: 15_000 }),
+    ]);
+    if (statuses.get(callback) !== 200 || statuses.get(tokenEndpoint) !== 200 || session.status() !== 200) {
+      throw new Error('OIDC callback, token exchange or session did not succeed');
+    }
+    const bearer = await session.request().headerValue('authorization');
+    if (!bearer?.startsWith('Bearer ')) throw new Error('Missing verified browser bearer');
+    phase = 'verify signed-in Workspace';
+    await expect(page).toHaveURL(`${origin}/`, { timeout: 20_000 });
     await expect(page.getByLabel('Company and organization')).toBeVisible({ timeout: 20_000 });
-    await expect(page).toHaveURL(`${origin}/`);
-    const bearer = await session.headerValue('authorization');
-    if (bearer?.startsWith('Bearer ')) return bearer;
+    return bearer;
   } catch {
-    // Login failure diagnostics must not display fixture credentials or OIDC callback URLs.
-    throw new Error('Disposable Keycloak catalog-reader login failed');
+    const status = (target: string) => statuses.get(target) ?? 'not observed';
+    // Playwright errors can include credentials or callback queries. Report only fixed phases and statuses.
+    throw new Error(`Disposable Keycloak login (${purpose}) failed at ${phase} `
+      + `(authorize: ${status(authorizationEndpoint)}, callback: ${status(callback)}, `
+      + `token: ${status(tokenEndpoint)}, session: ${status(sessionEndpoint)})`);
+  } finally {
+    page.off('response', observe);
   }
-  throw new Error('Missing verified browser bearer');
 }
 
 async function reopenWithSso(page: Page, href: string, navigate: () => Promise<unknown>, signedOut: Locator) {
@@ -89,10 +132,11 @@ async function reopenWithSso(page: Page, href: string, navigate: () => Promise<u
   throw new Error('Missing verified browser bearer after sign-in');
 }
 
-async function callOwner(page: Page, path: string, access: Record<string, string>, data?: object) {
+async function callOwner(page: Page, path: string, access: Record<string, string>, data?: object,
+                         method = data ? 'POST' : 'GET') {
   try {
     return await page.request.fetch(path, {
-      headers: access, method: data ? 'POST' : 'GET', data, maxRedirects: 0, timeout: 10_000,
+      headers: access, method, data, maxRedirects: 0, timeout: 10_000,
     });
   } catch {
     throw new Error(`Catalog owner request failed: ${path.split('?')[0]}`);
@@ -108,20 +152,19 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
   const { companies, tenant }: { companies: Company[]; tenant: string } =
     JSON.parse(readFileSync(run.manifest, 'utf8'));
   const [docker, ...compose] = run.compose;
-  let bearer = await signIn(page);
+  let bearer = await signIn(page, 'catalog entry');
   const headers = (company: Pick<Company, 'organization'>) => ({
     authorization: bearer,
     'x-erp4us-tenant': tenant,
     'x-erp4us-organization': company.organization,
   });
   const selector = page.getByLabel('Company and organization');
-  const label = (company: Company) => `${tenant.slice(0, 8)} / ${company.organization.slice(0, 8)}`;
+  const organizations = companies.map(company => company.organization);
+  if (run.located) organizations.push(run.located.legacyOrganization);
+  const scopeValues = await verifyCompanySelector(page, bearer, tenant, organizations);
   const defaultScope = await selector.inputValue();
-  const defaultLabel = (await selector.locator('option:checked').innerText()).trim();
   const companyCount = (total: number, index: number) =>
     Math.floor(total / companies.length) + Number(index < total % companies.length);
-  expect((await selector.locator('option').allTextContents()).map(text => text.trim()).sort())
-    .toEqual(companies.map(label).sort());
 
   const call = (path: string, access: Record<string, string>, data?: object) =>
     callOwner(page, path, access, data);
@@ -237,7 +280,7 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
   const notice = page.locator('#workspace-goal-notice');
 
   async function selectCompany(company: Company) {
-    await selector.selectOption({ label: label(company) });
+    await selector.selectOption({ value: scopeValues.get(company.organization)! });
     // The pinned Workspace resets its form in a scope-change effect.
     await expect(input, `Workspace input reset for ${company.name}`).toHaveValue('');
   }
@@ -592,7 +635,7 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
 
     // Both companies are granted. Use a bookmark outside the default
     // selection to prove that even a granted link cannot change scope itself.
-    const index = Number(defaultLabel === label(companies[0]));
+    const index = Number(defaultScope === scopeValues.get(companies[0].organization));
     const company = companies[index];
     const role = partnerRoles[index];
     const rows = initial[index].directory.filter(row => row.roles.includes(role));
@@ -819,8 +862,7 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
       expect(planned.status(), 'Manufacturing requirements for the confirmed Automation line').toBe(200);
       expect(await planned.json()).toEqual(originalRequirements);
       console.log(`NovaMotion v2 ${prefix}: confirmed ${product.sku}/${revision} × 3 at EUR 1290.00/EA; `
-        + `Manufacturing previews 6 EA of ${component.sku}. First downstream gap: the pinned Inventory `
-        + 'execution proof only accepts the legacy warehouse scope; no Automation reservation or saved material plan.');
+        + `Manufacturing previews 6 EA of ${component.sku}.`);
     });
 
     if (run.history) {
@@ -835,41 +877,52 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
           supplier: initial[index].directory.find(partner => partner.code === `${company.prefix}-SUPPLIER`)!,
         }];
       });
-      await runHistory({
-        orders, bomsPerCompany, sources, endpoints: { manufacturing, sales, procurement: run.procurement },
-        async request<T>(path: string, scope: Pick<Company, 'organization'>, statuses: number[],
-                         data?: object, wrongTenant = false) {
-          if (performance.now() > refreshAfter) {
-            const session = await browser.newContext({ baseURL: origin, ignoreHTTPSErrors: true });
-            try {
-              bearer = await signIn(await session.newPage());
-              // Stay well within the pinned Preview realm's 15-minute bearer lifetime.
-              refreshAfter = performance.now() + 10 * 60_000;
-            } finally {
-              await session.close();
-            }
-          }
-          const access = headers(scope);
-          if (wrongTenant) access['x-erp4us-tenant'] = historyId(tenant, 'foreign-tenant', 1);
-          const response = await call(path, access, data);
+      async function request<T>(
+        path: string, scope: Pick<Company, 'organization'>, statuses: number[], data?: object,
+        { wrongTenant = false, method }: OwnerRequestOptions = {},
+      ): Promise<T> {
+        if (performance.now() > refreshAfter) {
+          const session = await browser.newContext({ baseURL: origin, ignoreHTTPSErrors: true });
           try {
-            expect(statuses, path.split('?')[0]).toContain(response.status());
-            return response.ok() ? await response.json() as T : undefined as T;
+            bearer = await signIn(await session.newPage(), 'history bearer renewal');
+            // Stay well within the pinned Preview realm's 15-minute bearer lifetime.
+            refreshAfter = performance.now() + 10 * 60_000;
           } finally {
-            await response.dispose();
+            await session.close();
           }
-        },
-        async restart() {
-          const owners = ['manufacturing', 'sales', 'procurement'];
-          const options = { cwd: run.backend, timeout: 120_000 };
-          try {
-            await exec(docker, [...compose, 'restart', ...owners], options);
-            await exec(docker, [...compose, 'up', '--no-build', '--wait', '--wait-timeout', '90', ...owners], options);
-          } catch {
-            throw new Error('Restart or readiness failed for the disposable history owners');
-          }
-        },
+        }
+        const access = headers(scope);
+        if (wrongTenant) access['x-erp4us-tenant'] = historyId(tenant, 'foreign-tenant', 1);
+        const verb = method ?? (data ? 'POST' : 'GET');
+        const response = await callOwner(page, path, access, data, verb);
+        try {
+          expect(statuses, `${verb} ${path.split('?')[0]}`).toContain(response.status());
+          return response.ok() ? await response.json() as T : undefined as T;
+        } finally {
+          await response.dispose();
+        }
+      }
+      async function restart(owners: string[]) {
+        const options = { cwd: run.backend, timeout: 120_000 };
+        try {
+          await exec(docker, [...compose, 'restart', ...owners], options);
+          await exec(docker, [...compose, 'up', '--no-build', '--wait', '--wait-timeout', '90', ...owners], options);
+        } catch {
+          throw new Error('Restart or readiness failed for the disposable history owners');
+        }
+      }
+      const automationOrders = await runHistory({
+        orders, bomsPerCompany, sources, endpoints: { manufacturing, sales, procurement: run.procurement },
+        request, restart: () => restart(['manufacturing', 'sales', 'procurement']),
       });
+      if (run.located) {
+        const located = run.located;
+        await test.step('Reconcile scoped located admissions with Sales, stock, and journal readback', () =>
+          runLocatedHistory(located, {
+            automation: sources[0], neighbor: sources[1], sales, automationOrders, request,
+            restart: () => restart(['inventory', 'sales']),
+          }));
+      }
     }
   }
 
@@ -878,9 +931,9 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
     const context = await browser.newContext({ baseURL: origin, ignoreHTTPSErrors: true });
     try {
       const workspace = await context.newPage();
-      const authorization = await signIn(workspace);
+      const authorization = await signIn(workspace, 'fresh Workspace after owner restart');
       await verifySourceWorkspace(workspace, {
-        bearer: authorization, tenant, company, neighbor,
+        bearer: authorization, tenant, company, neighbor, organizations,
         motors: initial[0].motors, partners: initial[0].directory, artifacts: run.workspaceArtifacts,
       });
     } finally {
@@ -892,6 +945,7 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
   const { stdout: services } = await exec(docker, [...compose, 'ps', '--services', '--status', 'running'], options);
   const expectedServices = ['master-data', 'mongo', 'preview-identity', 'procurement'];
   if (run.reference) expectedServices.push('manufacturing', 'sales');
+  if (run.located) expectedServices.push('inventory');
   expect(services.trim().split('\n').sort()).toEqual(expectedServices.sort());
   try {
     const { stdout } = await exec(docker, [...compose, 'ps', '-q', '--status', 'running'], options);
@@ -918,7 +972,7 @@ test('real HTTPS OIDC: reopen the owner-saved manual purchase draft bookmark', a
   const neighbor = companies.find(candidate => candidate.prefix === 'NM2-TIM');
   if (!company || !neighbor) throw new Error('Missing manual draft rehearsal scopes');
 
-  let bearer = await signIn(page);
+  let bearer = await signIn(page, 'purchase draft entry');
   const headers = (scope: Company) => ({
     authorization: bearer,
     'x-erp4us-tenant': tenant,
