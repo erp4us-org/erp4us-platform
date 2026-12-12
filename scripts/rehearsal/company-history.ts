@@ -22,8 +22,29 @@ export type OwnerRequest = <T>(path: string, company: { organization: string }, 
   data?: object, options?: OwnerRequestOptions) => Promise<T>;
 type Requirement = { sku: string; name: string; pieces: string; unit: string };
 type ManualDraft = { draft_id: string; line: { quantity: string } };
-type Reads = { boms: unknown[]; requirements: unknown[]; orders: Order[]; drafts: ManualDraft[] };
+type Reads = { boms: unknown[]; requirements: unknown[]; orders: Order[]; drafts: ManualDraft[]; numbers: string[] };
 type Phase = 'seed' | 'replay' | 'restart-read';
+
+export async function readOrderNumber(
+  request: OwnerRequest, sales: string, scope: { organization: string }, order: Order,
+  neighbor?: { organization: string },
+) {
+  const directory = `${sales}/v1/sales/order-directory`;
+  const page = await request<{ items: { order_number: string; order: Order }[] }>(
+    `${directory}?order_id=${order.id}`, scope, [200],
+  );
+  const number = page.items[0]?.order_number;
+  expect(number).toMatch(/^SO-[0-9]{8,19}$/);
+  expect(page).toEqual({ items: [{ order_number: number, order }], next_after: null });
+  if (neighbor) {
+    expect(await request(`${directory}?order_number=${number}`, scope, [200])).toEqual(page);
+    expect(await request(`${directory}?order_id=${order.id}`, neighbor, [200])).toEqual({
+      items: [], next_after: null,
+    });
+    await request(`${directory}?order_number=${number}`, scope, [403], undefined, { wrongTenant: true });
+  }
+  return number;
+}
 
 export function historyId(organization: string, kind: string, ordinal: number) {
   // RFC 9562 UUIDv5, using the company UUID and a versioned fixture business key.
@@ -37,13 +58,14 @@ export function historyId(organization: string, kind: string, ordinal: number) {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-export async function runHistory({ orders, bomsPerCompany, sources, endpoints, request, restart }: {
+export async function runHistory({ orders, bomsPerCompany, sources, endpoints, request, restart, numbered }: {
   orders: number;
   bomsPerCompany: number;
   sources: Source[];
   endpoints: { manufacturing: string; sales: string; procurement: string };
   request: OwnerRequest;
   restart: () => Promise<void>;
+  numbered: boolean;
 }) {
   const [automation, neighbor] = sources;
   expect(sources).toHaveLength(5);
@@ -93,7 +115,7 @@ export async function runHistory({ orders, bomsPerCompany, sources, endpoints, r
 
   async function phase(mode: Phase) {
     const started = performance.now();
-    const observed: Reads = { boms: [], requirements: [], orders: [], drafts: [] };
+    const observed: Reads = { boms: [], requirements: [], orders: [], drafts: [], numbers: [] };
     for (const company of sources) {
       expect(company.outputs).toHaveLength(bomsPerCompany);
       expect(company.supplier.code).toBe(`${company.prefix}-SUPPLIER`);
@@ -148,6 +170,10 @@ export async function runHistory({ orders, bomsPerCompany, sources, endpoints, r
         line: { sku: command.sku, product_revision: revision, pieces: command.pieces, unit: 'EA', unit_price: '1290.00' },
       });
       observed.orders.push(order);
+      const number = numbered
+        ? await readOrderNumber(request, endpoints.sales, automation, order, ordinal === 1 ? neighbor : undefined)
+        : undefined;
+      if (number) observed.numbers.push(number);
       ordered += Number(order.line.pieces);
       const need = await requirements(automation, order.line.sku, order.line.pieces);
       observed.requirements.push(need);
@@ -156,7 +182,7 @@ export async function runHistory({ orders, bomsPerCompany, sources, endpoints, r
       // Manual drafts have no foreign key to Sales or Manufacturing. Preserve the
       // actual references in the description and leave quote terms unresolved.
       const line = {
-        description: `${material.sku} for Sales ${order.id} line ${order.line.id} (${order.line.sku}/${revision})`,
+        description: `${material.sku} for Sales ${number ?? order.id} line ${order.line.id} (${order.line.sku}/${revision})`,
         quantity: material.pieces, unit: material.unit, supplier_id: supplier.id,
         source: null, price: null,
       };
@@ -191,11 +217,13 @@ export async function runHistory({ orders, bomsPerCompany, sources, endpoints, r
     expect(new Set(observed.orders.map(order => order.line.id)).size).toBe(orders);
     expect(new Set(observed.orders.map(order => order.confirmation_event_id)).size).toBe(orders);
     expect(new Set(observed.drafts.map(draft => draft.draft_id)).size).toBe(orders);
+    expect(new Set(observed.numbers).size).toBe(numbered ? orders : 0);
     expect(requested).toBe(2 * ordered);
     expect(drafted).toBe(requested);
     console.log(`NovaMotion linked history ${mode}: ${JSON.stringify({
       companies: sources.map(company => ({ company: company.prefix, boms: company.outputs.length })),
       boms: observed.boms.length, confirmedOrders: observed.orders.length, salesLines: observed.orders.length,
+      numberedOrders: observed.numbers.length,
       manualPurchaseDrafts: observed.drafts.length, orderedFinishedEA: ordered,
       requestedComponentEA: requested, draftedComponentEA: drafted,
       issuedPurchases: 0, productionOrders: 0, stockMovements: 0,

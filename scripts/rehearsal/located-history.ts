@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { historyId, type Order, type OwnerRequest } from './platform-company-history';
+import { historyId, readOrderNumber, type Order, type OwnerRequest } from './platform-company-history';
 
 type Scope = { organization: string };
 export type LocatedConfig = {
@@ -13,10 +13,10 @@ type AdmissionCommand = {
   warehouse_id: string; expected_warehouse_revision: number; expected_order_revision: number;
 };
 type Commitment = { location_id: string; quantity: string };
-type SettlementIntent = AdmissionCommand & {
+export type SettlementIntent = AdmissionCommand & {
   action: 'consume' | 'release'; reason: string; confirmation_event_id: string; commitments: Commitment[];
 };
-type Settlement = {
+export type Settlement = {
   intent: SettlementIntent; actor: string; recorded_at: string; quantity: string; physical_delta: string;
   effects: { location_id: string; physical_delta: string; held_delta: string; free_delta: string }[];
 };
@@ -34,11 +34,12 @@ const amounts = (physical: number, reserved: number): Quantities => ({
 });
 
 export async function runLocatedHistory(config: LocatedConfig, {
-  automation, neighbor, sales, automationOrders, request, restart, allocateInWorkspace,
+  automation, neighbor, sales, automationOrders, request, restart, allocateInWorkspace, settleInWorkspace,
 }: {
   automation: Scope; neighbor: Scope; sales: string; automationOrders: Order[];
   request: OwnerRequest; restart: () => Promise<void>;
   allocateInWorkspace: (order: Order, warehouse: Warehouse, command: AdmissionCommand) => Promise<unknown>;
+  settleInWorkspace: (order: Order, intent: SettlementIntent) => Promise<Settlement>;
 }) {
   const started = performance.now();
   const legacy = { organization: config.legacyOrganization };
@@ -55,19 +56,24 @@ export async function runLocatedHistory(config: LocatedConfig, {
   const [customer] = partners.items;
   expect(customer.code).toBe('CUS-ATLAS');
   const legacyOrders: Order[] = [];
-  for (const ordinal of [1, 2]) {
+  const legacyNumbers: string[] = [];
+  for (const [index, pieces] of ['4', '4', '1'].entries()) {
+    const ordinal = index + 1;
     const id = historyId(legacy.organization, 'located-order', ordinal);
-    const draft = { id, customer_id: customer.id, sku: legacySku, product_revision: revision, pieces: '4' };
+    const draft = { id, customer_id: customer.id, sku: legacySku, product_revision: revision, pieces };
     const saved = await request<Order>(orderPath, legacy, [201], draft);
     const confirm = { command_id: historyId(legacy.organization, 'located-confirm', ordinal), expected_revision: 1 };
     const confirmed = await request<Order>(`${orderPath}/${id}/confirmation`, legacy, [200], confirm);
     expect(confirmed).toEqual({ ...saved, revision: 2, status: 'confirmed',
       confirmation_event_id: expect.any(String), confirmed_at: expect.any(String) });
-    expect(confirmed.line).toMatchObject({ sku: legacySku, product_revision: revision, pieces: '4', unit: 'EA' });
+    expect(confirmed.line).toMatchObject({ sku: legacySku, product_revision: revision, pieces, unit: 'EA' });
     expect(await request(orderPath, legacy, [200], draft)).toEqual(saved);
     expect(await request(`${orderPath}/${id}/confirmation`, legacy, [200], confirm)).toEqual(confirmed);
     legacyOrders.push(confirmed);
+    legacyNumbers.push(await readOrderNumber(request, sales, legacy, confirmed, neighbor));
   }
+  expect(new Set(legacyNumbers).size).toBe(legacyOrders.length);
+  console.log(`Located Sales orders: ${legacyNumbers.join(', ')} in ${legacy.organization}`);
 
   async function adopt(scope: Scope, id: string, code: string) {
     const path = `${warehouses}/${id}`;
@@ -125,6 +131,9 @@ export async function runLocatedHistory(config: LocatedConfig, {
     ...automationSample.map(order => ({
       order, scope: automation, warehouse: config.automationWarehouse, warehouseRevision: 1, holds: [],
     })),
+    // Admit the follow-up order only after the second legacy order releases its one held EA.
+    { order: legacyOrders[2], scope: legacy, warehouse: layout.id, warehouseRevision: layout.revision,
+      holds: [{ location_id: b.id, quantity: '1' }] },
   ].map(({ order, scope, warehouse, warehouseRevision, holds }) => {
     const key = `${order.id}/${order.line.id}`;
     const requested = Number(order.line.pieces);
@@ -140,12 +149,14 @@ export async function runLocatedHistory(config: LocatedConfig, {
     };
   });
   const [consumeLine, releaseLine, target] = checks;
+  const followUp = checks.at(-1)!;
+  const initialChecks = checks.slice(0, -1);
   const put = { method: 'PUT' } as const;
   await request(target.path, automation, [409], { ...target.command, expected_order_revision: 1 }, put);
   await request(target.path, neighbor, [403], target.command, put);
   await request(target.path, automation, [403], target.command, { ...put, wrongTenant: true });
   await request(stocked.path, automation, [404]);
-  for (const check of checks) {
+  for (const check of initialChecks) {
     await request(check.path, check.scope, [404]);
     const admission = check === consumeLine
       ? await allocateInWorkspace(check.order, layout, check.command)
@@ -173,8 +184,11 @@ export async function runLocatedHistory(config: LocatedConfig, {
   const settlements = new Map<string, Settlement>();
   const settlementPath = (check: typeof target) => `${check.path}/settlement`;
 
-  async function readback() {
-    for (const check of checks) {
+  async function readback(final = true) {
+    for (const [index, order] of legacyOrders.entries()) {
+      expect(await readOrderNumber(request, sales, legacy, order)).toBe(legacyNumbers[index]);
+    }
+    for (const check of final ? checks : initialChecks) {
       expect(await request(check.path, check.scope, [200])).toEqual(check.expected);
       expect(await request(`${orderPath}/${check.order.id}`, check.scope, [200])).toEqual(check.order);
       expect(await request(settlementPath(check), check.scope, [200])).toEqual({
@@ -182,8 +196,8 @@ export async function runLocatedHistory(config: LocatedConfig, {
         settlement: settlements.get(check.key) ?? null,
       });
     }
-    const stock = settlements.size
-      ? await legacyBalance(2, 0, amounts(0, 0), amounts(1, 0))
+    const stock = final
+      ? await legacyBalance(1, 0, amounts(0, 0), amounts(0, 0))
       : await legacyBalance(6, 5, amounts(2, 2), amounts(3, 3));
     const automationStock = await request<Stock>(autoStock, automation, [200]);
     expect(automationStock).toMatchObject({ warehouse_id: config.automationWarehouse,
@@ -208,7 +222,7 @@ export async function runLocatedHistory(config: LocatedConfig, {
     }
   }
 
-  const admitted = await readback();
+  const admitted = await readback(false);
   const legacyRows = admitted.layouts[0].journal.rows;
   const autoRows = admitted.layouts[1].journal.rows;
   expect(legacyRows.filter(row => row.kind !== 'preview-opening')).toEqual(expect.arrayContaining(
@@ -227,22 +241,28 @@ export async function runLocatedHistory(config: LocatedConfig, {
   const admissionSeconds = (performance.now() - started) / 1000;
   const settlementStarted = performance.now();
   for (const check of checks) {
-    const consuming = check === consumeLine;
+    const consuming = check === consumeLine || check === followUp;
     const path = settlementPath(check);
     const intent: SettlementIntent = {
       ...check.command, action: consuming ? 'consume' : 'release',
       reason: consuming ? 'Reviewed NovaMotion picking commitment' : 'Close reviewed NovaMotion hold',
       confirmation_event_id: check.expected.confirmation_event_id, commitments: check.expected.commitments,
     };
-    if (consuming) {
+    if (check === consumeLine) {
       await request(path, legacy, [403], intent, { ...put, wrongTenant: true });
       await request(path, legacy, [409], { ...intent, commitments: intent.commitments.slice(1) }, put);
     } else if (check === target) {
       await request(path, automation, [409], { ...intent, action: 'consume' }, put);
       await request(path, neighbor, [403], intent, put);
       await request(path, neighbor, [404]);
+    } else if (check === followUp) {
+      await request(check.path, legacy, [404]);
+      expect(await request(check.path, legacy, [201], check.command, put)).toEqual(check.expected);
+      await legacyBalance(2, 1, amounts(0, 0), amounts(1, 1));
     }
-    const saved = await request<Settlement>(path, check.scope, [201], intent, put);
+    const saved = check === consumeLine
+      ? await settleInWorkspace(check.order, intent)
+      : await request<Settlement>(path, check.scope, [201], intent, put);
     expect(saved).toEqual({
       intent, actor: expect.any(String), recorded_at: expect.any(String), quantity: String(check.held),
       physical_delta: consuming ? String(-check.held) : '0',
@@ -252,7 +272,7 @@ export async function runLocatedHistory(config: LocatedConfig, {
       })),
     });
     settlements.set(check.key, saved);
-    if (consuming) {
+    if (check === consumeLine) {
       await request(path, legacy, [409], { ...intent, action: 'release' }, put);
       await legacyBalance(2, 1, amounts(0, 0), amounts(1, 1));
     }
@@ -277,7 +297,18 @@ export async function runLocatedHistory(config: LocatedConfig, {
   const heldEA = checks.reduce((sum, check) => sum + check.held, 0);
   const facts = [...settlements.values()];
   console.log(`NovaMotion located history: ${JSON.stringify({
-    companies: 2, warehouses: settled.layouts.length, admissions: checks.length, requestedEA, originallyHeldEA: heldEA,
+    companies: [legacy, automation].map(scope => {
+      const scoped = checks.filter(check => check.scope === scope);
+      const requested = scoped.reduce((sum, check) => sum + check.requested, 0);
+      const held = scoped.reduce((sum, check) => sum + check.held, 0);
+      const stock = scope === legacy ? settled.stock : settled.automationStock;
+      return {
+        organization: scope.organization, warehouse: scoped[0].command.warehouse_id,
+        admissions: scoped.length, requestedEA: requested, originallyHeldEA: held, shortageEA: requested - held,
+        settlementFacts: scoped.filter(check => settlements.has(check.key)).length, finalStockEA: stock.total,
+      };
+    }),
+    warehouses: settled.layouts.length, admissions: checks.length, requestedEA, originallyHeldEA: heldEA,
     shortageEA: requestedEA - heldEA, stockedFinishedEA: Number(settled.stock.total.physical),
     heldFinishedEA: Number(settled.stock.total.reserved), freeFinishedEA: Number(settled.stock.total.available),
     warehouseMovementRows: legacyRows.length + autoRows.length, locationPlacements: placements.length,

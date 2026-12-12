@@ -37,8 +37,8 @@ SAVED_OFFERS_UI = "c4f841a433677f33aba4a400e8be2d37067f73e8"
 # from the Workspace goal. Keep the v2 Automation and HTTPS bookmark pins separate.
 ARTICLE_SEARCH_BACKEND = "f422b30763dc785df15c7b1b6f2d42b52d818b74"
 ARTICLE_SEARCH_UI = "93ee3a4b74d971ae57f6931130877ad705b9748a"
-SOURCE_WORKSPACE_BACKEND = "96678f4781ea083cb949204e1f2794a987fdbb50"
-SOURCE_WORKSPACE_UI = "60e8ec349a9e0a81ddc14692dc7e17ee0b5f6e13"
+SOURCE_WORKSPACE_BACKEND = "0936a48a2cb0768558880343340fa1006be3b109"
+SOURCE_WORKSPACE_UI = "624b80edf574ec63c85b57a13dc20023a420a3bd"
 EXECUTION_OVERLAY = "tests/integration/compose.execution-proof.yaml"
 PREVIEW_ISSUER = "https://127.0.0.1:9443/realms/erp4us-preview"
 SEED_SERVICES = ("manufacturing-seed", "master-data-seed", "inventory-seed")
