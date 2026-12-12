@@ -457,10 +457,10 @@ has no BOM history. `--company-profile rich --company-history quick` combines
 the large catalog with the small workflow in the existing v2 CI lane.
 `--check-config --company-history [rich]` renders Compose without starting it.
 The catalog-only and original `--company-reference` commands remain available.
-The existing **Pinned runtime rehearsal** workflow can also be dispatched
-with `development_histories=true` on a ref containing this option. That run
-selects the rich history and warehouse extension in the existing matrix;
-pull requests keep their original quick history and v1 proof.
+For hosted repeat measurements, manually dispatch **Pinned runtime rehearsal**
+on a ref containing this option. That event runs only the rich history and
+warehouse extension in the existing matrix; it does not cancel the required
+pull request run, which keeps its quick history and original v1 proof.
 
 The browser signs in with the disposable Preview realm and uses that bearer
 with explicit tenant and organization selectors for owner HTTP requests:
@@ -551,13 +551,20 @@ as `NM2-AUT-EXECUTION`. The layout, `GENERAL` and both zero pool balances
 survive duplicate creation (`409` with unchanged readback) and restart.
 `GENERAL` has no observed stock. Wrong company and tenant are denied.
 The layout is evidence about the same physical stock, not an input used to
-choose the plan's warehouse. A general order-to-warehouse admission API and
-the proof's fixed Automation tuple remain the dependencies for scaling
-issued purchases, production orders and stock movements beyond this
-reference. This option does not change the default v1 or v2 pins.
+choose the plan's warehouse. Scaling issued purchases, production orders
+and stock movements beyond this reference needs a general
+order-to-warehouse admission API in place of the proof's
+[fixed warehouse][warehouse-admission] and [product pin][warehouse-product].
+The two profiles use separate disposable stores. The execution
+proof replays its saved order and command IDs in the same store; the
+upstream driver generates new execution IDs in a fresh store. The warehouse
+adoption keeps the fixed Automation warehouse UUID and stable code.
+This option does not change the default v1 or v2 pins.
 
 [warehouse-source]: https://github.com/erp4us-org/erp4us/pull/527
 [warehouse-routing]: https://github.com/erp4us-org/erp4us/blob/b648e4ecede8bdf3362ca305d1a6e6dc0e1759da/services/inventory/src/query.rs#L226-L233
+[warehouse-admission]: https://github.com/erp4us-org/erp4us/blob/b648e4ecede8bdf3362ca305d1a6e6dc0e1759da/services/inventory/src/preview.rs#L94-L111
+[warehouse-product]: https://github.com/erp4us-org/erp4us/blob/b648e4ecede8bdf3362ca305d1a6e6dc0e1759da/services/inventory/src/preview.rs#L247-L251
 [scale]: https://github.com/erp4us-org/erp4us-platform/issues/132
 [development-owner]: https://github.com/erp4us-org/erp4us/issues/518
 [development-ui]: https://github.com/erp4us-org/erp4us-ui/issues/234
