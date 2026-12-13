@@ -1,0 +1,154 @@
+# Explicit source-only overlay. Use workspace_shortage.py with a fresh project.
+x-registry-mongo: &registry-mongo
+  WORKSPACE_SHORTAGE_MONGO_PASSWORD: ${WORKSPACE_SHORTAGE_MONGO_PASSWORD:?}
+x-broker-scope: &broker-scope
+  INVENTORY_TENANT_ID: ${WORKSPACE_SHORTAGE_TENANT:?}
+  INVENTORY_ORGANIZATION_ID: ${WORKSPACE_SHORTAGE_ORGANIZATION:?}
+  INVENTORY_SHORTAGE_NOTIFICATION_ACTOR_ID: ${WORKSPACE_SHORTAGE_PRODUCER:?}
+
+services:
+  mongo:
+    environment:
+      <<: *registry-mongo
+      INVENTORY_FIXTURE_PASSWORD: ${WORKSPACE_SHORTAGE_SEED_PASSWORD:?}
+    volumes:
+      - ${WORKSPACE_SHORTAGE_WORK:?}/init-shortage-db.sh:/docker-entrypoint-initdb.d/init-shortage-db.sh:ro
+  master-data:
+    ports: !reset []
+    build:
+      labels:
+        org.opencontainers.image.revision: ${WORKSPACE_SHORTAGE_BACKEND_REVISION:?}
+    environment:
+      MASTER_DATA_SESSION_SCOPE_NAMES: /etc/erp4us/session-scope-names.json
+    volumes:
+      - ./contracts/examples/identity/novamotion-session-scope-names.json:/etc/erp4us/session-scope-names.json:ro
+  master-data-catalog-seed:
+    extends:
+      file: ${WORKSPACE_SHORTAGE_BACKEND:?}/compose.manufacturing.yaml
+      service: master-data-catalog-seed
+  inventory:
+    ports: !reset []
+    build:
+      labels:
+        org.opencontainers.image.revision: ${WORKSPACE_SHORTAGE_BACKEND_REVISION:?}
+    environment:
+      <<: *broker-scope
+  shortage-seed:
+    image: ${COMPOSE_PROJECT_NAME:?}-shortage-seed
+    build:
+      context: ${WORKSPACE_SHORTAGE_BACKEND:?}
+      dockerfile: Dockerfile.workspace-shortage-fixture
+      target: shortage-fixture
+    network_mode: service:mongo
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      <<: *broker-scope
+      INVENTORY_MONGO_URI: mongodb://inventory_fixture:${WORKSPACE_SHORTAGE_SEED_PASSWORD:?}@127.0.0.1:27017/inventory?directConnection=true&serverSelectionTimeoutMS=3000
+    command: ["--ignored", "--exact", "material_plan::shortage_notification::tests::freeze_shortage_for_workspace"]
+  inventory-shortage-relay:
+    image: ${COMPOSE_PROJECT_NAME:?}-inventory
+    pull_policy: never
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    command: ["relay-shortage-notifications"]
+    environment:
+      <<: *broker-scope
+      INVENTORY_MONGO_URI: mongodb://inventory_app:${DEV_INVENTORY_MONGO_PASSWORD:?}@mongo:27017/inventory?replicaSet=erp4us&serverSelectionTimeoutMS=3000&w=majority
+      NATS_URL: nats://shortage-nats:4222
+      NATS_PASSWORD: ${WORKSPACE_SHORTAGE_RELAY_PASSWORD:?}
+  shortage-nats:
+    image: nats:2.12.15-alpine@sha256:b270f5e2428354c0335612694d7dd2fb588148e567a5757fdff325ef9c9332e6
+    command: ["-c", "/etc/nats/shortage.conf"]
+    volumes:
+      - ${WORKSPACE_SHORTAGE_WORK:?}/shortage.conf:/etc/nats/shortage.conf:ro
+      - shortage-jetstream:/data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8222/healthz?js-enabled-only=true"]
+      interval: 1s
+      timeout: 1s
+      retries: 20
+  registry:
+    image: ${COMPOSE_PROJECT_NAME:?}-registry
+    pull_policy: never
+    build:
+      context: ${WORKSPACE_SHORTAGE_BACKEND:?}
+      dockerfile: services/registry/Dockerfile
+      labels:
+        org.opencontainers.image.revision: ${WORKSPACE_SHORTAGE_BACKEND_REVISION:?}
+    # Registry listens only on localhost. Share a private HTTP proxy's namespace.
+    network_mode: service:registry-peer
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      ERP4US_REGISTRY_PORT: "8095"
+      ERP4US_REGISTRY_MONGO_URI: mongodb://registry_fixture:${WORKSPACE_SHORTAGE_MONGO_PASSWORD:?}@mongo:27017/registry?replicaSet=erp4us&serverSelectionTimeoutMS=3000
+      ERP4US_IDENTITY_POLICY: /etc/erp4us/identity-policy.json
+      ERP4US_ISSUER_JWKS: /etc/erp4us/issuer-jwks.json
+      ERP4US_OBSERVER_APPROVAL: /etc/erp4us/approval.json
+      REGISTRY_SHORTAGE_TENANT_ID: ${WORKSPACE_SHORTAGE_TENANT:?}
+      REGISTRY_SHORTAGE_ORGANIZATION_ID: ${WORKSPACE_SHORTAGE_ORGANIZATION:?}
+      REGISTRY_SHORTAGE_PRODUCER_ACTOR_ID: ${WORKSPACE_SHORTAGE_PRODUCER:?}
+      REGISTRY_SHORTAGE_NATS_URL: nats://shortage-nats:4222
+      REGISTRY_SHORTAGE_NATS_PASSWORD: ${WORKSPACE_SHORTAGE_RECEIVER_PASSWORD:?}
+    volumes:
+      - ${ERP4US_IDENTITY_DIR:?}/identity-policy.json:/etc/erp4us/identity-policy.json:ro
+      - ${ERP4US_IDENTITY_DIR:?}/issuer-jwks.json:/etc/erp4us/issuer-jwks.json:ro
+      - ${WORKSPACE_SHORTAGE_WORK:?}/approval.json:/etc/erp4us/approval.json:ro
+  registry-peer:
+    image: ${ERP4US_UI_RUNTIME_IMAGE:?}
+    pull_policy: never
+    read_only: true
+    tmpfs:
+      - /tmp:uid=101,gid=101,mode=0700
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      disable: true
+    volumes:
+      - ${WORKSPACE_SHORTAGE_CONFIG:?}/workspace-shortage-peer.conf:/etc/nginx/conf.d/default.conf:ro
+  preview-identity:
+    image: ${COMPOSE_PROJECT_NAME:?}-identity
+    build:
+      labels:
+        org.erp4us.rehearsal.recipe-revision: ${WORKSPACE_SHORTAGE_BACKEND_REVISION:?}
+    command:
+      - start-dev
+      - --import-realm
+      - --hostname=https://login.novamotion.localhost:9443
+      - --http-enabled=false
+      - --https-certificate-file=/opt/keycloak/preview/localhost.crt
+      - --https-certificate-key-file=/opt/keycloak/preview/localhost.key
+    networks: [ingress]
+  workspace-ui:
+    ports: !reset []
+    build:
+      context: ${WORKSPACE_SHORTAGE_UI:?}
+      labels:
+        org.opencontainers.image.revision: ${WORKSPACE_SHORTAGE_UI_REVISION:?}
+  workspace-https:
+    image: ${ERP4US_UI_RUNTIME_IMAGE:?}
+    pull_policy: never
+    ports: ["127.0.0.1:14201:8443"]
+    networks: [ingress, default]
+    read_only: true
+    tmpfs:
+      - /tmp:uid=101,gid=101,mode=0700
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      disable: true
+    volumes:
+      - ${WORKSPACE_SHORTAGE_CONFIG:?}/workspace-shortage-nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ${ERP4US_IDENTITY_DIR:?}/provider:/etc/erp4us/tls:ro
+
+networks:
+  default:
+    internal: true
+  ingress:
+
+volumes:
+  shortage-jetstream:
