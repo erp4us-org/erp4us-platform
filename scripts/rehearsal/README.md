@@ -1161,6 +1161,77 @@ stores, public ingress, backup/restore and downstream Sales, Inventory,
 Procurement or Manufacturing enforcement of Article lifecycle are outside this
 proof. The existing quick, rich and located history commands retain their pins.
 
+#### Workspace company names and shortage inbox over HTTPS (#215)
+
+Use this explicit source profile from a disposable Linux amd64 host with
+Docker Compose (including `!reset` support), OpenSSL and Node `24.22.3`.
+Use an empty `COMPOSE_PROJECT_NAME`, writable `$TMPDIR`, and unused loopback
+ports `14201` and `9443`. The browser mode also needs Playwright Chromium
+dependencies. The launcher fetches the exact public [Backend source][shortage-backend]
+and [Workspace source][shortage-ui], and generates the disposable realm,
+certificate, user bindings and storage credentials. `--qualified-identity`
+selects the existing qualified Preview Keycloak digest.
+
+```sh
+python3 -B scripts/rehearsal/workspace_shortage.py --check-config
+python3 -B scripts/rehearsal/workspace_shortage.py --qualified-identity \
+  --artifacts "$PWD/.sortie/workspace-shortage"
+python3 -B scripts/rehearsal/workspace_shortage.py --serve
+```
+
+In serve mode, use the printed `/local-access` URL, TLS certificate and
+disposable login file. Select **NovaMotion / NovaMotion Automation** and
+open **Notifications**. The `production` and `auditor` accounts each start
+with one unread alert. Opening the evidence shows `NM-ENDPLATE`, with 12 EA
+uncovered in the saved plan. Mark as read or acknowledge to change the current
+actor's state. Switch to **NovaMotion / NovaMotion Timber** to see a denied
+inbox and clear the previous evidence. The test-only `platform-monitor`
+account holds one of the two evidence permissions, without platform roles.
+
+Master Data uses the Backend's read-only six-company
+[`MASTER_DATA_SESSION_SCOPE_NAMES` mapping][shortage-names]; only the two
+explicitly granted companies appear in these sessions. The profile reuses the
+bounded quick NovaMotion catalog seed. The seed image uses the pinned
+Inventory owner's ignored fixture with its synthetic Sales input scoped to
+Automation. Inventory itself freezes and replays the plan, commits its
+notification outbox entry and publishes via the normal shortage relay. This
+fixture does not run a live Sales or Manufacturing transaction.
+
+Only the Workspace and Keycloak publish loopback ports. Inventory, Master
+Data, Registry, MongoDB and the dedicated JetStream broker stay private.
+Registry and Inventory have their own database principals. Two separate
+broker principals get only the [documented publisher and durable receiver
+permissions][shortage-owner]. The HTTPS ingress passes through the bearer,
+both scope headers and the list query on the exact inbox and frozen evidence
+routes. The opt-in sets `workspaceNotifications` in this profile's public
+configuration; sessions and owner permissions still decide authorization.
+Ctrl-C tears down the project and volumes. The default profile and all
+release pins are unchanged.
+
+The joined Chromium proof verifies the real OIDC session labels, badge and
+list, exact frozen plan, personal read and acknowledgment, company/tenant
+and missing-permission denials, and the disabled UI flag. It checks actor
+state after restarting JetStream, replaying the original message with a
+fresh broker deduplication key and recreating Registry with retained MongoDB
+data. The evidence JSON records the source revisions, image identities,
+tested synthetic scope, frozen IDs and acknowledged sequences. This is a
+source-development rehearsal; it does not qualify coordinated restore,
+release artifacts or exposure.
+
+If local bind mounts or loopback are unavailable, select **Pinned runtime
+rehearsal** on the reviewed ref and set only `workspace_shortage=true`.
+No operator keys or other workflow inputs are required. Download
+`workspace-shortage-<attempt>` from the resulting run.
+
+```sh
+gh workflow run runtime-rehearsal.yml --ref REVIEWED_BRANCH -f workspace_shortage=true
+```
+
+[shortage-backend]: https://github.com/erp4us-org/erp4us/commit/ef5ea2acb43925ca3f4ca595749cb5cd1b4c6aa5
+[shortage-ui]: https://github.com/erp4us-org/erp4us-ui/commit/15213f6668ae38c6289002ebe3985d814e0d0809
+[shortage-names]: https://github.com/erp4us-org/erp4us/blob/ef5ea2acb43925ca3f4ca595749cb5cd1b4c6aa5/contracts/examples/identity/novamotion-session-scope-names.json
+[shortage-owner]: https://github.com/erp4us-org/erp4us/blob/ef5ea2acb43925ca3f4ca595749cb5cd1b4c6aa5/docs/development/workspace-shortage-inbox.md
+
 #### Workspace assistant and AI & Models over HTTPS (#211)
 
 Use the isolated static Workspace profile on a disposable Linux amd64 host

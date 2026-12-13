@@ -12,7 +12,7 @@ services:
       <<: *registry-mongo
       INVENTORY_FIXTURE_PASSWORD: ${WORKSPACE_SHORTAGE_SEED_PASSWORD:?}
     volumes:
-      - ${WORKSPACE_SHORTAGE_WORK:?}/init-shortage-db.sh:/docker-entrypoint-initdb.d/init-shortage-db.sh:ro
+      - ${WORKSPACE_SHORTAGE_CONFIG:?}/init-shortage-db.sh:/docker-entrypoint-initdb.d/init-shortage-db.sh:ro
   master-data:
     ports: !reset []
     build:
@@ -26,7 +26,14 @@ services:
     extends:
       file: ${WORKSPACE_SHORTAGE_BACKEND:?}/compose.manufacturing.yaml
       service: master-data-catalog-seed
+  inventory-db-init:
+    extends:
+      file: ${WORKSPACE_SHORTAGE_BACKEND:?}/compose.inventory.yaml
+      service: inventory-db-init
   inventory:
+    extends:
+      file: ${WORKSPACE_SHORTAGE_BACKEND:?}/compose.inventory.yaml
+      service: inventory
     ports: !reset []
     build:
       labels:
