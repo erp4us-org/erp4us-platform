@@ -210,8 +210,8 @@ test('named companies, exact frozen Inventory evidence and personal state @joine
 }) => {
   const { authorization, selectCompany } = await signIn(page, 'production');
   await inboxState(page, authorization, 'unread');
-  await expect(badge(page)).toHaveText('1 unread');
   await toggle(page).press('Enter');
+  await expect(badge(page)).toHaveText('1 unread');
   await expect(
     drawer(page).getByText('1 uncovered material in the saved plan.'),
   ).toBeVisible();
@@ -225,6 +225,7 @@ test('named companies, exact frozen Inventory evidence and personal state @joine
   expect(frozen.status()).toBe(200);
   expect(frozen.headers()['cache-control']).toBe('no-store');
   await expect(page).toHaveURL(evidenceLink);
+  await expect(drawer(page)).toBeHidden();
   expect(await frozen.json()).toMatchObject({
     order_id: scope.order,
     line_id: scope.line,
@@ -281,8 +282,8 @@ test('named companies, exact frozen Inventory evidence and personal state @joine
       const account = await signIn(other, user);
       if (user === 'auditor') {
         await inboxState(other, account.authorization, 'unread');
-        await expect(badge(other)).toHaveText('1 unread');
         await toggle(other).press('Enter');
+        await expect(badge(other)).toHaveText('1 unread');
         await expect(
           drawer(other).getByText('Unread', { exact: true }),
         ).toBeVisible();
@@ -313,10 +314,12 @@ for (const [user, state] of [
   }) => {
     const { authorization } = await signIn(page, user);
     await inboxState(page, authorization, state);
+    // Refresh the badge after the durable has caught up; the sign-in probe
+    // may have run while Registry was still warming up.
+    await toggle(page).press('Enter');
     await expect(badge(page)).toHaveText(
       state === 'unread' ? '1 unread' : '0 unread',
     );
-    await toggle(page).press('Enter');
     await expect(
       drawer(page).getByText(state === 'unread' ? 'Unread' : 'Acknowledged', {
         exact: true,
