@@ -189,6 +189,7 @@ jobs:
             ${{ runner.temp }}/novamotion-workspace/**/*.png
             ${{ runner.temp }}/novamotion-workspace/model-routing-images.json
             ${{ runner.temp }}/novamotion-workspace/source-workspace-images.json
+            ${{ runner.temp }}/novamotion-workspace/partial-order.json
           if-no-files-found: warn
           retention-days: 7
       - name: Verify the Automation journal and legacy transfer after scoped execution

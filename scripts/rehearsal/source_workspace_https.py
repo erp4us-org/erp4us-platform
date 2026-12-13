@@ -5,8 +5,10 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import runpy
+import shutil
 import signal
 import subprocess
+from uuid import UUID, uuid5
 
 from article_pim import wait_https
 from novamotion_v2 import (
@@ -22,6 +24,13 @@ from workspace_model_fixture import write_json
 OWNERS = ("master-data", "manufacturing", "procurement", "sales", "inventory")
 PARTIAL_BACKEND = "23f001dcd93d58f73486540f0842e2a88fd8648f"
 PARTIAL_UI = "677067b06da2b7984c6ad3e9a887f6c45e81a316"
+PARTIAL_WAREHOUSES = ("PF-SHIPPING", "PF-SOURCE", "PF-SECOND")
+PARTIAL_READ = ("sales.order.read", "inventory.reservation.read", "inventory.warehouse-stock.journal.read")
+
+
+def partial_warehouses():
+    return {code: str(uuid5(UUID(LEGACY_ORGANIZATION), f"novamotion-partial-v1:{code}"))
+            for code in PARTIAL_WAREHOUSES}
 
 
 class SourceWorkspaceHttps:
@@ -57,6 +66,14 @@ class SourceWorkspaceHttps:
                        if (grant["tenant_id"], grant["organization_id"]) == (tenant, LEGACY_ORGANIZATION)]
             for module in self.capabilities:
                 grant["permissions"].extend(module.GRANTS[role])
+            if self.partial_fulfillment:
+                # Only the operator can post an internal transfer. The
+                # auditor's grants are restricted to reads in this scope.
+                grant["permissions"].extend(
+                    ("inventory.warehouse-stock.transfer",) if role == "production" else PARTIAL_READ
+                )
+        if self.partial_fulfillment:
+            write_json(work / "partial-scope.json", scope | {"warehouses": partial_warehouses()})
         write_json(policy_path, policy)
         oidc = {
             "workspaceOrigin": WORKSPACE_ORIGIN, "issuer": HTTPS_ISSUER, "clientId": "erp4us-workspace",
@@ -106,6 +123,9 @@ class SourceWorkspaceHttps:
         if (ports != expected or ingress != {"preview-identity", "workspace-https"}
                 or not model["networks"]["default"].get("internal")):
             raise RuntimeError("The source Workspace must publish only Keycloak and Workspace HTTPS on loopback")
+        sales_flag = services["sales"]["environment"].get("ERP4US_PARTIAL_FULFILLMENT_REFERENCE")
+        if sales_flag != ("1" if self.partial_fulfillment else "0"):
+            raise RuntimeError("The Sales partial-order routes must follow the source fixture option")
         if self.documents:
             source_documents.check_networks(model)
         if self.model_routing and (
@@ -117,6 +137,22 @@ class SourceWorkspaceHttps:
     def prepare_browser(self, ui):
         for module in self.capabilities:
             module.prepare_browser(ui)
+        if self.partial_fulfillment:
+            shutil.copyfile(HERE / "source-partial-fulfillment.ts", ui / "tests/platform-source-partial-fulfillment.spec.ts")
+
+    def rehearse_partial(self, work, ui, env, artifacts, spki, run, serve):
+        # Use the owner's physical opening seed for separate, stable warehouse
+        # pools. The browser adopts them and places only the required stock.
+        for warehouse in partial_warehouses().values():
+            run("run", "--rm", "-T", "--no-deps", "-e", f"INVENTORY_WAREHOUSE_ID={warehouse}", "inventory-seed")
+        subprocess.run(
+            ["npm", "run", "test:e2e", "--", "--config", "playwright.workspace-assistant.ts",
+             "tests/platform-source-partial-fulfillment.spec.ts"],
+            cwd=ui, env=env | {
+                "ASSISTANT_TLS_SPKI": spki, "PARTIAL_SCOPE": str(work / "partial-scope.json"),
+                "PARTIAL_ARTIFACTS": str(artifacts), "PARTIAL_VERIFY_DISPATCH": "0" if serve else "1",
+            }, check=True, timeout=180,
+        )
 
     def rehearse(self, work, backend, ui, execution, compose, env, artifacts, serve):
         identity = Path(env["ERP4US_IDENTITY_DIR"])
@@ -181,6 +217,8 @@ class SourceWorkspaceHttps:
             } | {"NODE_EXTRA_CA_CERTS": str(certificate)}
             browser_args = (work, ui, browser_env, artifacts, b64encode(sha256(spki).digest()).decode())
 
+            if self.partial_fulfillment:
+                self.rehearse_partial(*browser_args, run, serve)
             if self.documents:
                 source_documents.browser(*browser_args, "@publish")
             if self.model_routing:
