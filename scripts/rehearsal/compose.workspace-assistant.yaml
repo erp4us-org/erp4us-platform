@@ -1,10 +1,5 @@
 # Development-only overlay for the pinned Backend and Workspace source trees.
 services:
-  mongo:
-    environment:
-      ASSISTANT_MONGO_PASSWORD: ${ASSISTANT_MONGO_PASSWORD:?}
-    volumes:
-      - ${ASSISTANT_WORK:?}/init-registry.sh:/docker-entrypoint-initdb.d/init-registry.sh:ro
   master-data:
     ports: !reset []
     platform: linux/amd64
