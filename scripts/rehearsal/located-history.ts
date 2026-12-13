@@ -118,10 +118,10 @@ export async function runLocatedHistory(config: LocatedConfig, {
     expect(await request(placement, legacy, [201], command)).toEqual({ movement_id: command.movement_id });
   }
 
-  // Use 100 distinct existing rich-history lines. Serial owner calls bound the load
-  // and keep deterministic claim order for the two lines competing for legacy bins.
+  // Use all three quick lines or the first 100 rich lines. Serial owner calls
+  // bound the load and keep deterministic claim order for the legacy bins.
   const automationSample = automationOrders.slice(0, 100);
-  expect(new Set(automationSample.map(order => order.id)).size).toBe(100);
+  expect(new Set(automationSample.map(order => order.id)).size).toBe(automationSample.length);
   expect(automationSample.every(order => order.line.sku === first.line.sku &&
     order.line.product_revision === revision)).toBe(true);
   const checks = [

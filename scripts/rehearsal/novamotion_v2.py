@@ -32,6 +32,10 @@ HISTORY_PROFILES = {
     "quick": (2, 1),
     "rich": (1000, 100),
 }
+SOURCE_HISTORY_PROFILES = HISTORY_PROFILES | {
+    # Keep the direct reference order and convert two separate Sales quotations.
+    "quick": (3, 1),
+}
 QUOTES_PER_COMPANY = 4
 REFERENCE_COMPANY = "NM2-AUT"
 MANUAL_DRAFT_COMPANY = "NM2-TRD"

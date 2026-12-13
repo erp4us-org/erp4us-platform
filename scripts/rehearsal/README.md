@@ -618,17 +618,17 @@ receipt replay must retain the directory entry. This sample uses the scoped
 legacy Automation execution and its ship-complete order, in a separate store
 from the quotation and located admission history below.
 
-#### Rich source-development Workspace
+#### Source-development Workspace: quick start and rich rehearsal
 
-Use the existing material-allocation launcher to bootstrap a disposable stack,
-sign in through real Preview Keycloak, and verify the rich history and browser
-journey. This opt-in uses Backend
+One command starts a disposable stack, seeds the quick linked history, verifies
+it through real Preview Keycloak and leaves the Workspace open for development.
+This opt-in uses Backend
 [`a91b68f61fd427b12da7fd1ae2ac487b7236c6af`][source-workspace-backend] and UI
 [`f6c86c8cc4cc468e672574901f5ec4eeec7e4820`][source-workspace-ui].
 
 ```sh
 python3 -B scripts/rehearsal/material_allocation.py --qualified-identity \
-  --source-workspace "$PWD/.sortie/novamotion-workspace"
+  --source-workspace "$PWD/.sortie/novamotion-workspace" --serve
 ```
 
 Run on an isolated local Docker daemon with Node and Chromium system
@@ -636,24 +636,35 @@ dependencies available. The launcher uses the current `COMPOSE_PROJECT_NAME`
 when supplied, refuses an existing project, and requires the Workspace
 (`4200`), Keycloak (`9443`) and owner loopback ports (`18180`, `18190`,
 `18192`, `18193`, `18194`) to be free. It uses `$TMPDIR` for source checkouts and npm
-and Chromium downloads. For Compose-only validation, substitute
-`--check-config` for `--qualified-identity`. For interactive use, append
-`--serve`: after readback the launcher starts the source Workspace at
+and Chromium downloads. For Compose-only validation, omit `--serve` and
+substitute `--check-config` for `--qualified-identity`. After readback `--serve`
+starts the source Workspace at
 `http://127.0.0.1:4200/local-access` and prints the path to the disposable
-Preview login file. Use the `production` account from that fixture. Ctrl-C
-stops the local session and removes the project volumes.
+Preview login file. Use the `production` account from that fixture, select the
+Automation scope and look up the printed sample `SO-…` in **Sales orders**.
+Ctrl-C stops the local session and removes the project volumes. Re-running the
+command starts a fresh fixture; the seed already checks same-store replay and
+owner restart before serving.
 
-The command runs the same rich history assertions (six v2 catalogs, five BOM
-scopes, 1,000 Automation orders and 1,000 manual drafts, replay and restart
-readback). The source run reads the [Sales order directory][sales-directory]
+| Source profile | v2 Articles / customers / suppliers | BOMs | Automation confirmed orders / manual drafts | Located admissions |
+| --- | ---: | ---: | ---: | ---: |
+| Quick (default) | 48 / 24 / 24 | 5 | 3 / 3 | 3 Automation + 3 legacy |
+| Rich (`--company-history rich`) | 10,000 / 300 / 150 | 500 | 1,000 / 1,000 | 100 Automation + 3 legacy |
+
+These are fixture expectations; the run prints the observed counts, quantities
+and elapsed times for seed, replay and restart readback. A cold start builds
+the same pinned owners in both profiles. Omit `--serve` for a run that cleans up
+after verification, or add `--company-history rich` to load the larger fixture.
+The source run reads the [Sales order directory][sales-directory]
 by technical ID and reconciles each result with the frozen confirmed Sales
 snapshot. The retrieved `SO-…` number links each manual draft description
 to its Sales line; owner commands still take technical IDs. The test checks
 exact number lookup, foreign scopes, uniqueness within each issuing
 organization, and unchanged directory results after replay and restart.
-By default, two of those orders start as real Sales quotations. Append
-`--quotation-history rich` to use the quotation lifecycle for all 999 eligible
-orders. The first order is the existing directly confirmed reference. Quotation
+By default, two of those orders start as real Sales quotations. Use
+`--quotation-history rich` to select the rich profile and use the quotation
+lifecycle for all 999 eligible orders. The first order is the existing directly
+confirmed reference. Quotation
 IDs, conversion commands and Sales order IDs are company-scoped UUIDv5 business
 keys. The owner issues the `SQ-…` number, records the customer decision and
 converts the accepted snapshot into a draft with a distinct order line. Sales
@@ -683,6 +694,7 @@ and foreign-tenant read/write denial, and saves PNGs of the authenticated
 screens. Traces and login screenshots are disabled. For hosted evidence,
 dispatch **Pinned runtime rehearsal** with `source_workspace=true` on a ref
 containing the option and download `novamotion-source-workspace-<attempt>`.
+That opt-in runs the rich profile.
 
 **Company selection:** the browser test compares authenticated `GET /v1/session`
 grants against the exact fixture scopes and checks the corresponding selector
@@ -704,10 +716,10 @@ IDs by stable codes under the real OIDC actor and creates two picking bins
 in the stocked legacy warehouse. No balance is written directly.
 
 - **Automation:** `PUT /v1/inventory/order-admissions/{order_id}/{line_id}` with
-  the owner warehouse ID and both reviewed revisions admits the first 100
-  distinct confirmed `NM2-AUT-00002/A` lines from the rich history through
-  serial owner calls. All 500 EA are shortage; the 2 EA of opening
-  component stock are for a different SKU.
+  the owner warehouse ID and both reviewed revisions admits all three quick
+  lines (12 EA) or the first 100 rich lines (500 EA) for `NM2-AUT-00002/A`.
+  All of those quantities are shortage; the 2 EA of opening component stock
+  are for a different SKU.
 - **Legacy NovaMotion:** the first two confirmed `NM-2000/A` sample orders
   request 4 EA each. The two bin placements move 5 of the 6 opening EA into bins.
   In a fresh OIDC browser session the operator opens the first line from
@@ -731,7 +743,7 @@ Consuming the browser-admitted line posts −4 physical and
 and +1 free EA without changing physical stock. The test verifies the
 intermediate balance of 2 physical / 0 held / 2 free EA. A third, separate
 1 EA Sales line then admits and consumes the released bin stock, leaving
-1 physical / 0 held / 1 free EA in the unlocated pool. The 100 Automation
+1 physical / 0 held / 1 free EA in the unlocated pool. The sampled Automation
 lines close via empty release commands with no stock effects. Original
 shortages remain visible.
 

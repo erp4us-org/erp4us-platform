@@ -613,6 +613,8 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
                               company_reference, development, company_history=None,
                               workspace_artifacts=None, serve=False, quotations=0):
     total, customers, suppliers = counts
+    history_profiles = (novamotion_v2.SOURCE_HISTORY_PROFILES if workspace_artifacts
+                        else novamotion_v2.HISTORY_PROFILES)
     sys.path.insert(0, str(backend / "tests/integration"))
     import execution_browser as execution
 
@@ -776,7 +778,7 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
                          "procurement": f"http://127.0.0.1:{env['ERP4US_PROCUREMENT_PORT']}",
                          "quoteSamples": quote_samples,
                          "reference": reference,
-                         "history": novamotion_v2.HISTORY_PROFILES.get(company_history),
+                          "history": history_profiles.get(company_history),
                          "quotations": quotations,
                          "workspaceArtifacts": str(workspace_artifacts) if workspace_artifacts else None,
                          "located": located,
@@ -991,7 +993,7 @@ def main():
     catalog.add_argument("--company-profile", choices=novamotion_v2.DEVELOPMENT_PROFILES,
                          help="run a bilingual v2 development fixture (quick or rich)")
     catalog.add_argument("--source-workspace", type=Path, metavar="SCREENSHOT_DIR",
-                         help="rehearse the rich history on the pinned source-development Workspace")
+                          help="rehearse linked history on the pinned source Workspace (quick by default)")
     parser.add_argument("--serve", action="store_true",
                         help="keep the source Workspace running on loopback after readback")
     parser.add_argument("--quotation-history", choices=("quick", "rich"),
@@ -1009,13 +1011,14 @@ def main():
     if args.quotation_history and args.source_workspace is None:
         parser.error("--quotation-history requires --source-workspace")
     if args.source_workspace is not None:
-        if args.company_history not in (None, "rich"):
-            parser.error("--source-workspace always uses rich linked history")
-        args.company_history = "rich"
+        # An explicit rich quotation request already implies the rich Sales batch.
+        args.company_history = args.company_history or args.quotation_history or "quick"
         workspace_artifacts = args.source_workspace.resolve()
         quotations = 2
         if args.quotation_history == "rich":
-            quotations = novamotion_v2.HISTORY_PROFILES["rich"][0] - 1
+            if args.company_history != "rich":
+                parser.error("--quotation-history rich requires rich company history")
+            quotations = novamotion_v2.SOURCE_HISTORY_PROFILES["rich"][0] - 1
     if args.company_history:
         if args.company_catalogs is not None:
             parser.error("--company-history uses --company-profile, not --company-catalogs")
@@ -1061,7 +1064,7 @@ def main():
                 print(f"NovaMotion development profile: {args.company_profile}", flush=True)
                 novamotion_v2.apply_development_catalog(backend)
             rehearse_company_catalogs(work, backend, args.check_config, args.qualified_identity,
-                                      counts, args.company_reference, bool(args.company_profile),
+                                       counts, args.company_reference, args.company_profile,
                                       args.company_history, workspace_artifacts, args.serve, quotations)
             return
         backend_pin, ui_pin = BACKEND, UI
