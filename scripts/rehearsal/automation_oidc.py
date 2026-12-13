@@ -7,7 +7,6 @@ from http.cookiejar import CookieJar
 import json
 import os
 from pathlib import Path
-import re
 import secrets
 import shutil
 import ssl
@@ -171,30 +170,24 @@ def observe_receipt_checkpoints(fixture, verify, *, posted=None, numbered_purcha
             "foreignTenant": fixture.OTHER_TENANT, "foreignOrganization": timber[1],
         }
         sequences = []
-        final_directory = None
+        checkpoints = []
 
-        def purchase_directory(observation):
-            root = "/v1/procurement/purchase-orders"
-            by_id = owner_call(fixture.PROCUREMENT, f"{root}?purchase_order_id={order_id}", **issuer)
-            entry, = by_id["items"]
-            number = entry["purchase_order_number"]
-            assert re.fullmatch(r"PO-[0-9]{8,19}", number)
-            assert by_id["next_cursor"] is None
-            expected_evidence = {key: observation[key] for key in (
-                "purchase_line_id", "state", "received_pieces", "through_receipt_sequence", "projected_at",
-            )}
-            assert entry == {
-                "plan_id": batch["plan_id"], "batch_id": batch["batch_id"], "state": "issued",
-                "issued_at": batch["issued_at"], "currency": batch["currency"], "order": order,
-                "purchase_order_number": number, "receipt_evidence": [expected_evidence],
-            }
-            exact = f"{root}?purchase_order_number={number}"
-            assert owner_call(fixture.PROCUREMENT, exact, **issuer) == by_id
-            owner_call(fixture.PROCUREMENT, exact, **{**issuer, "scope": timber}, expected=403)
+        def capture(status):
+            entry = warehouse_history.read_numbered_purchase(
+                owner_call, fixture.PROCUREMENT, batch, order, status, issuer,
+            )
+            checkpoints.append((status, entry))
             return entry
 
+        if numbered_purchase:
+            issued = capture(owner_call(fixture.PROCUREMENT, status_path, **issuer))
+            exact = f"{warehouse_history.PURCHASE_DIRECTORY}?purchase_order_number={issued['purchase_order_number']}"
+            for foreign in (timber, (fixture.OTHER_TENANT, scope[1])):
+                owner_call(fixture.PROCUREMENT, exact, **{**issuer, "scope": foreign}, expected=403)
+            owner_call(fixture.PROCUREMENT, exact, subject="synthetic-automation-receiver",
+                       scope=scope, expected=403)
+
         def call(origin, path, *, subject, scope, expected=200, body=None):
-            nonlocal final_directory
             result = owner_call(origin, path, subject=subject, scope=scope, expected=expected, body=body)
             if posted is not None and (origin, path, scope, expected) == (
                 fixture.INVENTORY, receiving_path, issuer["scope"], 201,
@@ -205,9 +198,8 @@ def observe_receipt_checkpoints(fixture, verify, *, posted=None, numbered_purcha
             ) and result["state"] == "observed":
                 sequence = result["through_receipt_sequence"]
                 if sequence not in sequences:
-                    if numbered_purchase and sequence == 2:
-                        final_directory = purchase_directory(result)
-                    verify({**selection, "directory": final_directory} if final_directory else selection, result)
+                    directory = {"directory": capture(result)} if numbered_purchase else {}
+                    verify({**selection, **directory}, result)
                     sequences.append(sequence)
             return result
 
@@ -219,7 +211,11 @@ def observe_receipt_checkpoints(fixture, verify, *, posted=None, numbered_purcha
             raise RuntimeError("The owner fixture did not expose both Automation receipt checkpoints")
         if numbered_purchase:
             final = owner_call(fixture.PROCUREMENT, status_path, **issuer)
-            assert final_directory is not None and purchase_directory(final) == final_directory
+            final_directory = warehouse_history.read_numbered_purchase(
+                owner_call, fixture.PROCUREMENT, batch, order, final, issuer,
+            )
+            assert checkpoints[-1] == (final, final_directory)
+            assert len({entry["purchase_order_number"] for _, entry in checkpoints}) == 1
             print(f"Numbered issued purchase {final_directory['purchase_order_number']}: "
                   f"{line['pieces']} EA ordered, {final['received_pieces']} EA received, "
                   "same directory entry after restart and replay", flush=True)
@@ -317,7 +313,8 @@ def rehearse(identity, verify_receipt, evidence, *, warehouse=False):
     print("Automation receipt, production and dispatch proof passed with distinct Keycloak actors", flush=True)
     if warehouse:
         [(plan, production, record, scope, timber, legacy)] = completed
-        [(selection, _), (final_selection, final)] = observations
+        [(first_selection, _), (final_selection, final)] = observations
+        selection = {key: value for key, value in first_selection.items() if key != "directory"}
         assert selection == {key: value for key, value in final_selection.items() if key != "directory"}
         assert selection["plan"] == plan["id"]
         for sequence, lot in enumerate(lots, start=1):

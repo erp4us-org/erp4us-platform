@@ -2,18 +2,40 @@
 
 from collections import Counter
 import json
+import re
 from time import monotonic
 from urllib.parse import urlencode
 from uuid import UUID, uuid5
 
 
 WAREHOUSES = "/v1/inventory/warehouses"
+PURCHASE_DIRECTORY = "/v1/procurement/purchase-orders"
 STEWARD = "synthetic-automation-allocator"
 PERMISSIONS = ["inventory.warehouse.read", "inventory.warehouse.write",
                "inventory.warehouse-stock.read", "inventory.warehouse-stock.journal.read"]
 TRANSFER_PERMISSIONS = ["inventory.warehouse-stock.place", "inventory.warehouse-stock.transfer",
                         "inventory.warehouse-stock.reverse"]
 CODE = "NM2-AUT-EXECUTION"
+
+
+def read_numbered_purchase(call, origin, batch, order, status, issuer):
+    """Reopen the same frozen purchase by technical ID and issued number."""
+    order_id = order["purchase_order_id"]
+    by_id = call(origin, f"{PURCHASE_DIRECTORY}?purchase_order_id={order_id}", **issuer)
+    entry, = by_id["items"]
+    number = entry["purchase_order_number"]
+    assert re.fullmatch(r"PO-[0-9]{8,19}", number)
+    assert by_id["next_cursor"] is None
+    expected_evidence = {key: status[key] for key in (
+        "purchase_line_id", "state", "received_pieces", "through_receipt_sequence", "projected_at",
+    )}
+    assert entry == {
+        "plan_id": batch["plan_id"], "batch_id": batch["batch_id"], "state": "issued",
+        "issued_at": batch["issued_at"], "currency": batch["currency"], "order": order,
+        "purchase_order_number": number, "receipt_evidence": [expected_evidence],
+    }
+    assert call(origin, f"{PURCHASE_DIRECTORY}?purchase_order_number={number}", **issuer) == by_id
+    return entry
 
 
 def journal(read, detail):
