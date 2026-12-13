@@ -829,8 +829,9 @@ link, company switching and loss of old evidence, a disabled model scope, an
 unavailable mock, and classic search with the assistant flag removed.
 It reads model status and runs the operator-only connection test through the
 reviewed screen backed by Registry's real API. Both operations are denied for
-the Article-only reader and for a foreign tenant; the loaded model scope
-also denies status in the second company despite its administration grant.
+the Article-only reader and for a foreign tenant. Registry also denies a
+foreign-tenant chat request and denies model status in the second company
+despite its administration grant.
 The runner provisions the file ledger once, recreates Registry against the
 same file, then verifies its digest and the unchanged operator status, including
 exact zero spend/reservation and the configured EUR cap. This proves retained

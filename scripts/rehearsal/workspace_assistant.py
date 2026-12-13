@@ -93,7 +93,8 @@ def prepare_fixture(work, backend, identity, fixture):
     # in the container, which need not match the invoking user's UID.
     (work / "ledger").mkdir()
     (work / "ledger").chmod(0o777)
-    (work / "init-registry.sh").write_text("""#!/bin/sh
+    init_registry = work / "init-registry.sh"
+    init_registry.write_text("""#!/bin/sh
 mongosh --quiet --norc --eval '
 db.getSiblingDB("registry").createUser({
   user: "registry_fixture",
@@ -102,6 +103,7 @@ db.getSiblingDB("registry").createUser({
 });
 '
 """, encoding="utf-8")
+    init_registry.chmod(0o644)
     return {"tenant": tenant, "organization": organization, "otherOrganization": other,
             "otherTenant": fixture.OTHER_TENANT}
 
@@ -207,13 +209,16 @@ def rehearse(work, check_config, serve, artifacts, qualified_identity):
     import identity_fixture
 
     identity = backend / ".erp4us-preview"
+    for name in ("workspace-assistant-nginx.conf", "workspace-assistant-peer.mjs"):
+        shutil.copyfile(HERE / name, work / name)
+        (work / name).chmod(0o644)
     env = disposable_environment(work) | {
         "ERP4US_IDENTITY_DIR": str(identity),
         "ERP4US_UI_PUBLIC_OIDC_FILE": str(work / "demo-oidc.json"),
         "ASSISTANT_WORK": str(work), "ASSISTANT_UI_SOURCE": str(ui), "ASSISTANT_BACKEND_SOURCE": str(backend),
         "ASSISTANT_BACKEND_REVISION": BACKEND, "ASSISTANT_UI_REVISION": UI,
-        "ASSISTANT_HTTPS_CONFIG": str(HERE / "workspace-assistant-nginx.conf"),
-        "ASSISTANT_PEER_SCRIPT": str(HERE / "workspace-assistant-peer.mjs"),
+        "ASSISTANT_HTTPS_CONFIG": str(work / "workspace-assistant-nginx.conf"),
+        "ASSISTANT_PEER_SCRIPT": str(work / "workspace-assistant-peer.mjs"),
         "ASSISTANT_MONGO_PASSWORD": secrets.token_hex(24),
     }
     env["ERP4US_UI_RUNTIME_IMAGE"] = f"{env['COMPOSE_PROJECT_NAME']}-workspace"

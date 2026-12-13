@@ -320,6 +320,30 @@ test('classic search, grounded chat, operator status and company/role denial @en
   ).toBeVisible();
   await expect(classic).toHaveCount(0);
   expect(goalMethods).toEqual(['HEAD', 'POST', 'HEAD', 'POST']);
+  const foreignGoal = await page.evaluate(
+    async ({ goals, authorization, otherTenant, organization, body }) => {
+      const reply = await fetch(goals, {
+        method: 'POST',
+        redirect: 'error',
+        headers: {
+          authorization,
+          'content-type': 'application/json',
+          'x-erp4us-tenant': otherTenant,
+          'x-erp4us-organization': organization,
+        },
+        body,
+      });
+      return reply.status;
+    },
+    {
+      goals,
+      authorization,
+      otherTenant,
+      organization,
+      body: answer.request().postData(),
+    },
+  );
+  expect(foreignGoal).toBe(403);
 
   const readerContext = await browser.newContext();
   try {
@@ -385,7 +409,11 @@ test('without the HTTPS assistant flag, classic search sends no Registry request
   });
   const outgoing: string[] = [];
   page.on('request', (request) => {
-    if (request.url() === origin + goals) outgoing.push(request.method());
+    if (
+      [goals, models, probe].some((path) => request.url() === origin + path)
+    ) {
+      outgoing.push(request.method());
+    }
   });
   await page
     .getByRole('button', { name: 'Workspace conversation' })
