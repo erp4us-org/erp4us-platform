@@ -22,6 +22,10 @@ on:
         description: Rehearse Article documents (select with model routing for one Workspace)
         type: boolean
         default: false
+      source_partial_fulfillment:
+        description: Rehearse partial delivery (requires Article documents, model routing and quick history)
+        type: boolean
+        default: false
       numbered_purchase:
         description: Rehearse numbered purchase and receipt readback on the source candidates
         type: boolean
@@ -39,7 +43,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: runtime-rehearsal-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.workspace_assistant && 'workspace-assistant' || inputs.article_pim && 'article-pim' || inputs.source_article_documents && inputs.source_model_routing && 'source-joined' || inputs.source_article_documents && 'source-article-documents' || inputs.source_model_routing && 'source-model-routing' || inputs.source_workspace && 'source-workspace' || inputs.numbered_purchase && 'numbered-purchase' || 'standard' }}
+  group: runtime-rehearsal-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.workspace_assistant && 'workspace-assistant' || inputs.article_pim && 'article-pim' || inputs.source_partial_fulfillment && 'source-partial-fulfillment' || inputs.source_article_documents && inputs.source_model_routing && 'source-joined' || inputs.source_article_documents && 'source-article-documents' || inputs.source_model_routing && 'source-model-routing' || inputs.source_workspace && 'source-workspace' || inputs.numbered_purchase && 'numbered-purchase' || 'standard' }}
   cancel-in-progress: true
 
 jobs:
@@ -130,7 +134,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: ${{ fromJSON(github.event_name == 'workflow_dispatch' && (inputs.article_pim && '["article-pim"]' || (inputs.source_workspace || inputs.source_model_routing || inputs.source_article_documents) && '["v2-catalogs-reference"]' || inputs.numbered_purchase && '["v1-automation-receiving"]' || '["v2-catalogs-reference","v1-automation-receiving"]') || '["execution-quotes-search","v2-catalogs-reference","v1-automation-receiving"]') }}
+        lane: ${{ fromJSON(github.event_name == 'workflow_dispatch' && (inputs.article_pim && '["article-pim"]' || (inputs.source_workspace || inputs.source_model_routing || inputs.source_article_documents || inputs.source_partial_fulfillment) && '["v2-catalogs-reference"]' || inputs.numbered_purchase && '["v1-automation-receiving"]' || '["v2-catalogs-reference","v1-automation-receiving"]') || '["execution-quotes-search","v2-catalogs-reference","v1-automation-receiving"]') }}
     env:
       COMPOSE_PROJECT_NAME: allocation-${{ matrix.lane }}-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
@@ -162,12 +166,12 @@ jobs:
           TMPDIR: ${{ runner.temp }}
         run: python3 -B scripts/rehearsal/automation_receiving.py --qualified-identity
       - name: Measure the rich linked history with real OIDC
-        if: matrix.lane == 'v2-catalogs-reference' && github.event_name == 'workflow_dispatch' && !inputs.source_workspace && !inputs.source_model_routing && !inputs.source_article_documents
+        if: matrix.lane == 'v2-catalogs-reference' && github.event_name == 'workflow_dispatch' && !inputs.source_workspace && !inputs.source_model_routing && !inputs.source_article_documents && !inputs.source_partial_fulfillment
         env:
           TMPDIR: ${{ runner.temp }}
         run: python3 -B scripts/rehearsal/material_allocation.py --qualified-identity --company-history rich
       - name: Rehearse search, BOM Explorer and history in the source Workspace with real OIDC
-        if: matrix.lane == 'v2-catalogs-reference' && github.event_name == 'workflow_dispatch' && (inputs.source_workspace || inputs.source_model_routing || inputs.source_article_documents)
+        if: matrix.lane == 'v2-catalogs-reference' && github.event_name == 'workflow_dispatch' && (inputs.source_workspace || inputs.source_model_routing || inputs.source_article_documents || inputs.source_partial_fulfillment)
         env:
           TMPDIR: ${{ runner.temp }}
           SOURCE_HISTORY: ${{ inputs.source_history }}
@@ -176,8 +180,9 @@ jobs:
           --source-workspace "$RUNNER_TEMP/novamotion-workspace" --company-history "$SOURCE_HISTORY"
           ${{ inputs.source_article_documents && '--article-documents' || '' }}
           ${{ inputs.source_model_routing && '--model-routing' || '' }}
+          ${{ inputs.source_partial_fulfillment && '--partial-fulfillment' || '' }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: ${{ !cancelled() && matrix.lane == 'v2-catalogs-reference' && github.event_name == 'workflow_dispatch' && (inputs.source_workspace || inputs.source_model_routing || inputs.source_article_documents) }}
+        if: ${{ !cancelled() && matrix.lane == 'v2-catalogs-reference' && github.event_name == 'workflow_dispatch' && (inputs.source_workspace || inputs.source_model_routing || inputs.source_article_documents || inputs.source_partial_fulfillment) }}
         with:
           name: novamotion-source-workspace-${{ github.run_attempt }}
           path: |

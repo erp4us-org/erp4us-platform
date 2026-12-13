@@ -20,18 +20,24 @@ from workspace_model_fixture import write_json
 
 
 OWNERS = ("master-data", "manufacturing", "procurement", "sales", "inventory")
+PARTIAL_BACKEND = "23f001dcd93d58f73486540f0842e2a88fd8648f"
+PARTIAL_UI = "677067b06da2b7984c6ad3e9a887f6c45e81a316"
 
 
 class SourceWorkspaceHttps:
-    def __init__(self, *, documents, model_routing):
+    def __init__(self, *, documents, model_routing, partial_fulfillment=False):
         self.documents = documents
         self.model_routing = model_routing
+        self.partial_fulfillment = partial_fulfillment
         self.capabilities = tuple(module for enabled, module in (
             (documents, source_documents), (model_routing, source_model_routing),
         ) if enabled)
         pins = source_documents if documents else source_model_routing
         self.backend_revision = source_documents.JOINED_BACKEND if documents and model_routing else pins.BACKEND
         self.ui_revision = pins.UI
+        if partial_fulfillment:
+            self.backend_revision = PARTIAL_BACKEND
+            self.ui_revision = PARTIAL_UI
         self.store_overlays = tuple(module.STORE_OVERLAY for module in self.capabilities)
 
     def prepare(self, work, backend, ui, identity, manifest, env):
@@ -64,10 +70,11 @@ class SourceWorkspaceHttps:
         env = env | {
             "ERP4US_UI_PUBLIC_OIDC_FILE": str(work / "demo-oidc.json"),
             "ERP4US_UI_RUNTIME_IMAGE": f"{env['COMPOSE_PROJECT_NAME']}-workspace",
+            "ERP4US_SOURCE_PARTIAL_FULFILLMENT": "1" if self.partial_fulfillment else "0",
         }
         if self.documents:
             env.update(source_documents.prepare(
-                work, backend, ui, scope, backend_revision=self.backend_revision,
+                work, backend, ui, scope, backend_revision=self.backend_revision, ui_revision=self.ui_revision,
             ))
         if self.model_routing:
             env.update(source_model_routing.prepare(

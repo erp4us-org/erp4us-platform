@@ -22,7 +22,7 @@ GRANTS = {
 }
 
 
-def prepare(work, backend, ui, scope, *, backend_revision):
+def prepare(work, backend, ui, scope, *, backend_revision, ui_revision):
     from fixture_s3 import CONFIG, IMAGE, REGION
     from identity_fixture import OTHER_TENANT
 
@@ -41,7 +41,7 @@ def prepare(work, backend, ui, scope, *, backend_revision):
     (work / "garage.toml").write_text(CONFIG.format(rpc=secrets.token_hex(32), region=REGION))
     return {
         "DOCUMENTS_WORK": str(work), "DOCUMENTS_UI_SOURCE": str(ui),
-        "DOCUMENTS_BACKEND_REVISION": backend_revision, "DOCUMENTS_UI_REVISION": UI,
+        "DOCUMENTS_BACKEND_REVISION": backend_revision, "DOCUMENTS_UI_REVISION": ui_revision,
         "DOCUMENTS_INIT_SCRIPT": str(HERE / "init-source-documents-db.sh"),
         "DOCUMENTS_HTTPS_CONFIG": str(HERE / "source-documents-nginx.conf"),
         "DOCUMENTS_ROUTES_CONFIG": str(HERE / "source-documents-routes-nginx.conf"),
