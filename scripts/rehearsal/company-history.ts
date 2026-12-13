@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { expect, test } from '@playwright/test';
-import { quotationReference, readQuotationOrder } from './platform-quotation-history';
+import { quotationReference, reconcileQuotationOrder } from './platform-quotation-history';
 
 type Article = { id: string; sku: string; name: string };
 type Partner = { id: string; code: string; name: string };
@@ -26,7 +26,7 @@ type Requirement = { sku: string; name: string; pieces: string; unit: string };
 type ManualDraft = { draft_id: string; line: { quantity: string } };
 type Reads = {
   boms: unknown[]; requirements: unknown[]; orders: Order[]; drafts: ManualDraft[]; numbers: string[];
-  quotations: Awaited<ReturnType<typeof readQuotationOrder>>['quote'][];
+  quotations: Awaited<ReturnType<typeof reconcileQuotationOrder>>['quote'][];
 };
 export type Phase = 'seed' | 'replay' | 'restart-read';
 
@@ -86,7 +86,7 @@ export async function runHistory({ orders, bomsPerCompany, sources, endpoints, r
   const revision = 'A';
   // Sales requires a future time for first issue. Replay uses the original
   // conversion identity and never reissues or changes the accepted offer.
-  const validity = new Date(Date.now() + 24 * 60 * 60_000).toISOString();
+  const validUntil = new Date(Date.now() + 24 * 60 * 60_000).toISOString();
 
   async function requirements(company: Source, sku: string, pieces: string) {
     const need = await request<{ materials: Requirement[] }>(previewPath, company, [200], {
@@ -99,13 +99,13 @@ export async function runHistory({ orders, bomsPerCompany, sources, endpoints, r
     return need;
   }
 
-  async function verifySalesList(expected: Order[]) {
-    const found: Order[] = [];
+  async function verifySalesList<T extends { id: string }>(path: string, expected: T[]) {
+    const found: T[] = [];
     let after: string | null = null;
     for (let page = 0; page <= Math.ceil(expected.length / 50); page++) {
       const suffix: string = after ? `&after=${encodeURIComponent(after)}` : '';
-      const result = await request<{ items: Order[]; next_after: string | null }>(
-        `${orderPath}?limit=50${suffix}`, automation, [200],
+      const result = await request<{ items: T[]; next_after: string | null }>(
+        `${path}?limit=50${suffix}`, automation, [200],
       );
       found.push(...result.items);
       if (result.next_after === null) {
@@ -120,7 +120,7 @@ export async function runHistory({ orders, bomsPerCompany, sources, endpoints, r
       if (after !== null) expect(result.next_after > after).toBe(true);
       after = result.next_after;
     }
-    throw new Error('Sales history listing did not terminate');
+    throw new Error(`Sales history listing did not terminate: ${path}`);
   }
 
   async function phase(mode: Phase) {
@@ -166,8 +166,8 @@ export async function runHistory({ orders, bomsPerCompany, sources, endpoints, r
       const draftDetail = `${draftPath}/${key('purchase-draft')}`;
       const { id: orderId, ...offer } = command;
       const quoted = ordinal > 1 && ordinal <= quotations + 1
-        ? await readQuotationOrder(request, endpoints.sales, automation, neighbor, orderId, offer,
-            key, ordinal === 2, mode, validity)
+        ? await reconcileQuotationOrder(request, endpoints.sales, automation, neighbor, orderId, offer,
+            key, ordinal === 2, mode, validUntil)
         : undefined;
       if (mode !== 'restart-read') {
         const saved = quoted?.converted ?? await request<Order>(
@@ -240,7 +240,7 @@ export async function runHistory({ orders, bomsPerCompany, sources, endpoints, r
       }
     }
 
-    await verifySalesList(observed.orders);
+    await verifySalesList(orderPath, observed.orders);
     expect(new Set(observed.orders.map(order => order.line.id)).size).toBe(orders);
     expect(new Set(observed.orders.map(order => order.confirmation_event_id)).size).toBe(orders);
     expect(new Set(observed.drafts.map(draft => draft.draft_id)).size).toBe(orders);
@@ -250,6 +250,7 @@ export async function runHistory({ orders, bomsPerCompany, sources, endpoints, r
     expect(requested).toBe(2 * ordered);
     expect(drafted).toBe(requested);
     if (quotations) {
+      await verifySalesList(`${endpoints.sales}/v1/sales/quotations`, observed.quotations);
       const directory = `${endpoints.procurement}/v1/procurement/purchase-orders`;
       expect(await request(directory, automation, [200])).toEqual({ items: [], next_cursor: null });
       await request(directory, automation, [403], undefined, { wrongTenant: true });
@@ -277,6 +278,11 @@ export async function runHistory({ orders, bomsPerCompany, sources, endpoints, r
     console.log(`NovaMotion linked history owner restart: ${(performance.now() - started) / 1000}s`);
     expect(await phase('restart-read')).toEqual(seeded);
   });
+  if (quotations) {
+    const sample = seeded.quotations[0];
+    console.log(`NovaMotion quotation sample in ${automation.prefix}: `
+      + `${sample.quotation_number} → ${seeded.numbers[1]} → manual draft ${seeded.drafts[1].draft_id}`);
+  }
   return {
     orders: seeded.orders,
     // Ordinal 1 remains the existing directly confirmed reference order.

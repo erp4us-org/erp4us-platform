@@ -11,7 +11,7 @@ type Quotation = {
   conversion: { order_id: string };
 };
 
-export async function readQuotationOrder(
+export async function reconcileQuotationOrder(
   request: OwnerRequest, sales: string, company: Scope, neighbor: Scope,
   orderId: string, offer: OfferInput, key: (kind: string) => string, sample: boolean,
   phase: Phase, validUntil: string,

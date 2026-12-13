@@ -658,6 +658,8 @@ IDs, conversion commands and Sales order IDs are company-scoped UUIDv5 business
 keys. The owner issues the `SQ-…` number, records the customer decision and
 converts the accepted snapshot into a draft with a distinct order line. Sales
 confirms it and assigns the `SO-…` number through its existing command.
+The [owner's priced fixture][priced-product-seed] is scoped to Automation
+`NM2-AUT-00002/A`; the other goods companies retain their existing BOM history.
 The required commercial evidence is the original customer, SKU/revision,
 quantity, EUR price and total, plus the frozen quotation reference on the
 confirmed Sales snapshot. The exact conversion command returns the original
@@ -768,6 +770,7 @@ accept shipment terms when converting an offer.
 [source-workspace-ui]: https://github.com/erp4us-org/erp4us-ui/commit/f6c86c8cc4cc468e672574901f5ec4eeec7e4820
 [sales-directory]: https://github.com/erp4us-org/erp4us/blob/0936a48a2cb0768558880343340fa1006be3b109/contracts/sales-order-directory-v1.md
 [sales-quotation]: https://github.com/erp4us-org/erp4us/blob/a91b68f61fd427b12da7fd1ae2ac487b7236c6af/contracts/sales-quotation-v1.md
+[priced-product-seed]: https://github.com/erp4us-org/erp4us/blob/a91b68f61fd427b12da7fd1ae2ac487b7236c6af/services/manufacturing/src/priced_product_seed.rs
 [located-admission]: https://github.com/erp4us-org/erp4us/pull/533
 [located-settlement]: https://github.com/erp4us-org/erp4us/pull/535
 
