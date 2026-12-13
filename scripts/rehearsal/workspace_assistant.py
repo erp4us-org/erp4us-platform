@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+"""Rehearse the source Workspace assistant with private Registry and a free loopback mock."""
+
+import argparse
+from hashlib import sha256
+import json
+from pathlib import Path
+import secrets
+import signal
+import socket
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+from article_pim import wait_https
+from material_allocation import HERE, clean_project, disposable_environment, require_unused_project
+from novamotion_v2 import (
+    DEVELOPMENT_PROFILES, HTTPS_ISSUER, MANIFEST, WORKSPACE_HTTPS_PORT, WORKSPACE_ORIGIN,
+    prepare_https_identity, seed_command,
+)
+from qualified_identity import write_qualified_identity_override
+from source_checkout import checkout
+
+
+BACKEND = "151c6af6b83309039ddabef34b4cb0245cc50cf9"
+UI = "f6c86c8cc4cc468e672574901f5ec4eeec7e4820"
+MODEL_STATUS = "/v1/admin/workspace-models"
+LEDGER = "/var/lib/erp4us/model-ledger.json"
+
+
+def write_json(path, data):
+    path.write_text(json.dumps(data) + "\n", encoding="utf-8")
+    path.chmod(0o644)
+
+
+def prepare_fixture(work, backend, identity, fixture):
+    prepare_https_identity(backend, identity)
+    tenant, organization = fixture.TENANT, fixture.ORGANIZATION
+    companies = json.loads((backend / MANIFEST).read_text())["companies"]
+    [company] = [entry for entry in companies if entry["prefix"] == "NM2-AUT"]
+    other = company["organization"]
+    policy_path = identity / "identity-policy.json"
+    policy = json.loads(policy_path.read_text())
+    realm_path = identity / "realm/erp4us-preview-realm.json"
+    realm = json.loads(realm_path.read_text())
+    read = ["master-data.article.read"]
+    admin = [*read, "registry.workspace-model.admin"]
+    # Give the operator the same grant in both companies: the model-specific
+    # denial in Automation must come from the configured Registry scope.
+    permissions = {"production": admin, "auditor": read}
+    realm["users"] = [user for user in realm["users"] if user["username"] in permissions]
+    policy["principals"] = {
+        user["id"]: {"actor_id": user["id"], "grants": [
+            {"tenant_id": tenant, "organization_id": scope, "permissions": permissions[user["username"]]}
+            for scope in (organization, other)
+        ]}
+        for user in realm["users"]
+    }
+    write_json(realm_path, realm)
+    write_json(policy_path, policy)
+    operator = next(user["id"] for user in realm["users"] if user["username"] == "production")
+    write_json(work / "approval.json", {
+        "publisherId": "synthetic:workspace-assistant",
+        "bundleSha256": sha256(b"workspace-assistant-rehearsal").hexdigest(),
+        "tenantId": tenant, "organizationId": organization, "operatorActorId": operator,
+    })
+    write_json(work / "workspace-models.json", {
+        "master_data": "127.0.0.1:8080",
+        "inventory": "127.0.0.1:8093",
+        "model": {
+            "scope": {"tenant": tenant, "organization": organization},
+            "egress": "loopback_no_upstream",
+            "calls_per_minute": 12,
+            "routes": {"assistant": "mock"},
+            "profiles": {"mock": {
+                "capability": "text",
+                "openai": {"endpoint": "127.0.0.1:8081", "model": "novamotion-mock", "max_input_tokens": 1024},
+                "json_mode": True, "cost": "free", "loopback_mock": True,
+            }},
+            "assistant": {},
+            "budget": {"monthly_limit_micro_eur": 20_000_000, "ledger_file": LEDGER, "public_demo": True},
+        },
+    })
+    write_json(work / "demo-oidc.json", {
+        "workspaceOrigin": WORKSPACE_ORIGIN, "issuer": HTTPS_ISSUER, "clientId": "erp4us-workspace",
+        "workspaceAssistant": True,
+    })
+    # The work directory is private on the host. The owner runs as UID 10001
+    # in the container, which need not match the invoking user's UID.
+    (work / "ledger").mkdir()
+    (work / "ledger").chmod(0o777)
+    (work / "init-registry.sh").write_text("""#!/bin/sh
+mongosh --quiet --norc --eval '
+db.getSiblingDB("registry").createUser({
+  user: "registry_fixture",
+  pwd: process.env.ASSISTANT_MONGO_PASSWORD,
+  roles: [{role: "readWrite", db: "registry"}]
+});
+'
+""", encoding="utf-8")
+    return {"tenant": tenant, "organization": organization, "otherOrganization": other,
+            "otherTenant": fixture.OTHER_TENANT}
+
+
+def check_networks(compose, env):
+    model = json.loads(subprocess.check_output(
+        [*compose, "config", "--format", "json"], env=env, timeout=30,
+    ))
+    services = model["services"]
+    ports = sorted(
+        (name, port.get("host_ip"), str(port["published"]))
+        for name, service in services.items() for port in service.get("ports", [])
+    )
+    expected = [("preview-identity", "127.0.0.1", "9443"),
+                ("workspace-https", "127.0.0.1", str(WORKSPACE_HTTPS_PORT))]
+    edge = sorted(name for name, service in services.items() if "ingress" in service.get("networks", {}))
+    if (ports != expected or edge != ["preview-identity", "workspace-https"]
+            or model["networks"]["default"].get("internal") is not True
+            or set(services["registry-peer"]["networks"]) != {"default"}
+            or services["registry"].get("network_mode") != "service:registry-peer"):
+        raise RuntimeError("The assistant profile must keep Registry, its mock and owners private")
+
+
+def report_images(compose, env):
+    metadata = {}
+    for service in ("master-data", "preview-identity", "mongo", "registry", "registry-peer",
+                    "workspace-ui", "workspace-https"):
+        container = subprocess.check_output([*compose, "ps", "-q", service], env=env, text=True,
+                                            timeout=15).strip()
+        image = subprocess.check_output(["docker", "inspect", "--format", "{{.Image}}", container],
+                                        env=env, text=True, timeout=15).strip()
+        platform, digests, revision, recipe_revision = subprocess.check_output(
+            ["docker", "image", "inspect", "--format",
+             '{{.Os}}/{{.Architecture}}\n{{json .RepoDigests}}\n'
+             '{{index .Config.Labels "org.opencontainers.image.revision"}}\n'
+             '{{index .Config.Labels "org.erp4us.rehearsal.recipe-revision"}}\n', image],
+            env=env, text=True, timeout=15,
+        ).split("\n", 4)[:4]
+        metadata[service] = dict(id=image, platform=platform, repo_digests=json.loads(digests) or [],
+                                 revision=revision, recipe_revision=recipe_revision)
+    return metadata
+
+
+def rehearse(work, check_config, serve, qualified_identity):
+    backend = checkout(work, "erp4us", BACKEND)
+    ui = checkout(work, "erp4us-ui", UI)
+    sys.path.insert(0, str(backend / "tests/integration"))
+    import execution_browser as execution
+    import identity_fixture
+
+    identity = backend / ".erp4us-preview"
+    env = disposable_environment(work) | {
+        "ERP4US_IDENTITY_DIR": str(identity),
+        "ERP4US_UI_PUBLIC_OIDC_FILE": str(work / "demo-oidc.json"),
+        "ASSISTANT_WORK": str(work), "ASSISTANT_UI_SOURCE": str(ui), "ASSISTANT_BACKEND_SOURCE": str(backend),
+        "ASSISTANT_BACKEND_REVISION": BACKEND, "ASSISTANT_UI_REVISION": UI,
+        "ASSISTANT_HTTPS_CONFIG": str(HERE / "workspace-assistant-nginx.conf"),
+        "ASSISTANT_PEER_SCRIPT": str(HERE / "workspace-assistant-peer.mjs"),
+        "ASSISTANT_MONGO_PASSWORD": secrets.token_hex(24),
+    }
+    env["ERP4US_UI_RUNTIME_IMAGE"] = f"{env['COMPOSE_PROJECT_NAME']}-workspace"
+    execution.run(["sh", "scripts/init-dev.sh"], env, timeout=30)
+    prepare_fixture(work, backend, identity, identity_fixture)
+    compose = ["docker", "compose", "--project-directory", str(backend),
+               "--env-file", env["ERP4US_ENV_FILE"], "-f", str(backend / "compose.yaml"),
+               "-f", str(backend / "compose.preview-identity.yaml"),
+               "-f", str(ui / "runtime/compose.yaml"), "-f", str(ui / "runtime/compose.oidc.yaml"),
+               "-f", str(HERE / "compose.workspace-assistant.yaml")]
+    check_networks(compose, env)
+    if check_config:
+        return
+
+    if env["COMPOSE_PROJECT_NAME"] in ("erp4us", "erp4us-preview"):
+        raise RuntimeError("Use a disposable Compose project for the source assistant profile")
+    require_unused_project(backend, env)
+    for port in (9443, WORKSPACE_HTTPS_PORT):
+        with socket.socket() as probe:
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            probe.bind(("127.0.0.1", port))
+            probe.listen(1)
+    if qualified_identity:
+        override = work / "identity-image.yaml"
+        write_qualified_identity_override(work, env, override)
+        compose += ["-f", str(override)]
+        check_networks(compose, env)
+
+    def run(*args, timeout=180):
+        execution.run([*compose, *args], env, timeout=timeout)
+
+    try:
+        services = ["workspace-ui", "master-data", "registry"]
+        if not qualified_identity:
+            services.append("preview-identity")
+        for service in services:
+            run("build", service, timeout=2400)
+        run("up", "-d", "--no-build", "preview-identity", "registry-peer")
+        jwks = wait_https(identity, HTTPS_ISSUER + "/protocol/openid-connect/certs")
+        if not any(key.get("alg") == "RS256" and key.get("use") == "sig" for key in json.loads(jwks)["keys"]):
+            raise RuntimeError("The disposable Keycloak realm returned no RS256 signing key")
+        write_json(identity / "issuer-jwks.json", json.loads(jwks))
+        run("up", "--no-build", "--wait", "--wait-timeout", "90", "master-data", "workspace-ui")
+        run("run", "--rm", "-T", "--no-deps", "master-data-catalog-seed")
+        execution.run(seed_command(compose, *DEVELOPMENT_PROFILES["quick"]), env, timeout=120)
+        run("run", "--rm", "-T", "--no-deps", "registry", "provision-model-ledger")
+        run("up", "-d", "--no-build", "registry", "workspace-https")
+        if b"<app-root" not in wait_https(identity, WORKSPACE_ORIGIN + "/"):
+            raise RuntimeError("The HTTPS endpoint did not serve the built Workspace")
+        wait_https(identity, WORKSPACE_ORIGIN + MODEL_STATUS, status=401)
+        print(json.dumps({"backend": BACKEND, "ui": UI, "images": report_images(compose, env)}, indent=2),
+              flush=True)
+        if serve:
+            print(f"Workspace: {WORKSPACE_ORIGIN}/local-access (Ctrl-C to tear down).\n"
+                  f"Disposable Preview login file: {identity}/credentials.json\n"
+                  f"Disposable TLS certificate: {identity}/provider/localhost.crt", flush=True)
+            signal.pause()
+    finally:
+        clean_project(backend, execution, compose, env)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--check-config", action="store_true", help="validate Compose without building or starting it")
+    mode.add_argument("--serve", action="store_true", help="leave the synthetic profile up until interrupted")
+    parser.add_argument("--qualified-identity", action="store_true",
+                        help="use the pinned Preview Keycloak digest instead of building its source recipe")
+    args = parser.parse_args()
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
+    try:
+        with TemporaryDirectory(prefix="erp4us-workspace-assistant-") as directory:
+            rehearse(Path(directory), args.check_config, args.serve, args.qualified_identity)
+    except KeyboardInterrupt:
+        raise SystemExit(130) from None
+
+
+if __name__ == "__main__":
+    main()
