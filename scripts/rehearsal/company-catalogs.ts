@@ -7,7 +7,8 @@ import { novaMotion } from './support/preview-browser';
 import { historyId, runHistory, type OwnerRequestOptions } from './platform-company-history';
 import { runLocatedHistory, type LocatedConfig } from './platform-located-history';
 import {
-  allocateInSourceWorkspace, settleInSourceWorkspace, verifyCompanySelector, verifySourceWorkspace,
+  allocateInSourceWorkspace, settleInSourceWorkspace, verifyBomRoleDenial,
+  verifyCompanySelector, verifySourceWorkspace,
 } from './platform-source-workspace';
 
 const exec = promisify(execFile);
@@ -53,7 +54,7 @@ type Run = {
 
 test.use({ ignoreHTTPSErrors: true }); // The disposable Preview certificate only.
 
-async function signIn(page: Page, purpose: string) {
+async function signIn(page: Page, purpose: string, user: 'production' | 'auditor' = 'production') {
   const identity = process.env.ERP4US_IDENTITY_DIR;
   if (!identity) throw new Error('Missing disposable Preview identity directory');
   const authorizationEndpoint = `${issuer}/protocol/openid-connect/auth`;
@@ -87,8 +88,8 @@ async function signIn(page: Page, purpose: string) {
     }
     phase = 'fill disposable Keycloak form';
     const passwords = JSON.parse(readFileSync(`${identity}/credentials.json`, 'utf8'));
-    await page.locator('#username').fill('production', { timeout: 10_000 });
-    await page.locator('#password').fill(passwords.production, { timeout: 10_000 });
+    await page.locator('#username').fill(user, { timeout: 10_000 });
+    await page.locator('#password').fill(passwords[user], { timeout: 10_000 });
     phase = 'submit login and verify browser session';
     const [session] = await Promise.all([
       page.waitForResponse(response => response.url() === sessionEndpoint &&
@@ -954,6 +955,7 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
   }
 
   if (run.workspaceArtifacts) {
+    if (!run.located) throw new Error('Missing legacy NovaMotion scope for the source Workspace');
     if (!quotationOrder) throw new Error('Missing converted quotation order for Workspace readback');
     const [company, neighbor] = companies;
     const context = await browser.newContext({ baseURL: origin, ignoreHTTPSErrors: true });
@@ -962,11 +964,20 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
       const authorization = await signIn(workspace, 'fresh Workspace after owner restart');
       await verifySourceWorkspace(workspace, {
         bearer: authorization, tenant, company, neighbor, organizations,
+        legacyOrganization: run.located.legacyOrganization,
         motors: initial[0].motors, rich: run.development === 'rich',
         partners: initial[0].directory, artifacts: run.workspaceArtifacts, quotationOrder,
       });
     } finally {
       await context.close();
+    }
+    const auditor = await browser.newContext({ baseURL: origin, ignoreHTTPSErrors: true });
+    try {
+      const workspace = await auditor.newPage();
+      const authorization = await signIn(workspace, 'Article reader without Manufacturing access', 'auditor');
+      await verifyBomRoleDenial(workspace, authorization, tenant, run.located.legacyOrganization);
+    } finally {
+      await auditor.close();
     }
   }
 

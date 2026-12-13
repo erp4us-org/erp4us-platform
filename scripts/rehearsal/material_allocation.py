@@ -38,7 +38,7 @@ SAVED_OFFERS_UI = "c4f841a433677f33aba4a400e8be2d37067f73e8"
 ARTICLE_SEARCH_BACKEND = "f422b30763dc785df15c7b1b6f2d42b52d818b74"
 ARTICLE_SEARCH_UI = "93ee3a4b74d971ae57f6931130877ad705b9748a"
 SOURCE_WORKSPACE_BACKEND = "a91b68f61fd427b12da7fd1ae2ac487b7236c6af"
-SOURCE_WORKSPACE_UI = "f6c86c8cc4cc468e672574901f5ec4eeec7e4820"
+SOURCE_WORKSPACE_UI = "def04d94541590db4ea13f2b89af123d0371f9d0"
 EXECUTION_OVERLAY = "tests/integration/compose.execution-proof.yaml"
 PREVIEW_ISSUER = "https://127.0.0.1:9443/realms/erp4us-preview"
 SEED_SERVICES = ("manufacturing-seed", "master-data-seed", "inventory-seed")
@@ -712,10 +712,12 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
         if not use_qualified_identity:
             execution.run([*compose, "build", "preview-identity"], env, timeout=900)
         execution.run(["python3", "tests/integration/identity_fixture.py"], seed_env, timeout=30)
-        # Use the owner's synthetic writers for the quote data. Only the two
-        # APIs and their store start; no Inventory, broker or worker is needed.
+        # Use the owners' synthetic writers before switching to real OIDC.
+        catalog_services = ["master-data", "procurement"]
+        if workspace_artifacts is not None:
+            catalog_services.append("manufacturing")
         execution.run([*compose, "up", "--build", "--wait", "--wait-timeout", "90",
-                       "master-data", "procurement"], seed_env, timeout=1200)
+                       *catalog_services], seed_env, timeout=1500 if workspace_artifacts else 1200)
         seed = novamotion_v2.seed_command(compose, total, customers, suppliers)
         started = monotonic()
         execution.run(seed, seed_env, timeout=420)
@@ -725,14 +727,17 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
         quote_samples = novamotion_v2.seed_supplier_quotes(
             backend, manifest, seed_env, min(novamotion_v2.QUOTES_PER_COMPANY, total // 6),
         )
+        if workspace_artifacts is not None:
+            novamotion_v2.seed_bom_explorer(backend, seed_env)
         # Replace the write-capable synthetic issuer, retaining the same Mongo
         # volume. Reference commands, when requested, use only real Keycloak.
         start_quote_identity(backend, execution, compose, env)
         execution.run([*compose, "up", "--no-build", "--wait", "--wait-timeout", "90",
-                       "master-data", "procurement"], env, timeout=180)
+                       *catalog_services], env, timeout=180)
         if reference:
+            reference_services = ["sales", "inventory"] if workspace_artifacts else ["manufacturing", "sales"]
             execution.run([*compose, "up", "--build", "--wait", "--wait-timeout", "90",
-                           "manufacturing", "sales", *(["inventory"] if workspace_artifacts else [])],
+                           *reference_services],
                           env, timeout=1500 if workspace_artifacts else 1200)
         located = None
         if workspace_artifacts:
@@ -761,8 +766,9 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
                 execution.run([*run_seed, *command], env, timeout=60)
             print(f"NovaMotion located owner fixture seed: {monotonic() - started:.2f}s", flush=True)
         config = json.loads((backend / "ui/public/demo-oidc.json").read_text(encoding="utf-8"))
+        config["workspaceArticleSearch"] = True
         if workspace_artifacts is None:
-            config.update(workspaceArticleSearch=True, workspaceIntentGateway=True)
+            config["workspaceIntentGateway"] = True
         (ui / "public/demo-oidc.json").write_text(json.dumps(config), encoding="utf-8")
 
         def verify_catalogs(**browser_env):
@@ -993,7 +999,7 @@ def main():
     catalog.add_argument("--company-profile", choices=novamotion_v2.DEVELOPMENT_PROFILES,
                          help="run a bilingual v2 development fixture (quick or rich)")
     catalog.add_argument("--source-workspace", type=Path, metavar="SCREENSHOT_DIR",
-                          help="rehearse linked history on the pinned source Workspace (quick by default)")
+                          help="rehearse search, BOM Explorer and linked history on the pinned source Workspace")
     parser.add_argument("--serve", action="store_true",
                         help="keep the source Workspace running on loopback after readback")
     parser.add_argument("--quotation-history", choices=("quick", "rich"),
