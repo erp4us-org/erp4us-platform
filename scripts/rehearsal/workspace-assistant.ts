@@ -119,6 +119,7 @@ async function showModels(page: Page) {
   await page.getByRole('link', { name: 'Administration', exact: true }).click();
   const status = page.waitForResponse(origin + models);
   await page
+    .getByRole('navigation', { name: 'Administration', exact: true })
     .getByRole('link', { name: 'AI & Models', exact: true })
     .press('Enter');
   const reply = await status;
