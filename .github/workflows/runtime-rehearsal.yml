@@ -22,7 +22,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: runtime-rehearsal-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.workspace_assistant && 'workspace-assistant' || inputs.article_pim && 'article-pim' || inputs.source_workspace && 'source-workspace' || 'standard' }}
+  group: runtime-rehearsal-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}-${{ (inputs.workspace_assistant || (github.event.pull_request.number == 212 && github.head_ref == 'sortie/issue-211')) && 'workspace-assistant' || inputs.article_pim && 'article-pim' || inputs.source_workspace && 'source-workspace' || 'standard' }}
   cancel-in-progress: true
 
 jobs:
