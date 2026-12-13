@@ -156,6 +156,7 @@ def observe_receipt_checkpoints(fixture, verify, *, posted=None, numbered_purcha
     """Run the pinned owner assertions, pausing for a reader at each observed lot."""
     verify_receiving = fixture.verify_receiving
     owner_call = fixture.call
+    checkpoints = []
 
     def receiving(proposal, purchase_path, order, line, scope, timber, legacy, issuer):
         batch = owner_call(fixture.PROCUREMENT, purchase_path, **issuer)
@@ -170,7 +171,6 @@ def observe_receipt_checkpoints(fixture, verify, *, posted=None, numbered_purcha
             "foreignTenant": fixture.OTHER_TENANT, "foreignOrganization": timber[1],
         }
         sequences = []
-        checkpoints = []
 
         def capture(status):
             entry = warehouse_history.read_numbered_purchase(
@@ -222,6 +222,7 @@ def observe_receipt_checkpoints(fixture, verify, *, posted=None, numbered_purcha
 
     with patch.object(fixture, "verify_receiving", receiving):
         fixture.main()
+    return checkpoints
 
 
 def run_browser(ui, spec, env):
@@ -303,7 +304,7 @@ def rehearse(identity, verify_receipt, evidence, *, warehouse=False):
             completed.append((saved, production, record, scope, timber, legacy))
 
     with patch.object(fixture, "verify_dispatch", dispatch):
-        observe_receipt_checkpoints(
+        purchase_checkpoints = observe_receipt_checkpoints(
             fixture, receipt, posted=lots.append if warehouse else None,
             numbered_purchase=os.environ.get("ERP4US_AUTOMATION_NUMBERED_PURCHASE") == "1",
         )
@@ -325,6 +326,7 @@ def rehearse(identity, verify_receipt, evidence, *, warehouse=False):
         assert sum(int(lot["pieces"]) for lot in lots) == int(final["received_pieces"])
         warehouse_history.verify(
             fixture, scope, timber, plan, lots, production, record, legacy, selection, final,
+            purchase_checkpoints=purchase_checkpoints,
         )
         print("NovaMotion Automation linked execution: " + json.dumps({
             "organization": scope[1], "salesOrders": len(dispatches), "savedPlans": len(completed),

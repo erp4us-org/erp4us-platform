@@ -108,7 +108,8 @@ test('real OIDC: buyer reads the scoped Automation receipt checkpoint', async ({
     openBookmark(page, bookmark, buyer),
   ]);
   expect(issued.status()).toBe(200);
-  expect(await issued.json()).toMatchObject({
+  const issuedBatch = await issued.json();
+  expect(issuedBatch).toMatchObject({
     batch_id: batch,
     plan_id: plan,
     purchase_orders: [
@@ -216,7 +217,15 @@ test('real OIDC: buyer reads the scoped Automation receipt checkpoint', async ({
     await page.getByRole('link', { name: number, exact: true }).click();
     await expect(page.getByRole('heading', { name: number, exact: true })).toBeVisible();
     await page.getByText('Order provenance', { exact: true }).click();
-    await expect(page.getByRole('link', { name: 'Open issued batch', exact: true })).toHaveAttribute('href', bookmark);
+    const issuedBatchLink = page.getByRole('link', { name: 'Open issued batch', exact: true });
+    await expect(issuedBatchLink).toHaveAttribute('href', bookmark);
+    const [reopened] = await Promise.all([
+      page.waitForResponse(`${origin}${batchPath}`, { timeout: 10_000 }),
+      issuedBatchLink.click(),
+    ]);
+    await expect(page).toHaveURL(`${origin}${bookmark}`);
+    expect(reopened.status()).toBe(200);
+    expect(await reopened.json()).toEqual(issuedBatch);
   }
   console.log(
     `Workspace verified ordered/received/open 4/${received}/${open} EA at receipt sequence ${sequence}` +

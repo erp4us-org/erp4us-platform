@@ -601,7 +601,8 @@ upstream driver generates new execution IDs in a fresh store. The warehouse
 adoption keeps the fixed Automation warehouse UUID and stable code.
 This option does not change the default v1 or v2 pins.
 
-For the numbered Procurement directory on the newer source candidates, run:
+For the numbered Procurement → receipts → stock journal journey on the
+reviewed source candidates, run:
 
 ```sh
 python3 -B scripts/rehearsal/automation_receiving.py --qualified-identity \
@@ -610,13 +611,32 @@ python3 -B scripts/rehearsal/automation_receiving.py --qualified-identity \
 
 In the existing manual **Pinned runtime rehearsal**, select
 `numbered_purchase=true` by itself to run this variant of the receiving lane.
-The same bounded posted execution matches the issued, frozen purchase line by
-UUID and by its owner-assigned `PO-…` number. It checks the verified company,
-the exact batch/plan and receipt projection, reads the number in the signed-in
-Workspace and checks the link back to its issued batch. The restart and exact
-receipt replay must retain the directory entry. This sample uses the scoped
-legacy Automation execution and its ship-complete order, in a separate store
-from the quotation and located admission history below.
+The run follows one Automation purchase for 4 EA. The receipt observation is
+unknown at issue. After the first lot, look up the same `PO-…` in **Purchase
+orders**, open the numbered result, and follow **Order provenance → Open
+issued batch** to the receipt checkpoint (1 EA received, 3 EA open).
+The signed-in browser repeats the lookup and checks the same link at full
+receipt (4 EA received, 0 EA open). Procurement reads by UUID and exact number
+must agree at all three checkpoints. Wrong tenant, wrong organization and a
+receiver without the required read grants are denied.
+
+The warehouse API becomes available again when the fixture restores standard
+Inventory. The runner reads the scoped, paginated journal for the warehouse
+selected by the saved plan. It joins each lot to one `purchase-receipt` row by
+the owner's **plan ID and receipt ID**, reconciling +1 and +3 EA in sequence.
+The journal does not store a PO number; the issued batch and receipt command
+responses provide that link. Journal reads also deny the foreign tenant,
+foreign organization and ungranted receiver. After receipt redelivery and
+restart of the four owners, the same SO number, PO number, frozen order,
+receipt projection, stock and journal must read back unchanged.
+
+The `NovaMotion numbered purchase and stock history:` log line contains the
+owner references, scoped journal path, receipt statuses and journal rows,
+observed counts, and restart/readback time. It is emitted only after the joined
+checks pass. This run cleans up its project on exit. It uses the existing
+unlocated Automation fixture in a separate store from the quick and rich
+Workspace profiles below; it does not post receipts for located quotation
+lines.
 
 #### Source-development Workspace: quick start and rich rehearsal
 

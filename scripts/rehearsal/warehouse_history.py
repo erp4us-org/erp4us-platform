@@ -38,6 +38,43 @@ def read_numbered_purchase(call, origin, batch, order, status, issuer):
     return entry
 
 
+def reconcile_numbered_receipts(checkpoints, lots, rows):
+    """Join the Procurement checkpoints to the durable rows by owner receipt UUID."""
+    (issued, _), *observed = checkpoints
+    assert (issued["state"], issued["received_pieces"], issued["open_pieces"],
+            issued["through_receipt_sequence"]) == ("unknown", None, None, None)
+
+    receipt_rows = [row for row in rows if row["kind"] == "purchase-receipt"]
+    assert len(receipt_rows) == len(lots) == len(observed) == 2, "Expected exactly two journaled receipt lots"
+    received = 0
+    reconciled = []
+    for (status, entry), lot in zip(observed, lots, strict=True):
+        order = entry["order"]
+        line, = order["lines"]
+        allocation = lot["allocation_after"]
+        assert (allocation["plan_id"], allocation["purchase_order_id"], allocation["purchase_line_id"]) == (
+            entry["plan_id"], order["purchase_order_id"], line["purchase_line_id"],
+        )
+        matches = [row for row in receipt_rows if row["references"] == {
+            "plan_id": entry["plan_id"], "receipt_id": lot["receipt_id"],
+        }]
+        assert len(matches) == 1, "Expected one journal row for the posted plan and receipt"
+        movement, = matches
+        assert movement["item"] == {key: line[key] for key in ("sku", "revision")}
+        assert movement["unit"] == status["unit"] == line["unit"] == "EA"
+        assert movement["warehouse_delta"] == movement["quantity"] == lot["pieces"]
+        assert int(lot["pieces"]) > 0
+        received += int(lot["pieces"])
+        assert status["ordered_pieces"] == line["pieces"]
+        assert status["received_pieces"] == allocation["receipt_allocated_pieces"] == str(received)
+        assert status["open_pieces"] == allocation["line_open_pieces"] == str(int(line["pieces"]) - received)
+        assert status["through_receipt_sequence"] == allocation["through_receipt_sequence"] == len(reconciled) + 1
+        reconciled.append({"receipt_status": status, "journal_row": movement})
+    assert len({lot["receipt_id"] for lot in lots}) == len(receipt_rows)
+    assert int(observed[0][0]["open_pieces"]) > 0 and observed[-1][0]["open_pieces"] == "0"
+    return reconciled
+
+
 def journal(read, detail):
     rows = []
     after = None
@@ -194,7 +231,7 @@ def verify_transfer(fixture, legacy, automation):
     return readback
 
 
-def execution_snapshot(fixture, scope, plan, production, dispatch, selection, receipt_status):
+def execution_snapshot(fixture, scope, plan, production, dispatch, selection, receipt_status, *, numbered):
     """Reconcile the independent owners' final records by their saved references."""
     order_id, line_id = plan["order_id"], plan["line_id"]
     buyer = {"subject": STEWARD, "scope": scope}
@@ -231,10 +268,22 @@ def execution_snapshot(fixture, scope, plan, production, dispatch, selection, re
     material, = completion["inputs"]
     assert material["sku"] == line["sku"] == fixture.COMPONENT
     assert int(material["pieces"]) == int(status["received_pieces"]) + 2  # verified opening stock
-    return order, batch, status, completion
+    snapshot = {"sales": order, "batch": batch, "receipt_status": status, "completion": completion}
+    if numbered:
+        directory = "/v1/sales/order-directory"
+        page = fixture.call(fixture.SALES, f"{directory}?order_id={order_id}", **reader)
+        entry, = page["items"]
+        number = entry["order_number"]
+        assert re.fullmatch(r"SO-[0-9]{8,19}", number)
+        assert page == {"items": [{"order_number": number, "order": order}], "next_after": None}
+        assert fixture.call(fixture.SALES, f"{directory}?order_number={number}", **reader) == page
+        snapshot["sales_number"] = number
+        snapshot["purchase"] = read_numbered_purchase(fixture.call, fixture.PROCUREMENT, batch, purchase, status, issuer)
+    return snapshot
 
 
-def verify(fixture, scope, timber, plan, lots, production, dispatch, legacy, selection, receipt_status):
+def verify(fixture, scope, timber, plan, lots, production, dispatch, legacy, selection, receipt_status,
+           *, purchase_checkpoints=()):
     """Run after the pinned journey has restored Inventory's normal serve role."""
     origin = fixture.INVENTORY
     fixture.wait_until_ready(origin)
@@ -277,6 +326,9 @@ def verify(fixture, scope, timber, plan, lots, production, dispatch, legacy, sel
         fixture.call(origin, detail + "/stock-movements", **{**actor, "scope": timber}, expected=403)
         fixture.call(origin, detail + "/stock-movements",
                      **{**actor, "scope": (fixture.OTHER_TENANT, scope[1])}, expected=403)
+        if purchase_checkpoints:
+            fixture.call(origin, detail + "/stock-movements",
+                         subject="synthetic-automation-receiver", scope=scope, expected=403)
         rows = journal(lambda path: fixture.call(origin, path, **actor), detail)
         return layout, locations, stocks, rows
 
@@ -291,14 +343,43 @@ def verify(fixture, scope, timber, plan, lots, production, dispatch, legacy, sel
     assert snapshot() == seeded
 
     verify_legacy_readback = verify_transfer(fixture, legacy, actor)
-    execution = execution_snapshot(fixture, scope, plan, production, dispatch, selection, receipt_status)
+
+    def read_execution():
+        return execution_snapshot(fixture, scope, plan, production, dispatch, selection, receipt_status,
+                                  numbered=bool(purchase_checkpoints))
+
+    execution = read_execution()
+    if purchase_checkpoints:
+        assert execution["purchase"] == purchase_checkpoints[-1][1]
+        receipts = reconcile_numbered_receipts(purchase_checkpoints, lots, seeded[3])
     owners = ("inventory", "sales", "procurement", "manufacturing")
+    restart_started = monotonic()
     fixture.automation_compose("restart", *owners)
     for api in (origin, fixture.SALES, fixture.PROCUREMENT, fixture.MANUFACTURING):
         fixture.wait_until_ready(api)
-    assert execution_snapshot(fixture, scope, plan, production, dispatch, selection, receipt_status) == execution
+    assert read_execution() == execution
     assert snapshot() == seeded
     verify_legacy_readback()
+    if purchase_checkpoints:
+        purchase = execution["purchase"]
+        line, = purchase["order"]["lines"]
+        print("NovaMotion numbered purchase and stock history: " + json.dumps({
+            "tenant_id": scope[0], "organization_id": scope[1],
+            "sales_order_number": execution["sales_number"], "sales_order_id": plan["order_id"],
+            "sales_line_id": plan["line_id"], "plan_id": plan["id"],
+            "proposal_id": execution["batch"]["proposal_id"], "batch_id": purchase["batch_id"],
+            "purchase_order_number": purchase["purchase_order_number"],
+            "purchase_order_id": purchase["order"]["purchase_order_id"],
+            "purchase_line_id": line["purchase_line_id"],
+            "supplier_id": purchase["order"]["supplier"]["id"],
+            "supplier_code": purchase["order"]["supplier"]["code"],
+            "warehouse_id": warehouse, "warehouse_code": CODE,
+            "stock_journal_path": detail + "/stock-movements",
+            "issued_purchase_count": len(execution["batch"]["purchase_orders"]),
+            "receipt_status_at_issue": purchase_checkpoints[0][0], "receipts": receipts,
+            "receipt_movement_count": len(receipts), "warehouse_journal_count": len(seeded[3]),
+            "recovered_owner_count": len(owners), "restart_readback_seconds": monotonic() - restart_started,
+        }), flush=True)
     print("NovaMotion warehouse adoption/replay/restart: " + json.dumps({
         "warehouseCode": CODE, "layoutCount": 1, "locationCount": 1,
         "reconciledPoolItems": len(seeded[2]), "stockMovementsIncludingOpening": len(seeded[3]),

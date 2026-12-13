@@ -1,4 +1,4 @@
-"""Exercise the scenario and seed-profile validation without Docker or external checkouts."""
+"""Exercise rehearsal scenario, seed and evidence assertions without external services."""
 
 import json
 from pathlib import Path
@@ -54,6 +54,46 @@ class DevelopmentCatalogTests(unittest.TestCase):
         for company in companies:
             del company["families"]
         self.assertEqual(changed, data)
+
+
+class NumberedReceiptHistoryTests(unittest.TestCase):
+    def setUp(self):
+        self.reconcile = runpy.run_path(str(REHEARSAL / "warehouse_history.py"))["reconcile_numbered_receipts"]
+        item = {"sku": "NM2-AUT-00001", "revision": None}
+        line = {**item, "purchase_line_id": "line", "pieces": "4", "unit": "EA"}
+        entry = {"plan_id": "plan", "order": {"purchase_order_id": "order", "lines": [line]}}
+        issued = {"state": "unknown", "through_receipt_sequence": None,
+                  "received_pieces": None, "open_pieces": None}
+        self.checkpoints = [(issued, entry)]
+        self.lots = []
+        self.rows = []
+        for sequence, pieces, received, remaining in ((1, "1", "1", "3"), (2, "3", "4", "0")):
+            receipt_id = f"receipt-{sequence}"
+            status = {"through_receipt_sequence": sequence, "ordered_pieces": line["pieces"],
+                      "received_pieces": received, "open_pieces": remaining, "unit": "EA"}
+            self.checkpoints.append((status, entry))
+            self.lots.append({"receipt_id": receipt_id, "pieces": pieces, "allocation_after": {
+                "through_receipt_sequence": sequence, "plan_id": "plan", "purchase_order_id": "order",
+                "purchase_line_id": "line", "receipt_allocated_pieces": received, "line_open_pieces": remaining,
+            }})
+            self.rows.insert(0, {"kind": "purchase-receipt", "item": item, "unit": "EA", "quantity": pieces,
+                                 "warehouse_delta": pieces, "references": {"plan_id": "plan", "receipt_id": receipt_id}})
+
+    def test_receipt_sequence_is_independent_of_journal_page_order(self):
+        joined = self.reconcile(self.checkpoints, self.lots, self.rows)
+        self.assertEqual(joined, [
+            {"receipt_status": status, "journal_row": row}
+            for (status, _), row in zip(self.checkpoints[1:], reversed(self.rows), strict=True)
+        ])
+
+    def test_rejects_correct_quantities_with_a_foreign_plan_reference(self):
+        self.rows[0]["references"]["plan_id"] = "foreign"
+        with self.assertRaisesRegex(AssertionError, "one journal row for the posted plan and receipt"):
+            self.reconcile(self.checkpoints, self.lots, self.rows)
+
+    def test_rejects_duplicate_movements_after_replay(self):
+        with self.assertRaisesRegex(AssertionError, "exactly two journaled receipt lots"):
+            self.reconcile(self.checkpoints, self.lots, self.rows + self.rows[:1])
 
 
 class RehearsalScenarioTests(unittest.TestCase):
