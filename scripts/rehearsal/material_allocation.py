@@ -630,7 +630,7 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
     https_identity = work / "manual-draft-identity"
     ui = None
     if source_extension:
-        ui = checkout(work, "erp4us-ui", source_extension.UI)
+        ui = checkout(work, "erp4us-ui", source_extension.ui_revision)
         env = source_extension.prepare(work, backend, ui, https_identity, manifest, env)
     https_env = env | {"ERP4US_IDENTITY_DIR": str(https_identity)}
     if workspace_artifacts is None:
@@ -661,7 +661,8 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
                      "-f", "tests/integration/compose.order-admission.yaml",
                      "-f", str(HERE / "compose.source-inventory.yaml")]
     if source_extension:
-        compose += ["-f", str(source_extension.STORE_OVERLAY)]
+        for overlay in source_extension.store_overlays:
+            compose += ["-f", str(overlay)]
     reference = None
     if company_reference:
         compose += ["-f", "compose.sales.yaml"]
@@ -1023,11 +1024,10 @@ def main():
                          help="run a bilingual v2 development fixture (quick or rich)")
     catalog.add_argument("--source-workspace", type=Path, metavar="SCREENSHOT_DIR",
                           help="rehearse search, BOM Explorer and linked history on the pinned source Workspace")
-    extensions = parser.add_mutually_exclusive_group()
-    extensions.add_argument("--model-routing", action="store_true",
-                            help="also rehearse editable loopback model routing on the quick source Workspace")
-    extensions.add_argument("--article-documents", action="store_true",
-                            help="also rehearse Article PDF publication and download on the quick source Workspace")
+    parser.add_argument("--model-routing", action="store_true",
+                        help="also rehearse editable loopback model routing on the quick source Workspace")
+    parser.add_argument("--article-documents", action="store_true",
+                        help="also rehearse Article PDFs; combine with --model-routing for one HTTPS Workspace")
     parser.add_argument("--serve", action="store_true",
                         help="keep the source Workspace running on loopback after readback")
     parser.add_argument("--quotation-history", choices=("quick", "rich"),
@@ -1045,10 +1045,9 @@ def main():
         ):
             option = "--article-documents" if args.article_documents else "--model-routing"
             parser.error(f"{option} requires the quick --source-workspace")
-        if args.article_documents:
-            import source_documents as source_extension
-        else:
-            import source_model_routing as source_extension
+        from source_workspace_https import SourceWorkspaceHttps
+
+        source_extension = SourceWorkspaceHttps(documents=args.article_documents, model_routing=args.model_routing)
     if args.serve and (args.source_workspace is None or args.check_config):
         parser.error("--serve requires a live --source-workspace rehearsal")
     workspace_artifacts = None
@@ -1104,7 +1103,7 @@ def main():
         work = Path(directory)
         if counts is not None:
             backend_pin = SOURCE_WORKSPACE_BACKEND if workspace_artifacts else novamotion_v2.BACKEND
-            backend = checkout(work, "erp4us", source_extension.BACKEND if source_extension else backend_pin)
+            backend = checkout(work, "erp4us", source_extension.backend_revision if source_extension else backend_pin)
             if args.company_profile:
                 print(f"NovaMotion development profile: {args.company_profile}", flush=True)
                 novamotion_v2.apply_development_catalog(backend)

@@ -76,6 +76,7 @@ services:
       disable: true
     volumes:
       - ${DOCUMENTS_HTTPS_CONFIG:?}:/etc/nginx/conf.d/default.conf:ro
+      - ${DOCUMENTS_ROUTES_CONFIG:?}:/etc/nginx/workspace-documents/routes.conf:ro
       - ${ERP4US_IDENTITY_DIR:?}/provider:/etc/erp4us/tls:ro
 
 networks:

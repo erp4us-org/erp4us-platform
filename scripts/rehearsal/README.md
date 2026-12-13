@@ -876,6 +876,84 @@ does not qualify backup/restore or a released or deployed runtime.
 [source-documents-ui-proof]: https://github.com/erp4us-org/erp4us-ui/actions/runs/49156772535/job/151216206982
 [source-documents-owner-proof]: https://github.com/erp4us-org/erp4us/actions/runs/49155402496/job/151211901891
 
+##### Search, BOM, Article documents and AI & Models in one quick Workspace (#225)
+
+```sh
+python3 -B scripts/rehearsal/material_allocation.py --qualified-identity \
+  --source-workspace "$PWD/.sortie/novamotion-joined" --article-documents --model-routing --serve
+```
+
+Use the isolated daemon, free ports and local dependencies above (Node
+`24.22.3` for this UI pin). Both flags select one source pair: Backend
+[`167fd072d1d9a66a45126f02c9aa65ccb6281b2d`][source-documents-backend]
+and UI [`bb333663d0e280d786908181f21d963aaac91754`][source-documents-ui].
+Both are descendants of the standalone editable-routing pins. The launcher
+seeds the quick catalog and linked history once, then reuses those volumes
+with one scoped Keycloak realm and one Workspace build. The initial seed and
+catalog checks use the existing temporary loopback ports; the served Workspace
+publishes only HTTPS on `127.0.0.1:14201` and Keycloak HTTPS on
+`127.0.0.1:9443`. MongoDB and Garage have no host port. Garage is attached
+only to the internal Documents object network; the Documents and Registry Mongo
+accounts retain separate database grants. Registry and its credential-free
+model mock share an internal network namespace, with no external model route.
+
+Open `https://workspace.novamotion.localhost:14201/local-access` using the
+printed certificate and disposable login file. The supervised run leaves the
+following data available:
+
+1. As `production`, pick the legacy NovaMotion scope (organization prefix
+   `3e793fb5`, see the verified scope label printed by the run). Enter `motor`
+   in central search. HTTPS opens **Extended Search** directly. Select
+   **Articles**, apply **Lifecycle: Active**, and open **MOTOR**.
+2. Follow **Where used → MACHINE-A/A · Machine A → Gross structure**; enter
+   `10` pieces and calculate. The owner returns 20 EA of `MOTOR` and 360 EA of
+   `SCREW-M8`. Inspect `SCREW-M8` and use its **Where used** top-level view
+   to see both machine revisions.
+3. Enter `Find article named "Servo motor"` in central search and open
+   **MOTOR — Servo motor**. Under **Linked documents**, open
+   **Servo motor PDF datasheet** and its two-version history.
+   The proof publishes both synthetic PDFs before serving. A signed-in
+   `auditor` in the same scope can reopen the document bookmark and download
+   versions 1 and 2, but cannot publish. `production` can add a successor.
+4. In that scope, open **Administration → AI & Models**. The saved policy is
+   disabled after the proof and no profiles are active. As `production`, you
+   can explicitly enable routing, select `local-assistant` and
+   `local-reasoning`, save, reopen the page and test the mock connections.
+   `auditor` can inspect the policy and shared budget without changing them.
+   Classic search needs no AI; the joined browser has no assistant panel.
+
+The browser proof runs both journeys on the same HTTPS stack. It checks
+publication and hashed bytes, role and scope denials, stale model policy
+writes and the exact two explicit loopback model probes. It restarts MongoDB,
+Garage and Documents with their existing state, recreates Registry without
+reprovisioning its ledger, verifies both readbacks and disables model routing
+before the final classic search/BOM check. The image receipt
+`source-workspace-images.json` records Platform/Backend/UI revisions and the
+running image IDs, platforms and available digests alongside the authenticated
+browser screenshots. Ctrl-C (or omitting `--serve` for proof only) tears down
+the project and volumes. Omit either flag for its standalone counterpart, or
+both for the standard source Workspace.
+
+Both Documents-bearing modes retain only the exact disposable `.dockerignore`
+allowlist workaround for the pinned Documents crate while the owning
+[Backend fix][source-documents-build-fix] is under review. Remove the workaround
+with adoption of a reviewed Backend pin that includes the fix.
+
+For static validation, replace `--qualified-identity` with `--check-config`
+and omit `--serve`. For cross-owner live evidence on the reviewed ref, select
+both options in the existing optional **Pinned runtime rehearsal**:
+
+```sh
+gh workflow run runtime-rehearsal.yml --ref sortie/issue-225 \
+  -f source_article_documents=true -f source_model_routing=true -f source_history=quick
+```
+
+Download `novamotion-source-workspace-<attempt>` and match the image receipt
+to the tested SHA. The regular PR workflow does not run this optional joined
+browser proof.
+
+[source-documents-build-fix]: https://github.com/erp4us-org/erp4us/pull/595
+
 ##### Company selection and located history
 
 **Company selection:** the browser test compares authenticated `GET /v1/session`

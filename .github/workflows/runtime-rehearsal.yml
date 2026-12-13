@@ -15,11 +15,11 @@ on:
         options: [quick, rich]
         default: quick
       source_model_routing:
-        description: Rehearse editable, mock-only routing in the quick source Workspace
+        description: Rehearse mock-only model routing (select with Article documents for one Workspace)
         type: boolean
         default: false
       source_article_documents:
-        description: Rehearse Article documents with verified actors in the quick source Workspace
+        description: Rehearse Article documents (select with model routing for one Workspace)
         type: boolean
         default: false
       numbered_purchase:
@@ -39,7 +39,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: runtime-rehearsal-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.workspace_assistant && 'workspace-assistant' || inputs.article_pim && 'article-pim' || inputs.source_article_documents && 'source-article-documents' || inputs.source_model_routing && 'source-model-routing' || inputs.source_workspace && 'source-workspace' || inputs.numbered_purchase && 'numbered-purchase' || 'standard' }}
+  group: runtime-rehearsal-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.workspace_assistant && 'workspace-assistant' || inputs.article_pim && 'article-pim' || inputs.source_article_documents && inputs.source_model_routing && 'source-joined' || inputs.source_article_documents && 'source-article-documents' || inputs.source_model_routing && 'source-model-routing' || inputs.source_workspace && 'source-workspace' || inputs.numbered_purchase && 'numbered-purchase' || 'standard' }}
   cancel-in-progress: true
 
 jobs:
@@ -174,7 +174,8 @@ jobs:
         run: >-
           python3 -B scripts/rehearsal/material_allocation.py --qualified-identity
           --source-workspace "$RUNNER_TEMP/novamotion-workspace" --company-history "$SOURCE_HISTORY"
-          ${{ inputs.source_article_documents && '--article-documents' || inputs.source_model_routing && '--model-routing' || '' }}
+          ${{ inputs.source_article_documents && '--article-documents' || '' }}
+          ${{ inputs.source_model_routing && '--model-routing' || '' }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() && matrix.lane == 'v2-catalogs-reference' && github.event_name == 'workflow_dispatch' && (inputs.source_workspace || inputs.source_model_routing || inputs.source_article_documents) }}
         with:
@@ -182,6 +183,7 @@ jobs:
           path: |
             ${{ runner.temp }}/novamotion-workspace/**/*.png
             ${{ runner.temp }}/novamotion-workspace/model-routing-images.json
+            ${{ runner.temp }}/novamotion-workspace/source-workspace-images.json
           if-no-files-found: warn
           retention-days: 7
       - name: Verify the Automation journal and legacy transfer after scoped execution
