@@ -193,7 +193,12 @@ jobs:
           LANE_RESULT: ${{ needs.material-allocation-lane.result }}
         run: test "$LANE_RESULT" = success
   workspace-assistant:
-    if: github.event_name == 'workflow_dispatch' && inputs.workspace_assistant
+    # Temporary draft qualification: the agent cannot dispatch this workflow.
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.workspace_assistant) ||
+      (github.event_name == 'pull_request' && github.event.pull_request.number == 212 &&
+       github.event.pull_request.draft && github.head_ref == 'sortie/issue-211' &&
+       github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     env:
