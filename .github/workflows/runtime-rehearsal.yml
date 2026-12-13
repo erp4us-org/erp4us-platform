@@ -22,7 +22,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: runtime-rehearsal-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}-${{ (inputs.workspace_assistant || (github.event.pull_request.number == 212 && github.head_ref == 'sortie/issue-211')) && 'workspace-assistant' || inputs.article_pim && 'article-pim' || inputs.source_workspace && 'source-workspace' || 'standard' }}
+  group: runtime-rehearsal-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.workspace_assistant && 'workspace-assistant' || inputs.article_pim && 'article-pim' || inputs.source_workspace && 'source-workspace' || 'standard' }}
   cancel-in-progress: true
 
 jobs:
@@ -193,12 +193,7 @@ jobs:
           LANE_RESULT: ${{ needs.material-allocation-lane.result }}
         run: test "$LANE_RESULT" = success
   workspace-assistant:
-    # Temporary draft qualification: the agent cannot dispatch this workflow.
-    if: >-
-      (github.event_name == 'workflow_dispatch' && inputs.workspace_assistant) ||
-      (github.event_name == 'pull_request' && github.event.pull_request.number == 212 &&
-       github.event.pull_request.draft && github.head_ref == 'sortie/issue-211' &&
-       github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.event_name == 'workflow_dispatch' && inputs.workspace_assistant
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     env:
