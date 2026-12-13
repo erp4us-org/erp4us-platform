@@ -166,10 +166,10 @@ export async function settleInSourceWorkspace(page: Page, fixture: {
 
 export async function verifySourceWorkspace(page: Page, fixture: {
   bearer: string; tenant: string; company: Company; neighbor: Company;
-  organizations: string[]; motors: Motor[]; partners: Partner[]; artifacts: string;
+  organizations: string[]; motors: Motor[]; rich: boolean; partners: Partner[]; artifacts: string;
   quotationOrder: { order: Order; number: string };
 }) {
-  const { bearer, tenant, company, neighbor, organizations, motors, partners, artifacts, quotationOrder } = fixture;
+  const { bearer, tenant, company, neighbor, organizations, motors, rich, partners, artifacts, quotationOrder } = fixture;
   const scope = page.getByLabel('Company and organization');
   const values = await verifyCompanySelector(page, bearer, tenant, organizations);
   const selectCompany = (org: Company) => scope.selectOption({ value: values.get(org.organization)! });
@@ -204,7 +204,8 @@ export async function verifySourceWorkspace(page: Page, fixture: {
 
   const motor = await test.step('Search all motor pages from the Workspace and open the final match', async () => {
     const started = performance.now();
-    expect(motors.length).toBeGreaterThan(128);
+    if (rich) expect(motors.length).toBeGreaterThan(128);
+    else expect(motors).toHaveLength(2);
     await page.getByRole('link', { name: 'Open products', exact: true }).click();
     const search = page.getByRole('banner').getByRole('textbox');
     await search.fill('motor');

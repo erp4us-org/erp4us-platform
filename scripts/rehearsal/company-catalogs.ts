@@ -42,7 +42,7 @@ type QuotationOrder = Awaited<ReturnType<typeof runHistory>>['quotationOrder'];
 type Run = {
   manifest: string; backend: string; compose: Command; total: number; seed: Command;
   customers: number; suppliers: number;
-  development: boolean;
+  development: 'quick' | 'rich' | null;
   procurement: string; quoteSamples: Record<string, string>;
   reference: { prefix: string; manufacturing: string; sales: string } | null;
   history: [orders: number, bomsPerCompany: number] | null;
@@ -152,7 +152,7 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
   const raw = process.env.ERP4US_COMPANY_CATALOGS;
   if (!raw) throw new Error('Missing isolated catalog rehearsal configuration');
   const run: Run = JSON.parse(raw);
-  if (run.history && run.history[0] > 2) test.setTimeout(1_740_000);
+  if (run.history && run.history[1] > 1) test.setTimeout(1_740_000);
   const { companies, tenant }: { companies: Company[]; tenant: string } =
     JSON.parse(readFileSync(run.manifest, 'utf8'));
   const [docker, ...compose] = run.compose;
@@ -962,7 +962,8 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
       const authorization = await signIn(workspace, 'fresh Workspace after owner restart');
       await verifySourceWorkspace(workspace, {
         bearer: authorization, tenant, company, neighbor, organizations,
-        motors: initial[0].motors, partners: initial[0].directory, artifacts: run.workspaceArtifacts, quotationOrder,
+        motors: initial[0].motors, rich: run.development === 'rich',
+        partners: initial[0].directory, artifacts: run.workspaceArtifacts, quotationOrder,
       });
     } finally {
       await context.close();
