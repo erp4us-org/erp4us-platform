@@ -233,7 +233,7 @@ test('real HTTPS scoped edits, stale revision, read-only and foreign scope @edit
 test('real HTTPS persistent routing and classic motor search/BOM after disabling @restart', async ({ page }) => {
   const { tenant, organization } = scope();
   const expected = JSON.parse(readFileSync(fixture('MODEL_ROUTING_RECEIPT'), 'utf8'));
-  await login(page);
+  const authorization = await login(page);
   const { main, routing, snapshot } = await openModels(page);
   expect(routing).toEqual(expected.routing);
   expect(snapshot).toEqual(expected.status);
@@ -244,7 +244,11 @@ test('real HTTPS persistent routing and classic motor search/BOM after disabling
   await main.getByRole('checkbox', { name: 'Enable assistant routing' }).uncheck();
   const response = await save(page, routing.revision, false);
   expect(response.status()).toBe(200);
-  expect(await response.json()).toMatchObject({ saved: { enabled: false, routes }, active: {}, state: 'disabled' });
+  const disabled = await response.json();
+  expect(disabled).toMatchObject({ saved: { enabled: false, routes }, active: {}, state: 'disabled' });
+  const readback = await request(page, authorization, organization);
+  expect(readback.status).toBe(200);
+  expect(readback.policy).toEqual(disabled);
   await expect(main.getByRole('row', { name: 'Reasoning local-reasoning No route' })).toBeVisible();
   await expect(main.getByRole('button', { name: 'Test mock connection' })).toHaveCount(0);
   await capture(page, 'disabled');

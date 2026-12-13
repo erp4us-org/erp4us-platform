@@ -876,7 +876,7 @@ does not qualify backup/restore or a released or deployed runtime.
 [source-documents-ui-proof]: https://github.com/erp4us-org/erp4us-ui/actions/runs/49156772535/job/151216206982
 [source-documents-owner-proof]: https://github.com/erp4us-org/erp4us/actions/runs/49155402496/job/151211901891
 
-##### Search, BOM, Article documents and AI & Models in one quick Workspace (#225)
+##### Search, BOM, Article documents and AI & Models in one quick Workspace (#225, #227)
 
 ```sh
 python3 -B scripts/rehearsal/material_allocation.py --qualified-identity \
@@ -885,7 +885,7 @@ python3 -B scripts/rehearsal/material_allocation.py --qualified-identity \
 
 Use the isolated daemon, free ports and local dependencies above (Node
 `24.22.3` for this UI pin). Both flags select one source pair: Backend
-[`167fd072d1d9a66a45126f02c9aa65ccb6281b2d`][source-documents-backend]
+[`ad59fc40809bc57d6115631c7697542213710997`][source-joined-backend]
 and UI [`bb333663d0e280d786908181f21d963aaac91754`][source-documents-ui].
 Both are descendants of the standalone editable-routing pins. The launcher
 seeds the quick catalog and linked history once, then reuses those volumes
@@ -926,25 +926,26 @@ The browser proof runs both journeys on the same HTTPS stack. It checks
 publication and hashed bytes, role and scope denials, stale model policy
 writes and the exact two explicit loopback model probes. It restarts MongoDB,
 Garage and Documents with their existing state, recreates Registry without
-reprovisioning its ledger, verifies both readbacks and disables model routing
-before the final classic search/BOM check. The image receipt
+reprovisioning its ledger, verifies both readbacks and confirms the saved
+disabled routing policy with a fresh GET before the final classic search/BOM
+check. The image receipt
 `source-workspace-images.json` records Platform/Backend/UI revisions and the
 running image IDs, platforms and available digests alongside the authenticated
 browser screenshots. Ctrl-C (or omitting `--serve` for proof only) tears down
 the project and volumes. Omit either flag for its standalone counterpart, or
 both for the standard source Workspace.
 
-Both Documents-bearing modes retain only the exact disposable `.dockerignore`
-allowlist workaround for the pinned Documents crate while the owning
-[Backend fix][source-documents-build-fix] is under review. Remove the workaround
-with adoption of a reviewed Backend pin that includes the fix.
+The joined profile builds the ordinary `services/documents/Dockerfile` using
+the Backend root context as checked out, including the merged
+[context allowlist fix][source-documents-build-fix]. The older standalone
+Documents pin still needs its disposable `.dockerignore` append.
 
 For static validation, replace `--qualified-identity` with `--check-config`
 and omit `--serve`. For cross-owner live evidence on the reviewed ref, select
 both options in the existing optional **Pinned runtime rehearsal**:
 
 ```sh
-gh workflow run runtime-rehearsal.yml --ref sortie/issue-225 \
+gh workflow run runtime-rehearsal.yml --ref sortie/issue-227 \
   -f source_article_documents=true -f source_model_routing=true -f source_history=quick
 ```
 
@@ -953,6 +954,7 @@ to the tested SHA. The regular PR workflow does not run this optional joined
 browser proof.
 
 [source-documents-build-fix]: https://github.com/erp4us-org/erp4us/pull/595
+[source-joined-backend]: https://github.com/erp4us-org/erp4us/commit/ad59fc40809bc57d6115631c7697542213710997
 
 ##### Company selection and located history
 

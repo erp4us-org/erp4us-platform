@@ -29,9 +29,8 @@ class SourceWorkspaceHttps:
         self.capabilities = tuple(module for enabled, module in (
             (documents, source_documents), (model_routing, source_model_routing),
         ) if enabled)
-        # The Documents pins descend from both editable model-routing pins.
         pins = source_documents if documents else source_model_routing
-        self.backend_revision = pins.BACKEND
+        self.backend_revision = source_documents.JOINED_BACKEND if documents and model_routing else pins.BACKEND
         self.ui_revision = pins.UI
         self.store_overlays = tuple(module.STORE_OVERLAY for module in self.capabilities)
 
@@ -67,7 +66,9 @@ class SourceWorkspaceHttps:
             "ERP4US_UI_RUNTIME_IMAGE": f"{env['COMPOSE_PROJECT_NAME']}-workspace",
         }
         if self.documents:
-            env.update(source_documents.prepare(work, backend, ui, scope))
+            env.update(source_documents.prepare(
+                work, backend, ui, scope, backend_revision=self.backend_revision,
+            ))
         if self.model_routing:
             env.update(source_model_routing.prepare(
                 work, backend, ui, scope, users["production"], self.backend_revision, self.ui_revision,
