@@ -226,7 +226,7 @@ def main():
     parser.add_argument("--warehouse-history", action="store_true",
                         help="exercise warehouse adoption, journal and transfers after scoped execution")
     parser.add_argument("--numbered-purchase", action="store_true",
-                        help="also read the numbered issued order and receipt evidence on the source candidates")
+                        help="trace the numbered purchase and both receipt lots into the recovered stock journal")
     args = parser.parse_args()
     if args.numbered_purchase and not args.warehouse_history:
         parser.error("--numbered-purchase requires --warehouse-history")
