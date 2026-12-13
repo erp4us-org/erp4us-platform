@@ -104,6 +104,7 @@ def rehearse(work, backend, ui, execution, compose, env, artifacts, serve):
         if b"<app-root" not in wait_https(identity, WORKSPACE_ORIGIN + "/"):
             raise RuntimeError("The HTTPS endpoint did not serve the built Workspace")
         wait_registry(identity, compose, env, cwd=backend)
+        artifacts.mkdir(parents=True, exist_ok=True)
         write_json(artifacts / "model-routing-images.json", {
             "platform_checkout": subprocess.check_output(
                 ["git", "-C", str(HERE), "rev-parse", "HEAD"], text=True, timeout=15,
@@ -125,7 +126,8 @@ def rehearse(work, backend, ui, execution, compose, env, artifacts, serve):
 
         def browser(phase):
             subprocess.run(["npm", "run", "test:e2e", "--", "--config", "playwright.workspace-assistant.ts",
-                            "--grep", "@" + phase], cwd=ui, env=browser_env, check=True, timeout=180)
+                            "--grep", "@" + phase, "tests/platform-source-model-routing.spec.ts"],
+                           cwd=ui, env=browser_env, check=True, timeout=180)
 
         def capture(*args):
             return subprocess.check_output([*compose, *args], cwd=backend, env=env, timeout=15)
@@ -147,6 +149,9 @@ def rehearse(work, backend, ui, execution, compose, env, artifacts, serve):
             print(f"Workspace: {WORKSPACE_ORIGIN}/local-access (Ctrl-C to tear down).\n"
                   f"Disposable Preview login file: {identity}/credentials.json\n"
                   f"Disposable TLS certificate: {certificate}", flush=True)
-            signal.pause()
+            try:
+                signal.pause()
+            except KeyboardInterrupt:
+                pass
     finally:
         run("down", "--volumes", "--remove-orphans")
