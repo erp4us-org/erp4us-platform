@@ -30,6 +30,9 @@ BACKEND = "151c6af6b83309039ddabef34b4cb0245cc50cf9"
 UI = "f6c86c8cc4cc468e672574901f5ec4eeec7e4820"
 MODEL_STATUS = "/v1/admin/workspace-models"
 LEDGER = "/var/lib/erp4us/model-ledger.json"
+# Registry validates the reviewed observer identity at startup even when no
+# observer registration or route is used by this rehearsal.
+OBSERVER_BUNDLE = "2a1d0ad7b8ab85dd26e00d6f8123eedf2fedf7f39501bc9f2298a64be491e65f"
 
 
 def write_json(path, data):
@@ -65,7 +68,7 @@ def prepare_fixture(work, backend, identity, fixture):
     operator = next(user["id"] for user in realm["users"] if user["username"] == "production")
     write_json(work / "approval.json", {
         "publisherId": "synthetic:workspace-assistant",
-        "bundleSha256": sha256(b"workspace-assistant-rehearsal").hexdigest(),
+        "bundleSha256": OBSERVER_BUNDLE,
         "tenantId": tenant, "organizationId": organization, "operatorActorId": operator,
     })
     write_json(work / "workspace-models.json", {
@@ -147,6 +150,17 @@ def report_images(compose, env):
     return metadata
 
 
+def wait_registry(identity, compose, env):
+    try:
+        wait_https(identity, WORKSPACE_ORIGIN + MODEL_STATUS, status=401)
+    except RuntimeError:
+        # These fixture services log startup and transport errors, never
+        # authorization headers, model input or the Mongo connection string.
+        subprocess.run([*compose, "logs", "--no-color", "--tail", "20", "registry", "workspace-https"],
+                       env=env, timeout=15, check=False)
+        raise
+
+
 def verify_browser(work, ui, identity, scope, artifacts, compose, env, run):
     shutil.copyfile(HERE / "workspace-assistant.ts", ui / "tests/platform-workspace-assistant.spec.ts")
     shutil.copyfile(HERE / "workspace-assistant.playwright.ts", ui / "playwright.workspace-assistant.ts")
@@ -179,7 +193,7 @@ def verify_browser(work, ui, identity, scope, artifacts, compose, env, run):
     before_id = registry_id()
     before_ledger = ledger_digest()
     run("up", "-d", "--no-build", "--no-deps", "--force-recreate", "registry")
-    wait_https(identity, WORKSPACE_ORIGIN + MODEL_STATUS, status=401)
+    wait_registry(identity, compose, env)
     if not before_id or before_id == registry_id() or before_ledger != ledger_digest():
         raise RuntimeError("Registry recreation did not retain the provisioned ledger")
     browser("restart")
@@ -268,7 +282,7 @@ def rehearse(work, check_config, serve, artifacts, qualified_identity):
         run("up", "-d", "--no-build", "registry", "workspace-https")
         if b"<app-root" not in wait_https(identity, WORKSPACE_ORIGIN + "/"):
             raise RuntimeError("The HTTPS endpoint did not serve the built Workspace")
-        wait_https(identity, WORKSPACE_ORIGIN + MODEL_STATUS, status=401)
+        wait_registry(identity, compose, env)
         metadata = {
             "platform_checkout": subprocess.check_output(
                 ["git", "-C", str(HERE), "rev-parse", "HEAD"], text=True, timeout=15,
