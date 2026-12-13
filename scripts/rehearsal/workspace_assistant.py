@@ -81,9 +81,9 @@ def prepare_fixture(work, backend, identity, fixture):
             "otherTenant": fixture.OTHER_TENANT}
 
 
-def check_networks(compose, env):
+def check_networks(compose, env, cwd=None):
     model = json.loads(subprocess.check_output(
-        [*compose, "config", "--format", "json"], env=env, timeout=30,
+        [*compose, "config", "--format", "json"], cwd=cwd, env=env, timeout=30,
     ))
     services = model["services"]
     ports = sorted(
@@ -100,12 +100,12 @@ def check_networks(compose, env):
         raise RuntimeError("The assistant profile must keep Registry, its mock and owners private")
 
 
-def report_images(compose, env):
+def report_images(compose, env, cwd=None, business_owners=()):
     metadata = {}
     for service in ("master-data", "preview-identity", "mongo", "registry", "registry-peer",
-                    "workspace-ui", "workspace-https"):
-        container = subprocess.check_output([*compose, "ps", "-q", service], env=env, text=True,
-                                            timeout=15).strip()
+                    "workspace-ui", "workspace-https", *business_owners):
+        container = subprocess.check_output([*compose, "ps", "-q", service], cwd=cwd, env=env,
+                                            text=True, timeout=15).strip()
         image = subprocess.check_output(["docker", "inspect", "--format", "{{.Image}}", container],
                                         env=env, text=True, timeout=15).strip()
         platform, digests, revision, recipe_revision = subprocess.check_output(
@@ -120,14 +120,14 @@ def report_images(compose, env):
     return metadata
 
 
-def wait_registry(identity, compose, env):
+def wait_registry(identity, compose, env, cwd=None):
     try:
         wait_https(identity, WORKSPACE_ORIGIN + MODEL_STATUS, status=401)
     except RuntimeError:
         # These fixture services log startup and transport errors, never
         # authorization headers, model input or the Mongo connection string.
         subprocess.run([*compose, "logs", "--no-color", "--tail", "20", "registry", "workspace-https"],
-                       env=env, timeout=15, check=False)
+                       cwd=cwd, env=env, timeout=15, check=False)
         raise
 
 

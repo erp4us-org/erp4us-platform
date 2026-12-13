@@ -224,46 +224,31 @@ export async function settleInSourceWorkspace(page: Page, fixture: {
   return committed;
 }
 
-export async function verifySourceWorkspace(page: Page, fixture: {
-  bearer: string; tenant: string; company: Company; neighbor: Company;
-  organizations: string[]; legacyOrganization: string; motors: Motor[]; rich: boolean;
-  partners: Partner[]; artifacts: string;
-  quotationOrder: { order: Order; number: string };
-}) {
-  const { bearer, tenant, company, neighbor, organizations, legacyOrganization,
-    motors, rich, partners, artifacts, quotationOrder } = fixture;
-  const scope = page.getByLabel('Company and organization');
-  const values = await verifyCompanySelector(page, bearer, tenant, organizations);
-  const selectCompany = (org: Company) => scope.selectOption({ value: values.get(org.organization)! });
-  const headers = {
-    authorization: bearer,
-    'x-erp4us-tenant': tenant,
-    'x-erp4us-organization': company.organization,
-  };
-  const owner = (path: string, access = headers, data?: object) => requestOwner(page, path, access, data);
-  const observe = (method: string, path: string, matches?: (url: URL, response: Response) => boolean) =>
-    page.waitForResponse(response => {
-      const url = new URL(response.url());
-      return url.origin === new URL(page.url()).origin && url.pathname === path
-        && response.request().method() === method && (!matches || matches(url, response));
-    }, { timeout: 15_000 });
+function observeOwner(page: Page, method: string, path: string,
+                      matches?: (url: URL, response: Response) => boolean) {
+  return page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.origin === new URL(page.url()).origin && url.pathname === path
+      && response.request().method() === method && (!matches || matches(url, response));
+  }, { timeout: 15_000 });
+}
+
+export async function verifyClassicMotorBom(page: Page, tenant: string, organization: string,
+                                            artifacts: string) {
   const main = page.getByRole('main');
   await mkdir(artifacts, { recursive: true });
 
   await test.step('Search motor in verified NovaMotion, then follow the released design and its usage', async () => {
-    await scope.selectOption({ value: values.get(legacyOrganization)! });
-    console.log(`Verified legacy NovaMotion scope ${tenant}/${legacyOrganization}: ${
-      (await scope.locator('option:checked').innerText()).trim()}`);
     const articles = await openExtendedArticles(page);
     await articles.getByLabel('Lifecycle', { exact: true }).selectOption('active');
     const [filtered] = await Promise.all([
-      observe('POST', '/v1/articles:catalog'),
+      observeOwner(page, 'POST', '/v1/articles:catalog'),
       articles.getByRole('button', { name: 'Apply filters', exact: true }).click(),
     ]);
     expect(filtered.status(), 'Master Data filtered catalog').toBe(200);
     expect(filtered.request().postDataJSON()).toMatchObject({ query: 'motor', filters: { lifecycle: ['active'] } });
     expect(await filtered.request().headerValue('x-erp4us-tenant')).toBe(tenant);
-    expect(await filtered.request().headerValue('x-erp4us-organization')).toBe(legacyOrganization);
+    expect(await filtered.request().headerValue('x-erp4us-organization')).toBe(organization);
     await expect(articles.getByRole('button', { name: /Remove filter:.*Active/ })).toBeVisible();
     const result = articles.getByRole('link', { name: 'MOTOR', exact: true });
     await expect(result).toBeVisible();
@@ -278,12 +263,12 @@ export async function verifySourceWorkspace(page: Page, fixture: {
     await main.getByRole('link', { name: 'Gross structure', exact: true }).click();
     await main.getByLabel('Pieces', { exact: true }).fill('10');
     const [gross] = await Promise.all([
-      observe('GET', '/v1/manufacturing/explosions', url => url.searchParams.get('quantity') === '10'),
+      observeOwner(page, 'GET', '/v1/manufacturing/explosions', url => url.searchParams.get('quantity') === '10'),
       main.getByRole('button', { name: 'Calculate gross requirements', exact: true }).click(),
     ]);
     expect(gross.status(), 'Manufacturing gross explosion').toBe(200);
     expect(await gross.request().headerValue('x-erp4us-tenant')).toBe(tenant);
-    expect(await gross.request().headerValue('x-erp4us-organization')).toBe(legacyOrganization);
+    expect(await gross.request().headerValue('x-erp4us-organization')).toBe(organization);
     const { basis, quantity, root, materials } = await gross.json();
     expect({ basis, quantity, root }).toMatchObject({ basis: 'gross', quantity: '10', root: { identifier: 'MACHINE-A/A' } });
     expect(Object.fromEntries(materials.map((row: { sku: string; quantity: string; unit: string }) =>
@@ -306,10 +291,39 @@ export async function verifySourceWorkspace(page: Page, fixture: {
       await expect(link.locator('..')).toContainText(`${pieces} EA per top-level piece · Paths: ${paths}`);
     }
     await page.screenshot({ path: join(artifacts, '12-screw-where-used.png') });
+  });
+}
 
+export async function verifySourceWorkspace(page: Page, fixture: {
+  bearer: string; tenant: string; company: Company; neighbor: Company;
+  organizations: string[]; legacyOrganization: string; motors: Motor[]; rich: boolean;
+  partners: Partner[]; artifacts: string;
+  quotationOrder: { order: Order; number: string };
+}) {
+  const { bearer, tenant, company, neighbor, organizations, legacyOrganization,
+    motors, rich, partners, artifacts, quotationOrder } = fixture;
+  const scope = page.getByLabel('Company and organization');
+  const values = await verifyCompanySelector(page, bearer, tenant, organizations);
+  const selectCompany = (org: Company) => scope.selectOption({ value: values.get(org.organization)! });
+  const headers = {
+    authorization: bearer,
+    'x-erp4us-tenant': tenant,
+    'x-erp4us-organization': company.organization,
+  };
+  const owner = (path: string, access = headers, data?: object) => requestOwner(page, path, access, data);
+  const observe = (method: string, path: string, matches?: (url: URL, response: Response) => boolean) =>
+    observeOwner(page, method, path, matches);
+  const main = page.getByRole('main');
+
+  await scope.selectOption({ value: values.get(legacyOrganization)! });
+  console.log(`Verified legacy NovaMotion scope ${tenant}/${legacyOrganization}: ${
+    (await scope.locator('option:checked').innerText()).trim()}`);
+  await verifyClassicMotorBom(page, tenant, legacyOrganization, artifacts);
+
+  await test.step('The legacy BOM is absent in the neighboring granted company', async () => {
     await selectCompany(company);
     await expect(main.getByText(/Select the company and organization from the link/)).toBeVisible();
-    await expect(screws).toHaveCount(0);
+    await expect(main.getByRole('region', { name: 'Where used · SCREW-M8', exact: true })).toHaveCount(0);
     const foreignRevision = await owner(machineRevision);
     expect(foreignRevision.status(), 'different granted company BOM revision').toBe(404);
     await foreignRevision.dispose();

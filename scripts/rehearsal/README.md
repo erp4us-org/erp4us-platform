@@ -753,6 +753,62 @@ Set `source_history=rich` to opt in to the larger history. The workflow
 uses the launcher's exact owner pins and uploads
 `novamotion-source-workspace-<attempt>`.
 
+##### Editable mock routing in the quick Workspace (#221)
+
+Add `--model-routing` to the quick source launch. It selects Backend
+[`2f374404ce21b405cd0099e9145c2f76b3d0694e`][editable-registry-owner]
+and Workspace [`58acde2884bb214c53b1c18dc54457132759931f`][editable-routing-ui]
+for this run only. The command runs the same quick catalog and linked history,
+then switches the same Compose project to private owners and static HTTPS using
+the seeded volumes. The HTTPS phase needs free loopback ports `14201` and
+`9443`. The standard source launch remains AI-off.
+
+```sh
+python3 -B scripts/rehearsal/material_allocation.py --qualified-identity \
+  --source-workspace "$PWD/.sortie/novamotion-routing" --model-routing --serve
+```
+
+In the HTTPS phase, sign in at `https://workspace.novamotion.localhost:14201/local-access`
+using the printed fixture paths. Trust the printed disposable certificate in
+the test browser only. Select the legacy NovaMotion scope as `production`
+and open **Administration → AI & Models**. The host fixture pre-provisions
+`local-assistant` and `local-reasoning` on literal `127.0.0.1`; there is no
+provider credential or upstream. The initial policy is disabled. Read the
+saved and active selections and the host-managed EUR 20 budget, enable routing,
+choose both profiles, and save. `auditor` can inspect the policy in this
+scope but cannot write it. The model-policy endpoint is exposed only by this
+synthetic HTTPS overlay and the Registry peer has no external network route.
+
+The browser proof uses the real policy and status endpoints. It races a stale
+edit against a committed change and checks `409` plus explicit reread, then
+confirms a save by reopening the page. It checks reader write and neighboring
+scope denials. After Registry recreation without reseeding, the policy,
+effective profiles and ledger must agree. Each selected mock is contacted once
+by an explicit connection test. The browser then disables routing, follows
+global `motor` search to the `MACHINE-A/A` BOM, and verifies gross requirements
+and where-used with no model request. `--serve` leaves this disabled policy
+available for manual edits; Ctrl-C removes the fixture volumes.
+
+For Compose-only validation, substitute `--check-config` for
+`--qualified-identity` and omit `--serve`. For the live proof with automatic
+teardown, omit only `--serve`. Use the existing opt-in hosted rehearsal on the
+reviewed ref:
+
+```sh
+gh workflow run runtime-rehearsal.yml --ref sortie/issue-221 \
+  -f source_model_routing=true -f source_history=quick
+```
+
+The run captures signed-in `model-routing-{initial,stale,reopened,reader,restarted,disabled}.png`,
+the classic search/BOM screenshots under `model-routing/`, and
+`model-routing-images.json` in `novamotion-source-workspace-<attempt>`. No
+screenshots or live results are produced by `--check-config`.
+
+[editable-registry-owner]: https://github.com/erp4us-org/erp4us/pull/586
+[editable-routing-ui]: https://github.com/erp4us-org/erp4us-ui/pull/269
+
+##### Company selection and located history
+
 **Company selection:** the browser test compares authenticated `GET /v1/session`
 grants against the exact fixture scopes and checks the corresponding selector
 values and scope IDs independently of display labels. When verified grants

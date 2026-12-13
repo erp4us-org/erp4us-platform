@@ -1,0 +1,15 @@
+# Private HTTPS phase of the existing NovaMotion source Workspace.
+services:
+  sales:
+    ports: !reset []
+  manufacturing:
+    ports: !reset []
+  procurement:
+    ports: !reset []
+  inventory:
+    ports: !reset []
+  registry-peer:
+    command: ["node", "/fixture/registry-peer.mjs", "--routing"]
+  workspace-https:
+    volumes:
+      - ${ASSISTANT_WORK:?}/source-model-policy-nginx.conf:/etc/nginx/workspace-models/policy.conf:ro
