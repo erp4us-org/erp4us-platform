@@ -71,19 +71,27 @@ fi
 
 # Fetch public source without prompting or loading user Git configuration.
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_TERMINAL_PROMPT=0
-git -C "$backend" init --quiet
-git -C "$backend" fetch --quiet --depth=1 \
-    https://github.com/erp4us-org/erp4us.git "$backend_revision"
-git -C "$backend" checkout --quiet --detach FETCH_HEAD
-test "$(git -C "$backend" rev-parse HEAD)" = "$backend_revision"
+checkout_public_source() {
+    local dest=$1 repo=$2 revision=$3
+    local -a fetch=(git -C "$dest" fetch --quiet --depth=1
+        "https://github.com/erp4us-org/$repo.git" "$revision")
+    git init --quiet "$dest"
+    # A runner can receive a transient HTTP error before any objects arrive.
+    if ! "${fetch[@]}"; then
+        printf 'Retrying public %s fetch at %s in 5 seconds\n' "$repo" "$revision" >&2
+        sleep 5
+        "${fetch[@]}"
+    fi
+    git -C "$dest" checkout --quiet --detach FETCH_HEAD
+    test "$(git -C "$dest" rev-parse HEAD)" = "$revision"
+}
+
+checkout_public_source "$backend" erp4us "$backend_revision"
 printf 'Public backend: %s\n' "$backend_revision"
 cmp "$platform/tests/integration/sales_drafts.py" "$backend/tests/integration/sales_drafts.py"
 
 # Browser proof uses the immutable, reviewed standalone UI main revision.
-git init --quiet "$ui"
-git -C "$ui" fetch --quiet --depth=1 https://github.com/erp4us-org/erp4us-ui.git "$ui_revision"
-git -C "$ui" checkout --quiet --detach FETCH_HEAD
-test "$(git -C "$ui" rev-parse HEAD)" = "$ui_revision"
+checkout_public_source "$ui" erp4us-ui "$ui_revision"
 printf 'Public UI: %s\n' "$ui_revision"
 
 scenario_report=$(python3 "$platform/scripts/rehearsal/validate_scenario.py" \
