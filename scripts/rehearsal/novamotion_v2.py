@@ -55,6 +55,11 @@ SALES_PERMISSIONS = [
     "sales.order.confirm",
 ]
 REFERENCE_PERMISSIONS = BOM_PERMISSIONS + SALES_PERMISSIONS
+QUOTATION_READ = "sales.quotation.read"
+QUOTATION_WRITE = [
+    "sales.quotation.draft.write", "sales.quotation.issue",
+    "sales.quotation.record-decision", "sales.quotation.convert",
+]
 PERMISSIONS = [
     "master-data.article.read",
     "master-data.article-unit-roles.read",
@@ -185,10 +190,11 @@ def prepare_memberships(backend, identity, issuer, company_reference=False, manu
                 ["procurement.manual-draft.read", "procurement.manual-draft.write"]
                 if company_history and company["prefix"] == REFERENCE_COMPANY else []
             ) + (
-                ["master-data.article.rename", "inventory.material-plan.read", *LOCATED_OPERATE]
+                ["master-data.article.rename", "inventory.material-plan.read", *LOCATED_OPERATE,
+                 QUOTATION_READ, *QUOTATION_WRITE]
                 if source_workspace and company["prefix"] == REFERENCE_COMPANY else []
             ) + (
-                ["inventory.reservation.read"]
+                ["inventory.reservation.read", QUOTATION_READ]
                 if source_workspace and company["prefix"] == "NM2-TIM" else []
             ) + (
                 BOM_PERMISSIONS + ["sales.order.read", "procurement.manual-draft.read"]

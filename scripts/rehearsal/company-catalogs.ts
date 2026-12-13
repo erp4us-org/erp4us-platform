@@ -47,6 +47,7 @@ type Run = {
   history: [orders: number, bomsPerCompany: number] | null;
   workspaceArtifacts?: string | null;
   located?: LocatedConfig | null;
+  quotations?: number;
 };
 
 test.use({ ignoreHTTPSErrors: true }); // The disposable Preview certificate only.
@@ -917,6 +918,7 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
         orders, bomsPerCompany, sources, endpoints: { manufacturing, sales, procurement: run.procurement },
         request, restart: () => restart(['manufacturing', 'sales', 'procurement']),
         numbered: Boolean(run.workspaceArtifacts),
+        quotations: run.quotations ?? 0,
       });
       if (run.located && run.workspaceArtifacts) {
         const located = run.located;

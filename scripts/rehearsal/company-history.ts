@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { expect, test } from '@playwright/test';
+import { quotationReference, readQuotationOrder } from './platform-quotation-history';
 
 type Article = { id: string; sku: string; name: string };
 type Partner = { id: string; code: string; name: string };
@@ -22,8 +23,11 @@ export type OwnerRequest = <T>(path: string, company: { organization: string }, 
   data?: object, options?: OwnerRequestOptions) => Promise<T>;
 type Requirement = { sku: string; name: string; pieces: string; unit: string };
 type ManualDraft = { draft_id: string; line: { quantity: string } };
-type Reads = { boms: unknown[]; requirements: unknown[]; orders: Order[]; drafts: ManualDraft[]; numbers: string[] };
-type Phase = 'seed' | 'replay' | 'restart-read';
+type Reads = {
+  boms: unknown[]; requirements: unknown[]; orders: Order[]; drafts: ManualDraft[]; numbers: string[];
+  quotations: Awaited<ReturnType<typeof readQuotationOrder>>['quote'][];
+};
+export type Phase = 'seed' | 'replay' | 'restart-read';
 
 export async function readOrderNumber(
   request: OwnerRequest, sales: string, scope: { organization: string }, order: Order,
@@ -58,7 +62,8 @@ export function historyId(organization: string, kind: string, ordinal: number) {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-export async function runHistory({ orders, bomsPerCompany, sources, endpoints, request, restart, numbered }: {
+export async function runHistory({ orders, bomsPerCompany, sources, endpoints, request, restart,
+                                     numbered, quotations }: {
   orders: number;
   bomsPerCompany: number;
   sources: Source[];
@@ -66,6 +71,7 @@ export async function runHistory({ orders, bomsPerCompany, sources, endpoints, r
   request: OwnerRequest;
   restart: () => Promise<void>;
   numbered: boolean;
+  quotations: number;
 }) {
   const [automation, neighbor] = sources;
   expect(sources).toHaveLength(5);
@@ -77,6 +83,9 @@ export async function runHistory({ orders, bomsPerCompany, sources, endpoints, r
   const draftPath = `${endpoints.procurement}/v1/procurement/manual-drafts`;
   const previewPath = `${endpoints.manufacturing}/v1/manufacturing/requirements:preview`;
   const revision = 'A';
+  // Sales requires a future time for first issue. Replay uses the original
+  // conversion identity and never reissues or changes the accepted offer.
+  const validity = new Date(Date.now() + 24 * 60 * 60_000).toISOString();
 
   async function requirements(company: Source, sku: string, pieces: string) {
     const need = await request<{ materials: Requirement[] }>(previewPath, company, [200], {
@@ -115,7 +124,7 @@ export async function runHistory({ orders, bomsPerCompany, sources, endpoints, r
 
   async function phase(mode: Phase) {
     const started = performance.now();
-    const observed: Reads = { boms: [], requirements: [], orders: [], drafts: [], numbers: [] };
+    const observed: Reads = { boms: [], requirements: [], orders: [], drafts: [], numbers: [], quotations: [] };
     for (const company of sources) {
       expect(company.outputs).toHaveLength(bomsPerCompany);
       expect(company.supplier.code).toBe(`${company.prefix}-SUPPLIER`);
@@ -154,12 +163,19 @@ export async function runHistory({ orders, bomsPerCompany, sources, endpoints, r
       const confirmation = { command_id: key('confirmation'), expected_revision: 1 };
       const orderDetail = `${orderPath}/${command.id}`;
       const draftDetail = `${draftPath}/${key('purchase-draft')}`;
+      const { id: orderId, ...offer } = command;
+      const quoted = ordinal > 1 && ordinal <= quotations + 1
+        ? await readQuotationOrder(request, endpoints.sales, automation, neighbor, orderId, offer,
+            key, ordinal === 2, mode, validity)
+        : undefined;
       if (mode !== 'restart-read') {
-        const saved = await request(orderPath, automation, [mode === 'seed' && ordinal > 1 ? 201 : 200], command);
+        const saved = quoted?.converted ?? await request<Order>(
+          orderPath, automation, [mode === 'seed' && ordinal > 1 ? 201 : 200], command,
+        );
         expect(saved).toMatchObject({ id: command.id, revision: 1, status: 'draft' });
         const confirmed = await request(`${orderDetail}/confirmation`, automation, [200], confirmation);
         expect(confirmed).toEqual({
-          ...(saved as object), revision: 2, status: 'confirmed',
+          ...saved, revision: 2, status: 'confirmed',
           confirmed_at: expect.any(String), confirmation_event_id: expect.any(String),
         });
       }
@@ -169,6 +185,15 @@ export async function runHistory({ orders, bomsPerCompany, sources, endpoints, r
         customer: { id: customer.id, code: customer.code, name: customer.name, profile: { currency: 'EUR' } },
         line: { sku: command.sku, product_revision: revision, pieces: command.pieces, unit: 'EA', unit_price: '1290.00' },
       });
+      const quote = quoted?.quote;
+      if (quote) {
+        expect(order).toMatchObject({
+          ...quote.offer, line: { ...quote.offer.line, id: order.line.id },
+          source_quotation: quotationReference(quote),
+        });
+        expect(order.line.id).not.toBe(quote.offer.line.id);
+        observed.quotations.push(quote);
+      }
       observed.orders.push(order);
       const number = numbered
         ? await readOrderNumber(request, endpoints.sales, automation, order, ordinal === 1 ? neighbor : undefined)
@@ -218,12 +243,15 @@ export async function runHistory({ orders, bomsPerCompany, sources, endpoints, r
     expect(new Set(observed.orders.map(order => order.confirmation_event_id)).size).toBe(orders);
     expect(new Set(observed.drafts.map(draft => draft.draft_id)).size).toBe(orders);
     expect(new Set(observed.numbers).size).toBe(numbered ? orders : 0);
+    expect(observed.quotations).toHaveLength(quotations);
+    expect(new Set(observed.quotations.map(quote => quote.quotation_number)).size).toBe(quotations);
     expect(requested).toBe(2 * ordered);
     expect(drafted).toBe(requested);
     console.log(`NovaMotion linked history ${mode}: ${JSON.stringify({
       companies: sources.map(company => ({ company: company.prefix, boms: company.outputs.length })),
       boms: observed.boms.length, confirmedOrders: observed.orders.length, salesLines: observed.orders.length,
       numberedOrders: observed.numbers.length,
+      convertedQuotations: observed.quotations.length,
       manualPurchaseDrafts: observed.drafts.length, orderedFinishedEA: ordered,
       requestedComponentEA: requested, draftedComponentEA: drafted,
       issuedPurchases: 0, productionOrders: 0, stockMovements: 0,

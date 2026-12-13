@@ -37,8 +37,8 @@ SAVED_OFFERS_UI = "c4f841a433677f33aba4a400e8be2d37067f73e8"
 # from the Workspace goal. Keep the v2 Automation and HTTPS bookmark pins separate.
 ARTICLE_SEARCH_BACKEND = "f422b30763dc785df15c7b1b6f2d42b52d818b74"
 ARTICLE_SEARCH_UI = "93ee3a4b74d971ae57f6931130877ad705b9748a"
-SOURCE_WORKSPACE_BACKEND = "0936a48a2cb0768558880343340fa1006be3b109"
-SOURCE_WORKSPACE_UI = "624b80edf574ec63c85b57a13dc20023a420a3bd"
+SOURCE_WORKSPACE_BACKEND = "a91b68f61fd427b12da7fd1ae2ac487b7236c6af"
+SOURCE_WORKSPACE_UI = "f6c86c8cc4cc468e672574901f5ec4eeec7e4820"
 EXECUTION_OVERLAY = "tests/integration/compose.execution-proof.yaml"
 PREVIEW_ISSUER = "https://127.0.0.1:9443/realms/erp4us-preview"
 SEED_SERVICES = ("manufacturing-seed", "master-data-seed", "inventory-seed")
@@ -611,7 +611,7 @@ def install_browser(ui, env):
 
 def rehearse_company_catalogs(work, backend, check_config, use_qualified_identity, counts,
                               company_reference, development, company_history=None,
-                              workspace_artifacts=None, serve=False):
+                              workspace_artifacts=None, serve=False, quotations=0):
     total, customers, suppliers = counts
     sys.path.insert(0, str(backend / "tests/integration"))
     import execution_browser as execution
@@ -692,6 +692,7 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
     ui = checkout(work, "erp4us-ui", SOURCE_WORKSPACE_UI if workspace_artifacts else novamotion_v2.UI)
     shutil.copyfile(HERE / "company-catalogs.ts", ui / "tests/platform-company-catalogs.spec.ts")
     shutil.copyfile(HERE / "company-history.ts", ui / "tests/platform-company-history.ts")
+    shutil.copyfile(HERE / "quotation-history.ts", ui / "tests/platform-quotation-history.ts")
     shutil.copyfile(HERE / "source-workspace.ts", ui / "tests/platform-source-workspace.ts")
     shutil.copyfile(HERE / "located-history.ts", ui / "tests/platform-located-history.ts")
     if workspace_artifacts is None:
@@ -775,7 +776,8 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
                         "procurement": f"http://127.0.0.1:{env['ERP4US_PROCUREMENT_PORT']}",
                          "quoteSamples": quote_samples,
                          "reference": reference,
-                         "history": novamotion_v2.HISTORY_PROFILES.get(company_history),
+                          "history": novamotion_v2.HISTORY_PROFILES.get(company_history),
+                          "quotations": quotations,
                           "workspaceArtifacts": str(workspace_artifacts) if workspace_artifacts else None,
                          "located": located,
                      }),
@@ -992,6 +994,8 @@ def main():
                          help="rehearse the rich history on the pinned source-development Workspace")
     parser.add_argument("--serve", action="store_true",
                         help="keep the source Workspace running on loopback after readback")
+    parser.add_argument("--quotation-history", choices=("quick", "rich"), default=None,
+                        help="convert two (default) or all eligible source Workspace history orders from quotes")
     parser.add_argument("--company-reference", action="store_true",
                         help="also author one v2 BOM and verify the priced Sales order and requirements")
     parser.add_argument("--company-history", nargs="?", const="quick",
@@ -1001,11 +1005,15 @@ def main():
     if args.serve and (args.source_workspace is None or args.check_config):
         parser.error("--serve requires a live --source-workspace rehearsal")
     workspace_artifacts = None
+    quotations = 0
+    if args.quotation_history and args.source_workspace is None:
+        parser.error("--quotation-history requires --source-workspace")
     if args.source_workspace is not None:
         if args.company_history not in (None, "rich"):
             parser.error("--source-workspace always uses rich linked history")
         args.company_history = "rich"
         workspace_artifacts = args.source_workspace.resolve()
+        quotations = novamotion_v2.HISTORY_PROFILES["rich"][0] - 1 if args.quotation_history == "rich" else 2
     if args.company_history:
         if args.company_catalogs is not None:
             parser.error("--company-history uses --company-profile, not --company-catalogs")
@@ -1052,7 +1060,7 @@ def main():
                 novamotion_v2.apply_development_catalog(backend)
             rehearse_company_catalogs(work, backend, args.check_config, args.qualified_identity,
                                       counts, args.company_reference, bool(args.company_profile),
-                                      args.company_history, workspace_artifacts, args.serve)
+                                      args.company_history, workspace_artifacts, args.serve, quotations)
             return
         backend_pin, ui_pin = BACKEND, UI
         if args.article_search:
