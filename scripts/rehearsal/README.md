@@ -926,8 +926,9 @@ The browser proof runs both journeys on the same HTTPS stack. It checks
 publication and hashed bytes, role and scope denials, stale model policy
 writes and the exact two explicit loopback model probes. It restarts MongoDB,
 Garage and Documents with their existing state, recreates Registry without
-reprovisioning its ledger, verifies both readbacks and disables model routing
-before the final classic search/BOM check. The image receipt
+reprovisioning its ledger, verifies both readbacks and confirms the saved
+disabled routing policy with a fresh GET before the final classic search/BOM
+check. The image receipt
 `source-workspace-images.json` records Platform/Backend/UI revisions and the
 running image IDs, platforms and available digests alongside the authenticated
 browser screenshots. Ctrl-C (or omitting `--serve` for proof only) tears down
