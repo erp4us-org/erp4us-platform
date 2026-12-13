@@ -712,10 +712,12 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
         if not use_qualified_identity:
             execution.run([*compose, "build", "preview-identity"], env, timeout=900)
         execution.run(["python3", "tests/integration/identity_fixture.py"], seed_env, timeout=30)
-        # Use the owner's synthetic writers for the quote data. Only the two
-        # APIs and their store start; no Inventory, broker or worker is needed.
+        # Use the owners' synthetic writers before switching to real OIDC.
+        catalog_services = ["master-data", "procurement"]
+        if workspace_artifacts is not None:
+            catalog_services.append("manufacturing")
         execution.run([*compose, "up", "--build", "--wait", "--wait-timeout", "90",
-                       "master-data", "procurement"], seed_env, timeout=1200)
+                       *catalog_services], seed_env, timeout=1500 if workspace_artifacts else 1200)
         seed = novamotion_v2.seed_command(compose, total, customers, suppliers)
         started = monotonic()
         execution.run(seed, seed_env, timeout=420)
@@ -725,14 +727,17 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
         quote_samples = novamotion_v2.seed_supplier_quotes(
             backend, manifest, seed_env, min(novamotion_v2.QUOTES_PER_COMPANY, total // 6),
         )
+        if workspace_artifacts is not None:
+            novamotion_v2.seed_bom_explorer(backend, seed_env)
         # Replace the write-capable synthetic issuer, retaining the same Mongo
         # volume. Reference commands, when requested, use only real Keycloak.
         start_quote_identity(backend, execution, compose, env)
         execution.run([*compose, "up", "--no-build", "--wait", "--wait-timeout", "90",
-                       "master-data", "procurement"], env, timeout=180)
+                       *catalog_services], env, timeout=180)
         if reference:
+            reference_services = ["sales", "inventory"] if workspace_artifacts else ["manufacturing", "sales"]
             execution.run([*compose, "up", "--build", "--wait", "--wait-timeout", "90",
-                           "manufacturing", "sales", *(["inventory"] if workspace_artifacts else [])],
+                           *reference_services],
                           env, timeout=1500 if workspace_artifacts else 1200)
         located = None
         if workspace_artifacts:
