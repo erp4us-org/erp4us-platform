@@ -38,8 +38,9 @@ export async function runLocatedHistory(config: LocatedConfig, {
 }: {
   automation: Scope; neighbor: Scope; sales: string; automationOrders: Order[];
   request: OwnerRequest; restart: () => Promise<void>;
-  allocateInWorkspace: (order: Order, warehouse: Warehouse, command: AdmissionCommand) => Promise<unknown>;
-  settleInWorkspace: (order: Order, intent: SettlementIntent) => Promise<Settlement>;
+  allocateInWorkspace: (order: Order, number: string, warehouse: Warehouse,
+    command: AdmissionCommand) => Promise<unknown>;
+  settleInWorkspace: (order: Order, number: string, intent: SettlementIntent) => Promise<Settlement>;
 }) {
   const started = performance.now();
   const legacy = { organization: config.legacyOrganization };
@@ -159,7 +160,7 @@ export async function runLocatedHistory(config: LocatedConfig, {
   for (const check of initialChecks) {
     await request(check.path, check.scope, [404]);
     const admission = check === consumeLine
-      ? await allocateInWorkspace(check.order, layout, check.command)
+      ? await allocateInWorkspace(check.order, legacyNumbers[0], layout, check.command)
       : await request(check.path, check.scope, [201], check.command, put);
     expect(admission).toEqual(check.expected);
   }
@@ -170,6 +171,14 @@ export async function runLocatedHistory(config: LocatedConfig, {
   }, put);
   // Located admissions are deliberately absent from the legacy plan contract.
   await request(`${inventory}/reservations/${target.key}/material-plan`, automation, [404]);
+  const converted = initialChecks.filter(check => check.order.source_quotation);
+  expect(converted.length).toBeGreaterThan(0);
+  const quotedPlan = `${inventory}/reservations/${converted[0].key}/material-plan`;
+  // The actual create operation needs a legacy reservation. A confirmed
+  // converted line and valid located admission still cannot supply it.
+  await request(quotedPlan, automation, [404], undefined, { method: 'POST' });
+  console.log(`Located quotation handoff: POST ${new URL(quotedPlan).pathname} → HTTP 404; `
+    + `retained ${converted.length} scoped admissions with quotation references`);
 
   async function legacyBalance(physical: number, held: number, binA: Quantities, binB: Quantities) {
     const stock = await request<Stock>(legacyStock, legacy, [200]);
@@ -261,7 +270,7 @@ export async function runLocatedHistory(config: LocatedConfig, {
       await legacyBalance(2, 1, amounts(0, 0), amounts(1, 1));
     }
     const saved = check === consumeLine
-      ? await settleInWorkspace(check.order, intent)
+      ? await settleInWorkspace(check.order, legacyNumbers[0], intent)
       : await request<Settlement>(path, check.scope, [201], intent, put);
     expect(saved).toEqual({
       intent, actor: expect.any(String), recorded_at: expect.any(String), quantity: String(check.held),
@@ -309,6 +318,7 @@ export async function runLocatedHistory(config: LocatedConfig, {
       };
     }),
     warehouses: settled.layouts.length, admissions: checks.length, requestedEA, originallyHeldEA: heldEA,
+    quotationAdmissions: converted.length,
     shortageEA: requestedEA - heldEA, stockedFinishedEA: Number(settled.stock.total.physical),
     heldFinishedEA: Number(settled.stock.total.reserved), freeFinishedEA: Number(settled.stock.total.available),
     warehouseMovementRows: legacyRows.length + autoRows.length, locationPlacements: placements.length,

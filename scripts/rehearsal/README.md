@@ -601,13 +601,30 @@ upstream driver generates new execution IDs in a fresh store. The warehouse
 adoption keeps the fixed Automation warehouse UUID and stable code.
 This option does not change the default v1 or v2 pins.
 
+For the numbered Procurement directory on the newer source candidates, run:
+
+```sh
+python3 -B scripts/rehearsal/automation_receiving.py --qualified-identity \
+  --warehouse-history --numbered-purchase
+```
+
+In the existing manual **Pinned runtime rehearsal**, select
+`numbered_purchase=true` by itself to run this variant of the receiving lane.
+The same bounded posted execution matches the issued, frozen purchase line by
+UUID and by its owner-assigned `PO-…` number. It checks the verified company,
+the exact batch/plan and receipt projection, reads the number in the signed-in
+Workspace and checks the link back to its issued batch. The restart and exact
+receipt replay must retain the directory entry. This sample uses the scoped
+legacy Automation execution and its ship-complete order, in a separate store
+from the quotation and located admission history below.
+
 #### Rich source-development Workspace
 
 Use the existing material-allocation launcher to bootstrap a disposable stack,
 sign in through real Preview Keycloak, and verify the rich history and browser
 journey. This opt-in uses Backend
-[`0936a48a2cb0768558880343340fa1006be3b109`][source-workspace-backend] and UI
-[`624b80edf574ec63c85b57a13dc20023a420a3bd`][source-workspace-ui].
+[`a91b68f61fd427b12da7fd1ae2ac487b7236c6af`][source-workspace-backend] and UI
+[`f6c86c8cc4cc468e672574901f5ec4eeec7e4820`][source-workspace-ui].
 
 ```sh
 python3 -B scripts/rehearsal/material_allocation.py --qualified-identity \
@@ -634,6 +651,25 @@ snapshot. The retrieved `SO-…` number links each manual draft description
 to its Sales line; owner commands still take technical IDs. The test checks
 exact number lookup, foreign scopes, uniqueness within each issuing
 organization, and unchanged directory results after replay and restart.
+By default, two of those orders start as real Sales quotations. Append
+`--quotation-history rich` to use the quotation lifecycle for all 999 eligible
+orders. The first order is the existing directly confirmed reference. Quotation
+IDs, conversion commands and Sales order IDs are company-scoped UUIDv5 business
+keys. The owner issues the `SQ-…` number, records the customer decision and
+converts the accepted snapshot into a draft with a distinct order line. Sales
+confirms it and assigns the `SO-…` number through its existing command.
+The required commercial evidence is the original customer, SKU/revision,
+quantity, EUR price and total, plus the frozen quotation reference on the
+confirmed Sales snapshot. The exact conversion command returns the original
+draft; stale acceptance and changed conversion conflict. Sales and Procurement
+readback must agree across replay and restart. The manual purchase draft's
+description records the SQ, SO and Sales line references, and the draft
+quantity matches the owner BOM preview. The issued purchase directory must
+remain empty in this profile. The run log reports observed conversions, order
+lines, draft counts, quantities and phase durations. The signed-in browser
+looks up the converted order by its SO number, captures `09-converted-sales-order.png`
+and checks that the same number is absent in the neighboring company.
+
 The source run also adds the legacy NovaMotion scope for the located
 Inventory journey below.
 In a fresh browser session it compares every `motor` result page against
@@ -707,7 +743,10 @@ The settlement endpoint is the journal read for these terminal facts; zero
 releases are closures and do not count as physical movements.
 
 **Downstream gaps.** `GET /v1/inventory/reservations/{order_id}/{line_id}/material-plan`
-returns HTTP `404` for the scoped located line. Use
+returns HTTP `404` for the scoped located line. For a converted quotation line,
+the rehearsal also checks `POST` to the same route with no body and a verified
+material-plan create grant: the legacy plan owner returns `404` because there
+is no corresponding legacy reservation. Use
 `GET /v1/inventory/order-admissions/{order_id}/{line_id}` (HTTP `200`) for the
 original commitment. As documented by
 [Backend #535][located-settlement], Sales ship-complete still needs a located
@@ -719,11 +758,16 @@ dispatch shipments. The separate warehouse rehearsal above covers one
 posted execution in its own fixture. Its pinned Automation proof relies on
 the fixed warehouse/product, reviewed supplier quote and exact 4 EA purchase
 on that plan. Scaling posted examples needs generalized owner routing and
-issuance beyond those fixture constraints.
+issuance beyond those fixture constraints. The numbered purchase variant
+above checks actual issued and posted evidence only for that separate
+execution; it does not imply any purchase, production or dispatch from a
+located quotation line. The [quotation owner][sales-quotation] does not
+accept shipment terms when converting an offer.
 
-[source-workspace-backend]: https://github.com/erp4us-org/erp4us/commit/0936a48a2cb0768558880343340fa1006be3b109
-[source-workspace-ui]: https://github.com/erp4us-org/erp4us-ui/pull/245
+[source-workspace-backend]: https://github.com/erp4us-org/erp4us/commit/a91b68f61fd427b12da7fd1ae2ac487b7236c6af
+[source-workspace-ui]: https://github.com/erp4us-org/erp4us-ui/commit/f6c86c8cc4cc468e672574901f5ec4eeec7e4820
 [sales-directory]: https://github.com/erp4us-org/erp4us/blob/0936a48a2cb0768558880343340fa1006be3b109/contracts/sales-order-directory-v1.md
+[sales-quotation]: https://github.com/erp4us-org/erp4us/blob/a91b68f61fd427b12da7fd1ae2ac487b7236c6af/contracts/sales-quotation-v1.md
 [located-admission]: https://github.com/erp4us-org/erp4us/pull/533
 [located-settlement]: https://github.com/erp4us-org/erp4us/pull/535
 

@@ -771,14 +771,14 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
                     **browser_env,
                     "ERP4US_COMPANY_CATALOGS": json.dumps({
                         "manifest": str(manifest), "backend": str(backend), "compose": compose,
-                        "total": total, "seed": seed, "customers": customers, "suppliers": suppliers,
-                        "development": development,
-                        "procurement": f"http://127.0.0.1:{env['ERP4US_PROCUREMENT_PORT']}",
+                         "total": total, "seed": seed, "customers": customers, "suppliers": suppliers,
+                         "development": development,
+                         "procurement": f"http://127.0.0.1:{env['ERP4US_PROCUREMENT_PORT']}",
                          "quoteSamples": quote_samples,
                          "reference": reference,
-                          "history": novamotion_v2.HISTORY_PROFILES.get(company_history),
-                          "quotations": quotations,
-                          "workspaceArtifacts": str(workspace_artifacts) if workspace_artifacts else None,
+                         "history": novamotion_v2.HISTORY_PROFILES.get(company_history),
+                         "quotations": quotations,
+                         "workspaceArtifacts": str(workspace_artifacts) if workspace_artifacts else None,
                          "located": located,
                      }),
                  }, check=True, timeout=1800 if company_history == "rich" else 960,
@@ -994,7 +994,7 @@ def main():
                          help="rehearse the rich history on the pinned source-development Workspace")
     parser.add_argument("--serve", action="store_true",
                         help="keep the source Workspace running on loopback after readback")
-    parser.add_argument("--quotation-history", choices=("quick", "rich"), default=None,
+    parser.add_argument("--quotation-history", choices=("quick", "rich"),
                         help="convert two (default) or all eligible source Workspace history orders from quotes")
     parser.add_argument("--company-reference", action="store_true",
                         help="also author one v2 BOM and verify the priced Sales order and requirements")
@@ -1013,7 +1013,9 @@ def main():
             parser.error("--source-workspace always uses rich linked history")
         args.company_history = "rich"
         workspace_artifacts = args.source_workspace.resolve()
-        quotations = novamotion_v2.HISTORY_PROFILES["rich"][0] - 1 if args.quotation_history == "rich" else 2
+        quotations = 2
+        if args.quotation_history == "rich":
+            quotations = novamotion_v2.HISTORY_PROFILES["rich"][0] - 1
     if args.company_history:
         if args.company_catalogs is not None:
             parser.error("--company-history uses --company-profile, not --company-catalogs")

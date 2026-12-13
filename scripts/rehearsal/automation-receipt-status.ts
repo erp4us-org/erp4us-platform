@@ -20,6 +20,7 @@ type Checkpoint = {
     line: string;
     foreignTenant: string;
     foreignOrganization: string;
+    directory?: { purchase_order_number: string };
   };
   observation: { through_receipt_sequence: number; projected_at: string };
 };
@@ -193,6 +194,30 @@ test('real OIDC: buyer reads the scoped Automation receipt checkpoint', async ({
     }
   }
   expect(requestMethods).toEqual(['GET']);
+  if (selection.directory) {
+    const number = selection.directory.purchase_order_number;
+    await page.getByRole('link', { name: 'Purchase orders', exact: true }).click();
+    const reference = page.getByLabel('Order number or ID');
+    await reference.fill(number);
+    const [directory] = await Promise.all([
+      page.waitForResponse(response => {
+        const url = new URL(response.url());
+        return url.origin === origin && url.pathname === '/v1/procurement/purchase-orders'
+          && url.searchParams.get('purchase_order_number') === number
+          && response.request().method() === 'GET';
+      }),
+      page.getByRole('button', { name: 'Find orders', exact: true }).click(),
+    ]);
+    expect(directory.status()).toBe(200);
+    expect(await directory.request().headerValue('x-erp4us-tenant')).toBe(tenant);
+    expect(await directory.request().headerValue('x-erp4us-organization')).toBe(organization);
+    expect(await directory.request().headerValue('authorization') === bearer).toBe(true);
+    expect(await directory.json()).toEqual({ items: [selection.directory], next_cursor: null });
+    await page.getByRole('link', { name: number, exact: true }).click();
+    await expect(page.getByRole('heading', { name: number, exact: true })).toBeVisible();
+    await page.getByText('Order provenance', { exact: true }).click();
+    await expect(page.getByRole('link', { name: 'Open issued batch', exact: true })).toHaveAttribute('href', bookmark);
+  }
   console.log(
     `Workspace verified ordered/received/open 4/${received}/${open} EA at receipt sequence ${sequence}` +
       (sequence === 1

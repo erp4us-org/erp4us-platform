@@ -52,10 +52,10 @@ export async function verifyCompanySelector(
 
 export async function allocateInSourceWorkspace(page: Page, fixture: {
   bearer: string; tenant: string; organization: string; organizations: string[]; artifacts: string;
-  order: Order; warehouseCode: string; command: object;
+  order: Order; number: string; warehouseCode: string; command: object;
 }) {
-  const { bearer, tenant, organization, organizations, artifacts, order, warehouseCode, command } = fixture;
-  await openWarehouseAllocation(page, bearer, tenant, organization, organizations, order);
+  const { bearer, tenant, organization, organizations, artifacts, order, number, warehouseCode, command } = fixture;
+  await openWarehouseAllocation(page, bearer, tenant, organization, organizations, order, number);
   await page.getByLabel('Choose an active warehouse').selectOption({ label: `${warehouseCode} · ${warehouseCode}` });
   await page.getByRole('button', { name: 'Review warehouse allocation' }).click();
   await expect(page.getByRole('region', { name: 'Review warehouse allocation' })).toBeVisible();
@@ -81,11 +81,12 @@ export async function allocateInSourceWorkspace(page: Page, fixture: {
 
 async function openWarehouseAllocation(
   page: Page, bearer: string, tenant: string, organization: string, organizations: string[], order: Order,
+  number: string,
 ) {
   const values = await verifyCompanySelector(page, bearer, tenant, organizations);
   await page.getByLabel('Company and organization').selectOption({ value: values.get(organization)! });
   await page.getByRole('link', { name: 'Sales orders', exact: true }).click();
-  await page.getByRole('link', { name: order.id, exact: true }).click();
+  await page.getByRole('link', { name: number, exact: true }).click();
   await page.getByRole('link', { name: 'Allocate confirmed line in a warehouse' }).click();
   await expect(page).toHaveURL(
     `/sales/orders/${order.id}/warehouse-allocation/${order.line.id}?tenant=${tenant}&organization=${organization}`,
@@ -94,10 +95,10 @@ async function openWarehouseAllocation(
 
 export async function settleInSourceWorkspace(page: Page, fixture: {
   bearer: string; tenant: string; organization: string; organizations: string[]; artifacts: string;
-  order: Order; intent: SettlementIntent;
+  order: Order; number: string; intent: SettlementIntent;
 }): Promise<Settlement> {
-  const { bearer, tenant, organization, organizations, artifacts, order, intent } = fixture;
-  await openWarehouseAllocation(page, bearer, tenant, organization, organizations, order);
+  const { bearer, tenant, organization, organizations, artifacts, order, number, intent } = fixture;
+  await openWarehouseAllocation(page, bearer, tenant, organization, organizations, order, number);
   const region = page.getByRole('region', { name: 'Settle the warehouse commitment' });
   await region.getByLabel('Settlement reason').fill(intent.reason);
   await region.getByRole('button', { name: 'Review consumption' }).click();
@@ -166,8 +167,9 @@ export async function settleInSourceWorkspace(page: Page, fixture: {
 export async function verifySourceWorkspace(page: Page, fixture: {
   bearer: string; tenant: string; company: Company; neighbor: Company;
   organizations: string[]; motors: Motor[]; partners: Partner[]; artifacts: string;
+  quotationOrder: { order: Order; number: string };
 }) {
-  const { bearer, tenant, company, neighbor, organizations, motors, partners, artifacts } = fixture;
+  const { bearer, tenant, company, neighbor, organizations, motors, partners, artifacts, quotationOrder } = fixture;
   const scope = page.getByLabel('Company and organization');
   const values = await verifyCompanySelector(page, bearer, tenant, organizations);
   const selectCompany = (org: Company) => scope.selectOption({ value: values.get(org.organization)! });
@@ -297,5 +299,38 @@ export async function verifySourceWorkspace(page: Page, fixture: {
       await expect(main.getByRole('heading', { name: target.name, exact: true })).toBeVisible();
       await page.screenshot({ path: join(artifacts, `04-${role}.png`) });
     }
+  });
+
+  await test.step('Find the converted order by its Sales number only in the owning company', async () => {
+    const { order, number } = quotationOrder;
+    await page.getByRole('link', { name: 'Sales orders', exact: true }).click();
+    const search = async (org: Company) => {
+      await main.getByLabel('Search orders by').selectOption('order_number');
+      await main.getByLabel('Exact reference').fill(number);
+      const [response] = await Promise.all([
+        page.waitForResponse(response => {
+          const url = new URL(response.url());
+          return url.origin === new URL(page.url()).origin && url.pathname === '/v1/sales/order-directory'
+            && url.searchParams.get('order_number') === number && response.request().method() === 'GET';
+        }),
+        main.getByRole('button', { name: 'Find orders', exact: true }).click(),
+      ]);
+      expect(response.status()).toBe(200);
+      expect(await response.request().headerValue('x-erp4us-tenant')).toBe(tenant);
+      expect(await response.request().headerValue('x-erp4us-organization')).toBe(org.organization);
+      expect(await response.request().headerValue('authorization') === bearer).toBe(true);
+      return response.json();
+    };
+    expect(await search(company)).toEqual({ items: [{ order_number: number, order }], next_after: null });
+    const link = main.getByRole('link', { name: number, exact: true });
+    await expect(link).toHaveAttribute('href', `/sales/orders/${order.id}?tenant=${tenant}&organization=${company.organization}`);
+    await page.screenshot({ path: join(artifacts, '09-converted-sales-order.png') });
+
+    await selectCompany(neighbor);
+    // Wait for the scoped form reset before entering the same exact number.
+    await expect(main.getByLabel('Exact reference')).toHaveValue('');
+    expect(await search(neighbor)).toEqual({ items: [], next_after: null });
+    await expect(main.getByText('No orders match this reference in the selected organization.')).toBeVisible();
+    await expect(link).toHaveCount(0);
   });
 }

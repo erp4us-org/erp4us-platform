@@ -17,8 +17,9 @@ export type Order = {
   revision: number;
   line: { id: string; sku: string; product_revision: string; pieces: string };
   confirmation_event_id: string;
+  source_quotation?: { id: string; quotation_number: string; accepted_revision: number };
 };
-export type OwnerRequestOptions = { wrongTenant?: boolean; method?: 'PUT' };
+export type OwnerRequestOptions = { wrongTenant?: boolean; method?: 'PUT' | 'POST' };
 export type OwnerRequest = <T>(path: string, company: { organization: string }, statuses: number[],
   data?: object, options?: OwnerRequestOptions) => Promise<T>;
 type Requirement = { sku: string; name: string; pieces: string; unit: string };
@@ -207,7 +208,8 @@ export async function runHistory({ orders, bomsPerCompany, sources, endpoints, r
       // Manual drafts have no foreign key to Sales or Manufacturing. Preserve the
       // actual references in the description and leave quote terms unresolved.
       const line = {
-        description: `${material.sku} for Sales ${number ?? order.id} line ${order.line.id} (${order.line.sku}/${revision})`,
+        description: `${material.sku} for Sales ${number ?? order.id} line ${order.line.id} (${order.line.sku}/${revision})`
+          + (quote ? ` from ${quote.quotation_number}` : ''),
         quantity: material.pieces, unit: material.unit, supplier_id: supplier.id,
         source: null, price: null,
       };
@@ -247,6 +249,11 @@ export async function runHistory({ orders, bomsPerCompany, sources, endpoints, r
     expect(new Set(observed.quotations.map(quote => quote.quotation_number)).size).toBe(quotations);
     expect(requested).toBe(2 * ordered);
     expect(drafted).toBe(requested);
+    if (quotations) {
+      const directory = `${endpoints.procurement}/v1/procurement/purchase-orders`;
+      expect(await request(directory, automation, [200])).toEqual({ items: [], next_cursor: null });
+      await request(directory, automation, [403], undefined, { wrongTenant: true });
+    }
     console.log(`NovaMotion linked history ${mode}: ${JSON.stringify({
       companies: sources.map(company => ({ company: company.prefix, boms: company.outputs.length })),
       boms: observed.boms.length, confirmedOrders: observed.orders.length, salesLines: observed.orders.length,
@@ -270,5 +277,9 @@ export async function runHistory({ orders, bomsPerCompany, sources, endpoints, r
     console.log(`NovaMotion linked history owner restart: ${(performance.now() - started) / 1000}s`);
     expect(await phase('restart-read')).toEqual(seeded);
   });
-  return seeded.orders;
+  return {
+    orders: seeded.orders,
+    // Ordinal 1 remains the existing directly confirmed reference order.
+    quotationOrder: quotations ? { order: seeded.orders[1], number: seeded.numbers[1] } : null,
+  };
 }

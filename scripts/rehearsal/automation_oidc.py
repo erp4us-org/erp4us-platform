@@ -7,6 +7,7 @@ from http.cookiejar import CookieJar
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import ssl
@@ -152,7 +153,7 @@ def access_token(context, username, password):
         raise RuntimeError(f"Keycloak token acquisition failed for {username} ({type(error).__name__})") from None
 
 
-def observe_receipt_checkpoints(fixture, verify, *, posted=None):
+def observe_receipt_checkpoints(fixture, verify, *, posted=None, numbered_purchase=False):
     """Run the pinned owner assertions, pausing for a reader at each observed lot."""
     verify_receiving = fixture.verify_receiving
     owner_call = fixture.call
@@ -170,8 +171,30 @@ def observe_receipt_checkpoints(fixture, verify, *, posted=None):
             "foreignTenant": fixture.OTHER_TENANT, "foreignOrganization": timber[1],
         }
         sequences = []
+        final_directory = None
+
+        def purchase_directory(observation):
+            root = "/v1/procurement/purchase-orders"
+            by_id = owner_call(fixture.PROCUREMENT, f"{root}?purchase_order_id={order_id}", **issuer)
+            entry, = by_id["items"]
+            number = entry["purchase_order_number"]
+            assert re.fullmatch(r"PO-[0-9]{8,19}", number)
+            assert by_id["next_cursor"] is None
+            expected_evidence = {key: observation[key] for key in (
+                "purchase_line_id", "state", "received_pieces", "through_receipt_sequence", "projected_at",
+            )}
+            assert entry == {
+                "plan_id": batch["plan_id"], "batch_id": batch["batch_id"], "state": "issued",
+                "issued_at": batch["issued_at"], "currency": batch["currency"], "order": order,
+                "purchase_order_number": number, "receipt_evidence": [expected_evidence],
+            }
+            exact = f"{root}?purchase_order_number={number}"
+            assert owner_call(fixture.PROCUREMENT, exact, **issuer) == by_id
+            owner_call(fixture.PROCUREMENT, exact, **{**issuer, "scope": timber}, expected=403)
+            return entry
 
         def call(origin, path, *, subject, scope, expected=200, body=None):
+            nonlocal final_directory
             result = owner_call(origin, path, subject=subject, scope=scope, expected=expected, body=body)
             if posted is not None and (origin, path, scope, expected) == (
                 fixture.INVENTORY, receiving_path, issuer["scope"], 201,
@@ -182,7 +205,9 @@ def observe_receipt_checkpoints(fixture, verify, *, posted=None):
             ) and result["state"] == "observed":
                 sequence = result["through_receipt_sequence"]
                 if sequence not in sequences:
-                    verify(selection, result)
+                    if numbered_purchase and sequence == 2:
+                        final_directory = purchase_directory(result)
+                    verify({**selection, "directory": final_directory} if final_directory else selection, result)
                     sequences.append(sequence)
             return result
 
@@ -192,6 +217,12 @@ def observe_receipt_checkpoints(fixture, verify, *, posted=None):
             verify_receiving(proposal, purchase_path, order, line, scope, timber, legacy, issuer)
         if sequences != [1, 2]:
             raise RuntimeError("The owner fixture did not expose both Automation receipt checkpoints")
+        if numbered_purchase:
+            final = owner_call(fixture.PROCUREMENT, status_path, **issuer)
+            assert final_directory is not None and purchase_directory(final) == final_directory
+            print(f"Numbered issued purchase {final_directory['purchase_order_number']}: "
+                  f"{line['pieces']} EA ordered, {final['received_pieces']} EA received, "
+                  "same directory entry after restart and replay", flush=True)
 
     with patch.object(fixture, "verify_receiving", receiving):
         fixture.main()
@@ -276,7 +307,10 @@ def rehearse(identity, verify_receipt, evidence, *, warehouse=False):
             completed.append((saved, production, record, scope, timber, legacy))
 
     with patch.object(fixture, "verify_dispatch", dispatch):
-        observe_receipt_checkpoints(fixture, receipt, posted=lots.append if warehouse else None)
+        observe_receipt_checkpoints(
+            fixture, receipt, posted=lots.append if warehouse else None,
+            numbered_purchase=os.environ.get("ERP4US_AUTOMATION_NUMBERED_PURCHASE") == "1",
+        )
     if len(dispatches) != 1:
         raise RuntimeError("Expected one owner-verified saved Automation dispatch")
     evidence.write_text(json.dumps(dispatches[0]))
@@ -284,7 +318,8 @@ def rehearse(identity, verify_receipt, evidence, *, warehouse=False):
     if warehouse:
         [(plan, production, record, scope, timber, legacy)] = completed
         [(selection, _), (final_selection, final)] = observations
-        assert selection == final_selection and selection["plan"] == plan["id"]
+        assert selection == {key: value for key, value in final_selection.items() if key != "directory"}
+        assert selection["plan"] == plan["id"]
         for sequence, lot in enumerate(lots, start=1):
             allocation = lot["allocation_after"]
             assert (allocation["plan_id"], allocation["purchase_order_id"], allocation["purchase_line_id"],

@@ -190,7 +190,8 @@ def prepare_memberships(backend, identity, issuer, company_reference=False, manu
                 ["procurement.manual-draft.read", "procurement.manual-draft.write"]
                 if company_history and company["prefix"] == REFERENCE_COMPANY else []
             ) + (
-                ["master-data.article.rename", "inventory.material-plan.read", *LOCATED_OPERATE,
+                ["master-data.article.rename", "inventory.material-plan.read", "inventory.material-plan.create",
+                 "procurement.purchase-order.read", *LOCATED_OPERATE,
                  QUOTATION_READ, *QUOTATION_WRITE]
                 if source_workspace and company["prefix"] == REFERENCE_COMPANY else []
             ) + (

@@ -38,6 +38,7 @@ type PartnerSearchResult = { matches: PartnerMatch[]; truncated: boolean };
 const partnerMatch = ({ id, code, name, roles }: Partner): PartnerMatch => ({ id, code, name, roles });
 type Listing<T> = { items: T[]; next_after: string | null };
 type Command = [string, ...string[]];
+type QuotationOrder = Awaited<ReturnType<typeof runHistory>>['quotationOrder'];
 type Run = {
   manifest: string; backend: string; compose: Command; total: number; seed: Command;
   customers: number; suppliers: number;
@@ -719,6 +720,7 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
     });
   }
 
+  let quotationOrder: QuotationOrder = null;
   if (run.reference) {
     const { prefix, manufacturing, sales } = run.reference;
     await test.step('Author the Automation BOM and verify the priced Sales order lifecycle', async () => {
@@ -914,12 +916,13 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
           throw new Error('Restart or readiness failed for the disposable history owners');
         }
       }
-      const automationOrders = await runHistory({
+      const history = await runHistory({
         orders, bomsPerCompany, sources, endpoints: { manufacturing, sales, procurement: run.procurement },
         request, restart: () => restart(['manufacturing', 'sales', 'procurement']),
         numbered: Boolean(run.workspaceArtifacts),
         quotations: run.quotations ?? 0,
       });
+      quotationOrder = history.quotationOrder;
       if (run.located && run.workspaceArtifacts) {
         const located = run.located;
         const artifacts = run.workspaceArtifacts;
@@ -934,16 +937,16 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
         };
         await test.step('Reconcile scoped admissions and settlements with Sales, stock, and journal readback', () =>
           runLocatedHistory(located, {
-            automation: sources[0], neighbor: sources[1], sales, automationOrders, request,
+            automation: sources[0], neighbor: sources[1], sales, automationOrders: history.orders, request,
             restart: () => restart(['inventory', 'sales']),
-            allocateInWorkspace: (order, warehouse, command) =>
+            allocateInWorkspace: (order, number, warehouse, command) =>
               inWorkspace('warehouse allocation', (workspace, bearer) => allocateInSourceWorkspace(workspace, {
-                bearer, tenant, organizations, artifacts, order, command,
+                bearer, tenant, organizations, artifacts, order, number, command,
                 organization: located.legacyOrganization, warehouseCode: warehouse.code,
               })),
-            settleInWorkspace: (order, intent) =>
+            settleInWorkspace: (order, number, intent) =>
               inWorkspace('warehouse settlement', (workspace, bearer) => settleInSourceWorkspace(workspace, {
-                bearer, tenant, organizations, artifacts, order, intent, organization: located.legacyOrganization,
+                bearer, tenant, organizations, artifacts, order, number, intent, organization: located.legacyOrganization,
               })),
           }));
       }
@@ -951,6 +954,7 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
   }
 
   if (run.workspaceArtifacts) {
+    if (!quotationOrder) throw new Error('Missing converted quotation order for Workspace readback');
     const [company, neighbor] = companies;
     const context = await browser.newContext({ baseURL: origin, ignoreHTTPSErrors: true });
     try {
@@ -958,7 +962,7 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
       const authorization = await signIn(workspace, 'fresh Workspace after owner restart');
       await verifySourceWorkspace(workspace, {
         bearer: authorization, tenant, company, neighbor, organizations,
-        motors: initial[0].motors, partners: initial[0].directory, artifacts: run.workspaceArtifacts,
+        motors: initial[0].motors, partners: initial[0].directory, artifacts: run.workspaceArtifacts, quotationOrder,
       });
     } finally {
       await context.close();
