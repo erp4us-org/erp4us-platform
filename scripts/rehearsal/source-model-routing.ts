@@ -22,7 +22,7 @@ function scope() {
   return JSON.parse(readFileSync(fixture('MODEL_ROUTING_SCOPE'), 'utf8')) as {
     tenant: string;
     organization: string;
-    neighbor: string;
+    otherOrganization: string;
   };
 }
 
@@ -149,7 +149,7 @@ async function probe(page: Page, role: 'assistant' | 'reasoning', label: string)
 
 test('real HTTPS scoped edits, stale revision, read-only and foreign scope @edit', async ({ page, browser }) => {
   const authorization = await login(page);
-  const { organization, neighbor } = scope();
+  const { organization, otherOrganization } = scope();
   const { main, routing: initial, snapshot: initialStatus } = await openModels(page);
   expect(initial).toMatchObject({ saved: null, active: {}, state: 'disabled' });
   expect(initial.available_profiles).toEqual(Object.values(routes).map((profile_id) => ({
@@ -210,8 +210,8 @@ test('real HTTPS scoped edits, stale revision, read-only and foreign scope @edit
   await capture(page, 'reopened');
 
   const edit = { expected_revision: committed.revision, enabled: false, routes };
-  expect((await request(page, authorization, neighbor)).status).toBe(403);
-  expect((await request(page, authorization, neighbor, edit)).status).toBe(403);
+  expect((await request(page, authorization, otherOrganization)).status).toBe(403);
+  expect((await request(page, authorization, otherOrganization, edit)).status).toBe(403);
   const readContext = await browser.newContext();
   try {
     const reader = await readContext.newPage();
@@ -253,6 +253,7 @@ test('real HTTPS persistent routing and classic motor search/BOM after disabling
   page.on('request', (request) => {
     if (request.url() === `${origin}/v1/workspace/goals`) goalCalls.push(request.method());
   });
-  await verifyClassicMotorBom(page, tenant, organization, join(fixture('MODEL_ROUTING_ARTIFACTS'), 'model-routing'));
+  await verifyClassicMotorBom(page, tenant, organization,
+    join(fixture('MODEL_ROUTING_ARTIFACTS'), 'model-routing'), false);
   expect(goalCalls).toEqual([]);
 });

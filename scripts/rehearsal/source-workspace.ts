@@ -75,12 +75,13 @@ export async function verifyCompanySelector(
   return new Map(grants.map((grant, index) => [grant.organization_id, values[index]]));
 }
 
-async function openExtendedArticles(page: Page) {
+async function openExtendedArticles(page: Page, searchPreview = true) {
   const search = page.getByRole('banner').getByRole('textbox');
   await expect(search).toHaveCount(1);
   await search.fill('motor');
   await search.press('Enter');
-  await page.getByRole('link', { name: 'Show all results', exact: true }).click();
+  // HTTPS goes directly to Extended Search; the loopback preview shows a result preview first.
+  if (searchPreview) await page.getByRole('link', { name: 'Show all results', exact: true }).click();
   const main = page.getByRole('main');
   await expect(main.getByRole('heading', { name: 'Extended Search', exact: true })).toBeVisible();
   const articles = main.getByRole('link', { name: 'Articles', exact: true });
@@ -234,12 +235,12 @@ function observeOwner(page: Page, method: string, path: string,
 }
 
 export async function verifyClassicMotorBom(page: Page, tenant: string, organization: string,
-                                            artifacts: string) {
+                                            artifacts: string, searchPreview = true) {
   const main = page.getByRole('main');
   await mkdir(artifacts, { recursive: true });
 
   await test.step('Search motor in verified NovaMotion, then follow the released design and its usage', async () => {
-    const articles = await openExtendedArticles(page);
+    const articles = await openExtendedArticles(page, searchPreview);
     await articles.getByLabel('Lifecycle', { exact: true }).selectOption('active');
     const [filtered] = await Promise.all([
       observeOwner(page, 'POST', '/v1/articles:catalog'),

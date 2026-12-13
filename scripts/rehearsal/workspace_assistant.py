@@ -100,10 +100,11 @@ def check_networks(compose, env, cwd=None):
         raise RuntimeError("The assistant profile must keep Registry, its mock and owners private")
 
 
-def report_images(compose, env, cwd=None, business_owners=()):
+def report_images(compose, env, cwd=None, services=(
+    "master-data", "preview-identity", "mongo", "registry", "registry-peer", "workspace-ui", "workspace-https",
+)):
     metadata = {}
-    for service in ("master-data", "preview-identity", "mongo", "registry", "registry-peer",
-                    "workspace-ui", "workspace-https", *business_owners):
+    for service in services:
         container = subprocess.check_output([*compose, "ps", "-q", service], cwd=cwd, env=env,
                                             text=True, timeout=15).strip()
         image = subprocess.check_output(["docker", "inspect", "--format", "{{.Image}}", container],
