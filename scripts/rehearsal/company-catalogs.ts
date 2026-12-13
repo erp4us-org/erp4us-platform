@@ -954,7 +954,8 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
     }
   }
 
-  if (run.workspaceArtifacts && run.located) {
+  if (run.workspaceArtifacts) {
+    if (!run.located) throw new Error('Missing legacy NovaMotion scope for the source Workspace');
     if (!quotationOrder) throw new Error('Missing converted quotation order for Workspace readback');
     const [company, neighbor] = companies;
     const context = await browser.newContext({ baseURL: origin, ignoreHTTPSErrors: true });

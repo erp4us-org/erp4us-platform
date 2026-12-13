@@ -14,12 +14,20 @@ type Grant = {
 const machineRevision = '/v1/manufacturing/boms/MACHINE-A/A';
 const motorUsage = '/v1/manufacturing/where-used/MOTOR';
 
+async function requestOwner(page: Page, path: string, headers: Record<string, string>, data?: object) {
+  try {
+    return await page.request.fetch(path, {
+      headers, method: data ? 'POST' : 'GET', data, maxRedirects: 0, timeout: 10_000,
+    });
+  } catch {
+    throw new Error(`Workspace owner request failed: ${path}`);
+  }
+}
+
 export async function verifyCompanySelector(
   page: Page, bearer: string, tenant: string, organizations: string[],
 ) {
-  const response = await page.request.get('/v1/session', {
-    headers: { authorization: bearer }, maxRedirects: 0, timeout: 10_000,
-  });
+  const response = await requestOwner(page, '/v1/session', { authorization: bearer });
   let grants: Grant[];
   try {
     expect(response.status(), 'GET /v1/session').toBe(200);
@@ -93,9 +101,8 @@ export async function verifyBomRoleDenial(page: Page, bearer: string, tenant: st
     await expect(main.getByRole('heading', { name: 'Servo motor', exact: true })).toBeVisible();
     await expect(main.getByRole('link', { name: 'Where used', exact: true })).toHaveCount(0);
     for (const path of [machineRevision, motorUsage]) {
-      const response = await page.request.get(path, {
-        headers: { authorization: bearer, 'x-erp4us-tenant': tenant, 'x-erp4us-organization': organization },
-        maxRedirects: 0, timeout: 10_000,
+      const response = await requestOwner(page, path, {
+        authorization: bearer, 'x-erp4us-tenant': tenant, 'x-erp4us-organization': organization,
       });
       expect(response.status(), `Article-only role GET ${path}`).toBe(403);
       await response.dispose();
@@ -233,15 +240,7 @@ export async function verifySourceWorkspace(page: Page, fixture: {
     'x-erp4us-tenant': tenant,
     'x-erp4us-organization': company.organization,
   };
-  async function owner(path: string, access = headers, data?: object) {
-    try {
-      return await page.request.fetch(path, {
-        headers: access, method: data ? 'POST' : 'GET', data, maxRedirects: 0, timeout: 10_000,
-      });
-    } catch {
-      throw new Error(`Workspace owner request failed: ${path}`);
-    }
-  }
+  const owner = (path: string, access = headers, data?: object) => requestOwner(page, path, access, data);
   const observe = (method: string, path: string, matches?: (url: URL, response: Response) => boolean) =>
     page.waitForResponse(response => {
       const url = new URL(response.url());
