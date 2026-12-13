@@ -2,10 +2,12 @@
 """Rehearse the source Workspace assistant with private Registry and a free loopback mock."""
 
 import argparse
+from base64 import b64encode
 from hashlib import sha256
 import json
 from pathlib import Path
 import secrets
+import shutil
 import signal
 import socket
 import subprocess
@@ -13,7 +15,9 @@ import sys
 from tempfile import TemporaryDirectory
 
 from article_pim import wait_https
-from material_allocation import HERE, clean_project, disposable_environment, require_unused_project
+from material_allocation import (
+    HERE, clean_project, disposable_environment, install_browser, require_unused_project,
+)
 from novamotion_v2 import (
     DEVELOPMENT_PROFILES, HTTPS_ISSUER, MANIFEST, WORKSPACE_HTTPS_PORT, WORKSPACE_ORIGIN,
     prepare_https_identity, seed_command,
@@ -141,7 +145,61 @@ def report_images(compose, env):
     return metadata
 
 
-def rehearse(work, check_config, serve, qualified_identity):
+def verify_browser(work, ui, identity, scope, artifacts, compose, env, run):
+    shutil.copyfile(HERE / "workspace-assistant.ts", ui / "tests/platform-workspace-assistant.spec.ts")
+    shutil.copyfile(HERE / "workspace-assistant.playwright.ts", ui / "playwright.workspace-assistant.ts")
+    install_browser(ui, env)
+    write_json(work / "scope.json", scope)
+    pem = subprocess.check_output(
+        ["openssl", "x509", "-in", identity / "provider/localhost.crt", "-pubkey", "-noout"], timeout=15,
+    )
+    spki = subprocess.check_output(["openssl", "pkey", "-pubin", "-outform", "DER"], input=pem, timeout=15)
+    browser_env = env | {
+        "ASSISTANT_SCOPE": str(work / "scope.json"), "ASSISTANT_STATUS": str(work / "model-status.json"),
+        "ASSISTANT_ARTIFACTS": str(artifacts), "ASSISTANT_TLS_SPKI": b64encode(sha256(spki).digest()).decode(),
+    }
+
+    def browser(phase):
+        subprocess.run(["npm", "run", "test:e2e", "--", "--config", "playwright.workspace-assistant.ts",
+                        "--grep", "@" + phase], cwd=ui, env=browser_env, check=True, timeout=150)
+
+    def registry_id():
+        return subprocess.check_output([*compose, "ps", "-q", "registry"], env=env, timeout=15).strip()
+
+    def ledger_digest():
+        return subprocess.check_output([*compose, "exec", "-T", "registry", "sha256sum", LEDGER],
+                                       env=env, timeout=15)
+
+    browser("enabled")
+    run("exec", "-T", "registry-peer", "touch", "/tmp/mock-off")
+    browser("outage")
+    run("exec", "-T", "registry-peer", "rm", "/tmp/mock-off")
+    before_id = registry_id()
+    before_ledger = ledger_digest()
+    run("up", "-d", "--no-build", "--no-deps", "--force-recreate", "registry")
+    wait_https(identity, WORKSPACE_ORIGIN + MODEL_STATUS, status=401)
+    if not before_id or before_id == registry_id() or before_ledger != ledger_digest():
+        raise RuntimeError("Registry recreation did not retain the provisioned ledger")
+    browser("restart")
+    print("Registry recreated without provisioning; persistent ledger and scoped operator status unchanged.",
+          flush=True)
+
+    # Keep the mock scope and exact ingress in place while disabling only the
+    # static Workspace's public flag. Write in place for the file bind mount.
+    config = work / "demo-oidc.json"
+    metadata = json.loads(config.read_text())
+    del metadata["workspaceAssistant"]
+    write_json(config, metadata)
+    browser("no-ai")
+    calls = subprocess.check_output([*compose, "exec", "-T", "registry-peer", "cat", "/tmp/model-calls"],
+                                    text=True, env=env, timeout=15).splitlines()
+    if calls != ["proposal", "answer", "probe", "unavailable"]:
+        raise RuntimeError("The mock saw unexpected calls or missed an expected phase")
+    print("Only the expected grounded chat, operator probe and unavailable attempt contacted the loopback mock.",
+          flush=True)
+
+
+def rehearse(work, check_config, serve, artifacts, qualified_identity):
     backend = checkout(work, "erp4us", BACKEND)
     ui = checkout(work, "erp4us-ui", UI)
     sys.path.insert(0, str(backend / "tests/integration"))
@@ -160,7 +218,7 @@ def rehearse(work, check_config, serve, qualified_identity):
     }
     env["ERP4US_UI_RUNTIME_IMAGE"] = f"{env['COMPOSE_PROJECT_NAME']}-workspace"
     execution.run(["sh", "scripts/init-dev.sh"], env, timeout=30)
-    prepare_fixture(work, backend, identity, identity_fixture)
+    scope = prepare_fixture(work, backend, identity, identity_fixture)
     compose = ["docker", "compose", "--project-directory", str(backend),
                "--env-file", env["ERP4US_ENV_FILE"], "-f", str(backend / "compose.yaml"),
                "-f", str(backend / "compose.preview-identity.yaml"),
@@ -206,13 +264,22 @@ def rehearse(work, check_config, serve, qualified_identity):
         if b"<app-root" not in wait_https(identity, WORKSPACE_ORIGIN + "/"):
             raise RuntimeError("The HTTPS endpoint did not serve the built Workspace")
         wait_https(identity, WORKSPACE_ORIGIN + MODEL_STATUS, status=401)
-        print(json.dumps({"backend": BACKEND, "ui": UI, "images": report_images(compose, env)}, indent=2),
-              flush=True)
+        metadata = {
+            "platform_checkout": subprocess.check_output(
+                ["git", "-C", str(HERE), "rev-parse", "HEAD"], text=True, timeout=15,
+            ).strip(),
+            "backend": BACKEND, "ui": UI, "images": report_images(compose, env),
+        }
+        print(json.dumps(metadata, indent=2), flush=True)
         if serve:
             print(f"Workspace: {WORKSPACE_ORIGIN}/local-access (Ctrl-C to tear down).\n"
                   f"Disposable Preview login file: {identity}/credentials.json\n"
                   f"Disposable TLS certificate: {identity}/provider/localhost.crt", flush=True)
             signal.pause()
+        else:
+            artifacts.mkdir(parents=True)
+            write_json(artifacts / "workspace-assistant-images.json", metadata)
+            verify_browser(work, ui, identity, scope, artifacts, compose, env, run)
     finally:
         clean_project(backend, execution, compose, env)
 
@@ -222,13 +289,17 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--check-config", action="store_true", help="validate Compose without building or starting it")
     mode.add_argument("--serve", action="store_true", help="leave the synthetic profile up until interrupted")
+    mode.add_argument("--artifacts", type=Path, help="run the proof and save evidence to a new directory")
     parser.add_argument("--qualified-identity", action="store_true",
                         help="use the pinned Preview Keycloak digest instead of building its source recipe")
     args = parser.parse_args()
+    artifacts = args.artifacts.resolve() if args.artifacts else None
+    if artifacts and artifacts.exists():
+        parser.error("--artifacts must name a new directory")
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
         with TemporaryDirectory(prefix="erp4us-workspace-assistant-") as directory:
-            rehearse(Path(directory), args.check_config, args.serve, args.qualified_identity)
+            rehearse(Path(directory), args.check_config, args.serve, artifacts, args.qualified_identity)
     except KeyboardInterrupt:
         raise SystemExit(130) from None
 

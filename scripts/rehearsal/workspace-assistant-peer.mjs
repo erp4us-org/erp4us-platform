@@ -21,7 +21,11 @@ createServer(async (request, response) => {
     assert.equal(request.method, 'POST');
     assert.equal(request.url, '/v1/chat/completions');
     assert.equal(request.headers.authorization, undefined);
-    assert(!Object.keys(request.headers).some((name) => name.startsWith('x-erp4us-')));
+    assert(
+      !Object.keys(request.headers).some((name) =>
+        name.startsWith('x-erp4us-'),
+      ),
+    );
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
@@ -36,7 +40,11 @@ createServer(async (request, response) => {
       const { question, tool_results: results } = JSON.parse(input);
       assert.equal(question, 'Which parts mention Servo motor?');
       if (!results.length) {
-        decision = { action: 'call_tool', tool: 'article_search', arguments: { query: 'NM-MOTOR' } };
+        decision = {
+          action: 'call_tool',
+          tool: 'article_search',
+          arguments: { query: 'NM-MOTOR' },
+        };
         call = 'proposal';
       } else {
         const [match] = results[0].data.matches;
@@ -45,7 +53,11 @@ createServer(async (request, response) => {
         for (const field of ['tenant_id', 'organization_id', 'created_by']) {
           assert(!(field in match));
         }
-        decision = { action: 'final', answer: `${match.sku} is ${match.name}.`, evidence: [1] };
+        decision = {
+          action: 'final',
+          answer: `${match.sku} is ${match.name}.`,
+          evidence: [1],
+        };
         call = 'answer';
       }
     }
@@ -56,9 +68,16 @@ createServer(async (request, response) => {
     }
     appendFileSync('/tmp/model-calls', `${call}\n`);
     response.writeHead(200, { 'Content-Type': 'application/json' });
-    response.end(JSON.stringify({
-      choices: [{ message: { role: 'assistant', content: JSON.stringify(decision) }, finish_reason: 'stop' }],
-    }));
+    response.end(
+      JSON.stringify({
+        choices: [
+          {
+            message: { role: 'assistant', content: JSON.stringify(decision) },
+            finish_reason: 'stop',
+          },
+        ],
+      }),
+    );
   } catch {
     appendFileSync('/tmp/model-calls', 'unexpected\n');
     response.writeHead(400).end();

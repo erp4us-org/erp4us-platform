@@ -785,6 +785,71 @@ stores, public ingress, backup/restore and downstream Sales, Inventory,
 Procurement or Manufacturing enforcement of Article lifecycle are outside this
 proof. The existing quick, rich and located history commands retain their pins.
 
+#### Workspace assistant and AI & Models over HTTPS (#211)
+
+Use the isolated static Workspace profile on a disposable Linux amd64 host
+with Docker Compose, OpenSSL and Node `24.22.3`. Use the assigned
+`COMPOSE_PROJECT_NAME` (the project must be empty), writable `$TMPDIR`, and
+unused loopback ports `14201` and `9443`. The browser mode also needs
+Playwright's Chromium dependencies. These are development source builds of
+[Backend `151c6af6b83309039ddabef34b4cb0245cc50cf9`][assistant-backend] and
+[UI `f6c86c8cc4cc468e672574901f5ec4eeec7e4820`][assistant-ui]. Add
+`--qualified-identity` to select the independently pinned Preview Keycloak
+image instead of building the Backend's development recipe.
+
+```sh
+python3 -B scripts/rehearsal/workspace_assistant.py --check-config
+python3 -B scripts/rehearsal/workspace_assistant.py --qualified-identity \
+  --artifacts "$PWD/.sortie/workspace-assistant"
+python3 -B scripts/rehearsal/workspace_assistant.py --serve
+```
+
+In serve mode, use the printed Workspace URL, disposable TLS certificate and
+fixture login file. `production` holds the explicit model administration
+grant in both fixture companies; Registry has a model configured only for
+legacy NovaMotion. `auditor` has Article read in both companies. The existing
+owner seed provides `NM-MOTOR` (`Servo motor`) and the quick v2 catalog
+provides a separate Automation result. To try the mock, open **Workspace
+conversation**, ask `Which parts mention Servo motor?`, and follow the linked
+Master Data record. Model status and the explicit connection test are under
+**Administration → AI & Models**. Ctrl-C tears down the project and volumes.
+
+Only the fixture Workspace and Keycloak bind on host loopback. Registry, the
+mock and all stores have no host ports. Registry and its fixed loopback
+bridges share a namespace on the internal network; the mock has no upstream
+and accepts no bearer or scope headers. The HTTPS ingress forwards only the
+exact goals and model administration routes to Registry. It serves the
+assistant HEAD marker without forwarding the request. The public metadata
+enables only `workspaceAssistant`; it supplies neither destinations nor
+permissions. Public source, image and browser dependencies are fetched during
+setup; the model has no credential, paid route, fallback or external egress.
+
+The browser proof covers classic search, grounded chat with a scoped owner
+link, company switching and loss of old evidence, a disabled model scope, an
+unavailable mock, and classic search with the assistant flag removed.
+It reads model status and runs the operator-only connection test through the
+reviewed screen backed by Registry's real API. Both operations are denied for
+the Article-only reader and for a foreign tenant; the loaded model scope
+also denies status in the second company despite its administration grant.
+The runner provisions the file ledger once, recreates Registry against the
+same file, then verifies its digest and the unchanged operator status, including
+exact zero spend/reservation and the configured EUR cap. This proves retained
+status for a free mock, not paid accounting or disaster recovery.
+
+The browser run writes authenticated screenshots and image IDs/platforms,
+source labels and registry digests where available. It excludes traces, video
+and login screenshots. Run the same opt-in proof on the existing **Pinned
+runtime rehearsal** workflow and download `workspace-assistant-<attempt>`:
+
+```sh
+gh workflow run runtime-rehearsal.yml --ref REVIEWED_BRANCH -f workspace_assistant=true
+```
+
+The standard PR lanes and frozen release inputs retain their existing scope.
+
+[assistant-backend]: https://github.com/erp4us-org/erp4us/commit/151c6af6b83309039ddabef34b4cb0245cc50cf9
+[assistant-ui]: https://github.com/erp4us-org/erp4us-ui/pull/257
+
 [general-admission]: https://github.com/erp4us-org/erp4us/issues/532
 [rich-history-evidence]: https://github.com/erp4us-org/erp4us-platform/actions/runs/48920458580/job/150458126901
 [warehouse-source]: https://github.com/erp4us-org/erp4us/pull/529
