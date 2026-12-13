@@ -38,7 +38,7 @@ SAVED_OFFERS_UI = "c4f841a433677f33aba4a400e8be2d37067f73e8"
 ARTICLE_SEARCH_BACKEND = "f422b30763dc785df15c7b1b6f2d42b52d818b74"
 ARTICLE_SEARCH_UI = "93ee3a4b74d971ae57f6931130877ad705b9748a"
 SOURCE_WORKSPACE_BACKEND = "a91b68f61fd427b12da7fd1ae2ac487b7236c6af"
-SOURCE_WORKSPACE_UI = "f6c86c8cc4cc468e672574901f5ec4eeec7e4820"
+SOURCE_WORKSPACE_UI = "def04d94541590db4ea13f2b89af123d0371f9d0"
 EXECUTION_OVERLAY = "tests/integration/compose.execution-proof.yaml"
 PREVIEW_ISSUER = "https://127.0.0.1:9443/realms/erp4us-preview"
 SEED_SERVICES = ("manufacturing-seed", "master-data-seed", "inventory-seed")
@@ -766,8 +766,9 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
                 execution.run([*run_seed, *command], env, timeout=60)
             print(f"NovaMotion located owner fixture seed: {monotonic() - started:.2f}s", flush=True)
         config = json.loads((backend / "ui/public/demo-oidc.json").read_text(encoding="utf-8"))
+        config["workspaceArticleSearch"] = True
         if workspace_artifacts is None:
-            config.update(workspaceArticleSearch=True, workspaceIntentGateway=True)
+            config["workspaceIntentGateway"] = True
         (ui / "public/demo-oidc.json").write_text(json.dumps(config), encoding="utf-8")
 
         def verify_catalogs(**browser_env):
@@ -998,7 +999,7 @@ def main():
     catalog.add_argument("--company-profile", choices=novamotion_v2.DEVELOPMENT_PROFILES,
                          help="run a bilingual v2 development fixture (quick or rich)")
     catalog.add_argument("--source-workspace", type=Path, metavar="SCREENSHOT_DIR",
-                          help="rehearse linked history on the pinned source Workspace (quick by default)")
+                          help="rehearse search, BOM Explorer and linked history on the pinned source Workspace")
     parser.add_argument("--serve", action="store_true",
                         help="keep the source Workspace running on loopback after readback")
     parser.add_argument("--quotation-history", choices=("quick", "rich"),

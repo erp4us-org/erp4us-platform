@@ -640,11 +640,16 @@ lines.
 
 #### Source-development Workspace: quick start and rich rehearsal
 
-One command starts a disposable stack, seeds the quick linked history, verifies
-it through real Preview Keycloak and leaves the Workspace open for development.
-This opt-in uses Backend
+One command starts a disposable stack, rehearses global search, BOM Explorer
+and the quick linked history through real Preview Keycloak, and leaves the
+Workspace open for development. This source-only profile uses Backend
 [`a91b68f61fd427b12da7fd1ae2ac487b7236c6af`][source-workspace-backend] and UI
-[`f6c86c8cc4cc468e672574901f5ec4eeec7e4820`][source-workspace-ui].
+[`def04d94541590db4ea13f2b89af123d0371f9d0`][source-workspace-ui]
+([Extended Search][extended-search-ui], [BOM Explorer][bom-explorer-ui]).
+The existing Backend pin retains the quotation and located admission owners.
+Its Manufacturing v1.1 contract is identical to the contract at the
+[BOM Explorer owner check's pin][bom-explorer-backend]. Its Master Data
+owner serves the paged Article search and combined catalog filter.
 
 ```sh
 python3 -B scripts/rehearsal/material_allocation.py --qualified-identity \
@@ -660,13 +665,12 @@ and Chromium downloads. For Compose-only validation, omit `--serve` and
 substitute `--check-config` for `--qualified-identity`. After readback `--serve`
 starts the source Workspace at
 `http://127.0.0.1:4200/local-access` and prints the path to the disposable
-Preview login file. Use the `production` account from that fixture, select the
-Automation scope and look up the printed sample `SO-…` in **Sales orders**.
+Preview login file. Use the `production` account from that fixture.
 Ctrl-C stops the local session and removes the project volumes. Re-running the
 command starts a fresh fixture; the seed already checks same-store replay and
 owner restart before serving.
 
-| Source profile | v2 Articles / customers / suppliers | BOMs | Automation confirmed orders / manual drafts | Located admissions |
+| Source profile | v2 Articles / customers / suppliers | v2 BOMs | Automation confirmed orders / manual drafts | Located admissions |
 | --- | ---: | ---: | ---: | ---: |
 | Quick (default) | 48 / 24 / 24 | 5 | 3 / 3 | 3 Automation + 3 legacy |
 | Rich (`--company-history rich`) | 10,000 / 300 / 150 | 500 | 1,000 / 1,000 | 100 Automation + 3 legacy |
@@ -675,6 +679,31 @@ These are fixture expectations; the run prints the observed counts, quantities
 and elapsed times for seed, replay and restart readback. A cold start builds
 the same pinned owners in both profiles. Omit `--serve` for a run that cleans up
 after verification, or add `--company-history rich` to load the larger fixture.
+
+**Search → BOM Explorer.** Select the legacy NovaMotion company (scope
+prefix `3e793fb5`; use the verified `Scope N` label printed by the run when
+names are absent). In the single global field, enter `motor`, open **Show all
+results → Articles**, apply **Lifecycle: Active**, and open `MOTOR` (**Servo
+motor**). Follow **Where used** to the released `MACHINE-A/A`, open **Gross
+structure**, and calculate for 10 pieces: 20 EA of `MOTOR` and 360 EA of
+`SCREW-M8`. Expand `DRIVE/A`, inspect `SCREW-M8`, and open its **Where used**
+view. **Top level** shows 36 EA in `MACHINE-A/A` across three paths and 24 EA
+in `MACHINE-B/A` across two paths. The pinned Backend's
+[`machine_structures` fixture][bom-design-fixture] creates seven Articles
+and five released designs through the real owners in the existing legacy
+scope during synthetic seeding. Both owners are recreated with real Keycloak
+identity before browser reads. This is gross design demand; it does not
+deduct stock or report actual consumption.
+
+The test checks the matching bookmark loses its evidence when switching to
+Automation, where the revision is absent and the motor usage list is empty.
+The Article-only `auditor` can still open `MOTOR` in the same legacy scope;
+the BOM link is absent and Manufacturing returns `403` for revision and
+where-used reads. Screenshots `10-extended-motor-search.png`,
+`11-machine-a-gross.png` and `12-screw-where-used.png` are captured after login.
+
+**Linked history.** Select the verified Automation scope to look up the
+printed sample `SO-…` in **Sales orders**.
 The source run reads the [Sales order directory][sales-directory]
 by technical ID and reconciles each result with the frozen confirmed Sales
 snapshot. The retrieved `SO-…` number links each manual draft description
@@ -703,27 +732,33 @@ lines, draft counts, quantities and phase durations. The signed-in browser
 looks up the converted order by its SO number, captures `09-converted-sales-order.png`
 and checks that the same number is absent in the neighboring company.
 
-The source run also adds the legacy NovaMotion scope for the located
-Inventory journey below.
-In a fresh browser session it compares every `motor` result page against
-the seeded Automation catalog, opens the last result, renames that Article
-and verifies the saved revision through Master Data readback. The Article
-is outside the authored BOM and order sample. It opens a customer and a
-supplier from the real directory, checks wrong-company record visibility
-and foreign-tenant read/write denial, and saves PNGs of the authenticated
-screens. Traces and login screenshots are disabled. For hosted evidence,
-dispatch **Pinned runtime rehearsal** with `source_workspace=true` on a ref
-containing the option and download `novamotion-source-workspace-<attempt>`.
-That opt-in runs the rich profile.
+In a fresh session the test also compares every name-sorted `motor` result
+page in Extended Search against the seeded Automation catalog, opens the
+last result, renames that Article and verifies the saved revision through
+Master Data readback. The Article is outside the authored BOM and order
+sample. The test opens a customer and a supplier from the real directory,
+checks wrong-company record visibility and foreign-tenant read/write denial,
+and saves PNGs of the authenticated screens. Traces and login screenshots
+are disabled.
+
+For hosted evidence, use the existing optional **Pinned runtime rehearsal**
+dispatch on the reviewed ref. For example, on the #219 branch:
+
+```sh
+gh workflow run runtime-rehearsal.yml --ref sortie/issue-219 \
+  -f source_workspace=true -f source_history=quick
+```
+
+Set `source_history=rich` to opt in to the larger history. The workflow
+uses the launcher's exact owner pins and uploads
+`novamotion-source-workspace-<attempt>`.
 
 **Company selection:** the browser test compares authenticated `GET /v1/session`
 grants against the exact fixture scopes and checks the corresponding selector
-values independently of display labels. When the verified grants supply names,
-the test expects the UI to show them. At these pins the Backend's configurable
-display name is for the actor; without grant names the UI shows abbreviated
-scope IDs, with the existing `NovaMotion` label for the legacy fixture scope.
-The test selects by the verified scope's option value to avoid ambiguity
-between display labels.
+values and scope IDs independently of display labels. When verified grants
+supply names, the test expects the UI to show them. At these pins the Backend
+does not supply company names; the source UI shows numbered scopes. The
+test selects by verified scope ID and reports the visible option label.
 
 **Located admission and stock.** The source-only Compose model runs standard
 Inventory `serve` with the pinned `sales:8092` peer for [Backend #533][located-admission].
@@ -799,7 +834,11 @@ located quotation line. The [quotation owner][sales-quotation] does not
 accept shipment terms when converting an offer.
 
 [source-workspace-backend]: https://github.com/erp4us-org/erp4us/commit/a91b68f61fd427b12da7fd1ae2ac487b7236c6af
-[source-workspace-ui]: https://github.com/erp4us-org/erp4us-ui/commit/f6c86c8cc4cc468e672574901f5ec4eeec7e4820
+[source-workspace-ui]: https://github.com/erp4us-org/erp4us-ui/commit/def04d94541590db4ea13f2b89af123d0371f9d0
+[extended-search-ui]: https://github.com/erp4us-org/erp4us-ui/pull/266
+[bom-explorer-ui]: https://github.com/erp4us-org/erp4us-ui/pull/267
+[bom-explorer-backend]: https://github.com/erp4us-org/erp4us/blob/8890831f0a4a3b1782ae67bc2c815f46d878780c/contracts/openapi/manufacturing-v1.yaml
+[bom-design-fixture]: https://github.com/erp4us-org/erp4us/blob/a91b68f61fd427b12da7fd1ae2ac487b7236c6af/tests/integration/bom_structure.py
 [sales-directory]: https://github.com/erp4us-org/erp4us/blob/0936a48a2cb0768558880343340fa1006be3b109/contracts/sales-order-directory-v1.md
 [sales-quotation]: https://github.com/erp4us-org/erp4us/blob/a91b68f61fd427b12da7fd1ae2ac487b7236c6af/contracts/sales-quotation-v1.md
 [priced-product-seed]: https://github.com/erp4us-org/erp4us/blob/a91b68f61fd427b12da7fd1ae2ac487b7236c6af/services/manufacturing/src/priced_product_seed.rs

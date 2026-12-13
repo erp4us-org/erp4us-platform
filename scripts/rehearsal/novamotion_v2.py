@@ -235,5 +235,11 @@ def prepare_memberships(backend, identity, issuer, company_reference=False, manu
                 "manufacturing.plan.read", "inventory.warehouse-stock.place",
             ],
         })
+        auditor = runpy.run_path(str(backend / "scripts/preview-identity.py"))["USERS"]["auditor"]
+        policy["principals"][auditor]["grants"].append({
+            "tenant_id": manifest["tenant"],
+            "organization_id": LEGACY_ORGANIZATION,
+            "permissions": ["master-data.article.read"],
+        })
     policy_path.write_text(json.dumps(policy), encoding="utf-8")
     return manifest_path
