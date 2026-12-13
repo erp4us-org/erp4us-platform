@@ -15,6 +15,8 @@ function bridge(host, port, target, targetPort) {
 
 bridge('127.0.0.1', 8080, 'master-data', 8080);
 bridge('0.0.0.0', 8096, '127.0.0.1', 8095);
+const routing = process.argv.includes('--routing');
+if (routing) bridge('127.0.0.1', 8093, 'inventory', 8093);
 
 createServer(async (request, response) => {
   try {
@@ -29,13 +31,16 @@ createServer(async (request, response) => {
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-    assert.equal(body.model, 'novamotion-mock');
+    assert(
+      (routing ? ['local-assistant', 'local-reasoning'] : ['novamotion-mock'])
+        .includes(body.model),
+    );
     const input = body.messages.at(-1).content;
     let decision;
     let call;
     if (input === 'Registry synthetic connection test. Return {"ok":true}.') {
       decision = { ok: true };
-      call = 'probe';
+      call = routing ? `probe:${body.model}` : 'probe';
     } else {
       const { question, tool_results: results } = JSON.parse(input);
       assert.equal(question, 'Which parts mention Servo motor?');

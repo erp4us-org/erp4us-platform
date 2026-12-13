@@ -24,20 +24,12 @@ from novamotion_v2 import (
 )
 from qualified_identity import write_qualified_identity_override
 from source_checkout import checkout
+from workspace_model_fixture import LEDGER, prepare_registry, write_json
 
 
 BACKEND = "151c6af6b83309039ddabef34b4cb0245cc50cf9"
 UI = "f6c86c8cc4cc468e672574901f5ec4eeec7e4820"
 MODEL_STATUS = "/v1/admin/workspace-models"
-LEDGER = "/var/lib/erp4us/model-ledger.json"
-# Registry validates the reviewed observer identity at startup even when no
-# observer registration or route is used by this rehearsal.
-OBSERVER_BUNDLE = "2a1d0ad7b8ab85dd26e00d6f8123eedf2fedf7f39501bc9f2298a64be491e65f"
-
-
-def write_json(path, data):
-    path.write_text(json.dumps(data) + "\n", encoding="utf-8")
-    path.chmod(0o644)
 
 
 def prepare_fixture(work, backend, identity, fixture):
@@ -66,54 +58,32 @@ def prepare_fixture(work, backend, identity, fixture):
     write_json(realm_path, realm)
     write_json(policy_path, policy)
     operator = next(user["id"] for user in realm["users"] if user["username"] == "production")
-    write_json(work / "approval.json", {
-        "publisherId": "synthetic:workspace-assistant",
-        "bundleSha256": OBSERVER_BUNDLE,
-        "tenantId": tenant, "organizationId": organization, "operatorActorId": operator,
-    })
-    write_json(work / "workspace-models.json", {
-        "master_data": "127.0.0.1:8080",
-        "inventory": "127.0.0.1:8093",
-        "model": {
-            "scope": {"tenant": tenant, "organization": organization},
-            "egress": "loopback_no_upstream",
-            "calls_per_minute": 12,
-            "routes": {"assistant": "mock"},
-            "profiles": {"mock": {
-                "capability": "text",
-                "openai": {"endpoint": "127.0.0.1:8081", "model": "novamotion-mock", "max_input_tokens": 1024},
-                "json_mode": True, "cost": "free", "loopback_mock": True,
-            }},
-            "assistant": {},
-            "budget": {"monthly_limit_micro_eur": 20_000_000, "ledger_file": LEDGER, "public_demo": True},
-        },
-    })
+    model = {
+        "scope": {"tenant": tenant, "organization": organization},
+        "egress": "loopback_no_upstream",
+        "calls_per_minute": 12,
+        "routes": {"assistant": "mock"},
+        "profiles": {"mock": {
+            "capability": "text",
+            "openai": {"endpoint": "127.0.0.1:8081", "model": "novamotion-mock", "max_input_tokens": 1024},
+            "json_mode": True, "cost": "free", "loopback_mock": True,
+        }},
+        "assistant": {},
+        "budget": {"monthly_limit_micro_eur": 20_000_000, "ledger_file": LEDGER, "public_demo": True},
+    }
+    prepare_registry(work, publisher="synthetic:workspace-assistant", tenant=tenant,
+                     organization=organization, operator=operator, model=model)
     write_json(work / "demo-oidc.json", {
         "workspaceOrigin": WORKSPACE_ORIGIN, "issuer": HTTPS_ISSUER, "clientId": "erp4us-workspace",
         "workspaceAssistant": True,
     })
-    # The work directory is private on the host. The owner runs as UID 10001
-    # in the container, which need not match the invoking user's UID.
-    (work / "ledger").mkdir()
-    (work / "ledger").chmod(0o777)
-    init_registry = work / "init-registry.sh"
-    init_registry.write_text("""#!/bin/sh
-mongosh --quiet --norc --eval '
-db.getSiblingDB("registry").createUser({
-  user: "registry_fixture",
-  pwd: process.env.ASSISTANT_MONGO_PASSWORD,
-  roles: [{role: "readWrite", db: "registry"}]
-});
-'
-""", encoding="utf-8")
-    init_registry.chmod(0o644)
     return {"tenant": tenant, "organization": organization, "otherOrganization": other,
             "otherTenant": fixture.OTHER_TENANT}
 
 
-def check_networks(compose, env):
+def check_networks(compose, env, cwd=None):
     model = json.loads(subprocess.check_output(
-        [*compose, "config", "--format", "json"], env=env, timeout=30,
+        [*compose, "config", "--format", "json"], cwd=cwd, env=env, timeout=30,
     ))
     services = model["services"]
     ports = sorted(
@@ -130,12 +100,12 @@ def check_networks(compose, env):
         raise RuntimeError("The assistant profile must keep Registry, its mock and owners private")
 
 
-def report_images(compose, env):
+def report_images(compose, env, cwd=None, business_owners=()):
     metadata = {}
     for service in ("master-data", "preview-identity", "mongo", "registry", "registry-peer",
-                    "workspace-ui", "workspace-https"):
-        container = subprocess.check_output([*compose, "ps", "-q", service], env=env, text=True,
-                                            timeout=15).strip()
+                    "workspace-ui", "workspace-https", *business_owners):
+        container = subprocess.check_output([*compose, "ps", "-q", service], cwd=cwd, env=env,
+                                            text=True, timeout=15).strip()
         image = subprocess.check_output(["docker", "inspect", "--format", "{{.Image}}", container],
                                         env=env, text=True, timeout=15).strip()
         platform, digests, revision, recipe_revision = subprocess.check_output(
@@ -150,14 +120,14 @@ def report_images(compose, env):
     return metadata
 
 
-def wait_registry(identity, compose, env):
+def wait_registry(identity, compose, env, cwd=None):
     try:
         wait_https(identity, WORKSPACE_ORIGIN + MODEL_STATUS, status=401)
     except RuntimeError:
         # These fixture services log startup and transport errors, never
         # authorization headers, model input or the Mongo connection string.
         subprocess.run([*compose, "logs", "--no-color", "--tail", "20", "registry", "workspace-https"],
-                       env=env, timeout=15, check=False)
+                       cwd=cwd, env=env, timeout=15, check=False)
         raise
 
 
@@ -242,6 +212,7 @@ def rehearse(work, check_config, serve, artifacts, qualified_identity):
                "--env-file", env["ERP4US_ENV_FILE"], "-f", str(backend / "compose.yaml"),
                "-f", str(backend / "compose.preview-identity.yaml"),
                "-f", str(ui / "runtime/compose.yaml"), "-f", str(ui / "runtime/compose.oidc.yaml"),
+               "-f", str(HERE / "compose.workspace-model-store.yaml"),
                "-f", str(HERE / "compose.workspace-assistant.yaml")]
     check_networks(compose, env)
     if check_config:

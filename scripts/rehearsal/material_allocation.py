@@ -611,7 +611,7 @@ def install_browser(ui, env):
 
 def rehearse_company_catalogs(work, backend, check_config, use_qualified_identity, counts,
                               company_reference, development, company_history=None,
-                              workspace_artifacts=None, serve=False, quotations=0):
+                              workspace_artifacts=None, serve=False, quotations=0, model_routing=None):
     total, customers, suppliers = counts
     history_profiles = (novamotion_v2.SOURCE_HISTORY_PROFILES if workspace_artifacts
                         else novamotion_v2.HISTORY_PROFILES)
@@ -628,6 +628,10 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
         company_history=company_history is not None, source_workspace=workspace_artifacts is not None,
     )
     https_identity = work / "manual-draft-identity"
+    ui = None
+    if model_routing:
+        ui = checkout(work, "erp4us-ui", model_routing.UI)
+        env = model_routing.prepare(work, backend, ui, https_identity, manifest, env)
     https_env = env | {"ERP4US_IDENTITY_DIR": str(https_identity)}
     if workspace_artifacts is None:
         novamotion_v2.prepare_https_identity(backend, https_identity)
@@ -654,8 +658,10 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
         review_override = work / "quote-review.yaml"
         write_quote_review_override(review_override)
         compose += ["-f", str(review_override), "-f", "compose.inventory.yaml",
-                    "-f", "tests/integration/compose.order-admission.yaml",
-                    "-f", str(HERE / "compose.source-inventory.yaml")]
+                     "-f", "tests/integration/compose.order-admission.yaml",
+                     "-f", str(HERE / "compose.source-inventory.yaml")]
+    if model_routing:
+        compose += ["-f", str(model_routing.STORE_OVERLAY)]
     reference = None
     if company_reference:
         compose += ["-f", "compose.sales.yaml"]
@@ -672,14 +678,20 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
         )
         compose += ["-f", str(override)]
     execution.run([*compose, "config", "--quiet"], env, timeout=30)
+    routing_compose = None
+    if model_routing:
+        routing_compose = model_routing.https_model(compose, ui)
+        model_routing.check_networks(routing_compose, https_env, cwd=backend)
     if check_config:
         execution.run([*compose, "config", "--quiet"], seed_env, timeout=30)
         if workspace_artifacts is None:
             execution.run([*compose, *https_overlay, "config", "--quiet"], https_env, timeout=30)
         return
+    if model_routing and env["COMPOSE_PROJECT_NAME"] in ("erp4us", "erp4us-preview"):
+        raise RuntimeError("Use a disposable Compose project for source model routing")
     require_unused_project(backend, env)
     ports = [4200, 9443, int(env["ERP4US_PORT"]), int(env["ERP4US_PROCUREMENT_PORT"])]
-    if workspace_artifacts is None:
+    if workspace_artifacts is None or model_routing:
         ports.append(novamotion_v2.WORKSPACE_HTTPS_PORT)
     if reference:
         ports += [int(env["ERP4US_MANUFACTURING_PORT"]), int(env["ERP4US_SALES_PORT"])]
@@ -691,12 +703,16 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
             probe.bind(("127.0.0.1", port))
             probe.listen(1)
 
-    ui = checkout(work, "erp4us-ui", SOURCE_WORKSPACE_UI if workspace_artifacts else novamotion_v2.UI)
+    if ui is None:
+        ui = checkout(work, "erp4us-ui", SOURCE_WORKSPACE_UI if workspace_artifacts else novamotion_v2.UI)
     shutil.copyfile(HERE / "company-catalogs.ts", ui / "tests/platform-company-catalogs.spec.ts")
     shutil.copyfile(HERE / "company-history.ts", ui / "tests/platform-company-history.ts")
     shutil.copyfile(HERE / "quotation-history.ts", ui / "tests/platform-quotation-history.ts")
     shutil.copyfile(HERE / "source-workspace.ts", ui / "tests/platform-source-workspace.ts")
     shutil.copyfile(HERE / "located-history.ts", ui / "tests/platform-located-history.ts")
+    if model_routing:
+        shutil.copyfile(HERE / "source-model-routing.ts", ui / "tests/platform-source-model-routing.spec.ts")
+        shutil.copyfile(HERE / "workspace-assistant.playwright.ts", ui / "playwright.workspace-assistant.ts")
     if workspace_artifacts is None:
         shutil.copyfile(HERE / "manual-draft.playwright.ts", ui / "playwright.manual-draft.ts")
         shutil.copyfile(HERE / "quote-model-proxy.cjs", ui / "platform-quote-model-proxy.cjs")
@@ -707,6 +723,8 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
     if use_qualified_identity:
         write_qualified_identity_override(work, env, override)
         compose += ["-f", str(override)]
+        if routing_compose is not None:
+            routing_compose += ["-f", str(override)]
     https_compose = [*compose, *https_overlay]
     try:
         if not use_qualified_identity:
@@ -798,7 +816,13 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
             rehearse_manual_draft_bookmark(ui, execution, https_compose, https_env, manifest)
         else:
             verify_catalogs()
-            if serve:
+            if model_routing:
+                # Replace the loopback-HTTP/owner-port network and issuer while
+                # retaining the stores used by the quick catalog and history.
+                execution.run([*compose, "down", "--remove-orphans"], env, timeout=180)
+                model_routing.rehearse(work, backend, ui, execution, routing_compose,
+                                       https_env, workspace_artifacts, serve)
+            elif serve:
                 print("Workspace: http://127.0.0.1:4200/local-access (Ctrl-C to tear down). "
                       f"Disposable Preview login file: {env['ERP4US_IDENTITY_DIR']}/credentials.json",
                       flush=True)
@@ -1000,6 +1024,8 @@ def main():
                          help="run a bilingual v2 development fixture (quick or rich)")
     catalog.add_argument("--source-workspace", type=Path, metavar="SCREENSHOT_DIR",
                           help="rehearse search, BOM Explorer and linked history on the pinned source Workspace")
+    parser.add_argument("--model-routing", action="store_true",
+                        help="also rehearse editable loopback model routing on the quick source Workspace")
     parser.add_argument("--serve", action="store_true",
                         help="keep the source Workspace running on loopback after readback")
     parser.add_argument("--quotation-history", choices=("quick", "rich"),
@@ -1010,6 +1036,13 @@ def main():
                         choices=novamotion_v2.HISTORY_PROFILES,
                         help="also rehearse linked v2 business history (quick by default)")
     args = parser.parse_args()
+    model_routing = None
+    if args.model_routing:
+        if args.source_workspace is None or "rich" in (
+            args.company_history, args.quotation_history, args.company_profile,
+        ):
+            parser.error("--model-routing requires the quick --source-workspace")
+        import source_model_routing as model_routing
     if args.serve and (args.source_workspace is None or args.check_config):
         parser.error("--serve requires a live --source-workspace rehearsal")
     workspace_artifacts = None
@@ -1064,14 +1097,15 @@ def main():
     with TemporaryDirectory(prefix="erp4us-allocation-") as directory:
         work = Path(directory)
         if counts is not None:
-            backend = checkout(work, "erp4us", SOURCE_WORKSPACE_BACKEND
-                               if workspace_artifacts else novamotion_v2.BACKEND)
+            backend_pin = SOURCE_WORKSPACE_BACKEND if workspace_artifacts else novamotion_v2.BACKEND
+            backend = checkout(work, "erp4us", model_routing.BACKEND if model_routing else backend_pin)
             if args.company_profile:
                 print(f"NovaMotion development profile: {args.company_profile}", flush=True)
                 novamotion_v2.apply_development_catalog(backend)
             rehearse_company_catalogs(work, backend, args.check_config, args.qualified_identity,
                                        counts, args.company_reference, args.company_profile,
-                                      args.company_history, workspace_artifacts, args.serve, quotations)
+                                       args.company_history, workspace_artifacts, args.serve, quotations,
+                                       model_routing)
             return
         backend_pin, ui_pin = BACKEND, UI
         if args.article_search:
