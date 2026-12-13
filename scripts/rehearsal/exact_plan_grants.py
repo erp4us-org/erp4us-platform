@@ -31,11 +31,11 @@ SECOND = 1_000_000_000
 class Client:
     """Only the NATS frames needed for request/reply and explicit denials."""
 
-    def __init__(self, process, user, password):
+    def __init__(self, process, user, password, *, headers=False):
         self.writer = process.stdin
         self.reader = process.stdout
         assert self.line().startswith(b"INFO "), "expected NATS greeting"
-        credentials = json.dumps({"user": user, "pass": password, "verbose": False})
+        credentials = json.dumps({"user": user, "pass": password, "verbose": False, "headers": headers})
         self.inbox = f"_INBOX.{user}.{uuid4().hex}"
         self.send(f"CONNECT {credentials}\r\nSUB {self.inbox} 1\r\nPING\r\n")
         assert self.line() == b"PONG", f"{user} could not open its reply inbox"
@@ -51,9 +51,12 @@ class Client:
                 return line
             self.send("PONG\r\n")
 
-    def request(self, subject, body, *, delivery_subject=None):
-        self.send(f"PUB {subject} {self.inbox} {len(body)}\r\n")
-        self.writer.write(body + b"\r\n")
+    def request(self, subject, body, *, delivery_subject=None, headers=b""):
+        if headers:
+            self.send(f"HPUB {subject} {self.inbox} {len(headers)} {len(headers) + len(body)}\r\n")
+        else:
+            self.send(f"PUB {subject} {self.inbox} {len(body)}\r\n")
+        self.writer.write(headers + body + b"\r\n")
         self.writer.flush()
         frame = self.line().split()
         expected = delivery_subject or self.inbox

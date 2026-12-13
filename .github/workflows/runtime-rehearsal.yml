@@ -21,12 +21,16 @@ on:
         description: Rehearse the source Workspace assistant and AI & Models with a loopback mock
         type: boolean
         default: false
+      workspace_shortage:
+        description: Rehearse verified company names and the source Workspace shortage inbox
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: runtime-rehearsal-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.workspace_assistant && 'workspace-assistant' || inputs.article_pim && 'article-pim' || inputs.source_workspace && 'source-workspace' || inputs.numbered_purchase && 'numbered-purchase' || 'standard' }}
+  group: runtime-rehearsal-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.workspace_shortage && 'workspace-shortage' || inputs.workspace_assistant && 'workspace-assistant' || inputs.article_pim && 'article-pim' || inputs.source_workspace && 'source-workspace' || inputs.numbered_purchase && 'numbered-purchase' || 'standard' }}
   cancel-in-progress: true
 
 jobs:
@@ -111,7 +115,7 @@ jobs:
         run: python3 -B scripts/rehearsal/exact_plan_grants.py
   material-allocation-lane:
     name: material-allocation (${{ matrix.lane }})
-    if: github.event_name == 'pull_request' || !inputs.workspace_assistant
+    if: github.event_name == 'pull_request' || (!inputs.workspace_assistant && !inputs.workspace_shortage)
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     strategy:
@@ -190,7 +194,7 @@ jobs:
           retention-days: 7
   material-allocation:
     needs: material-allocation-lane
-    if: ${{ always() && (github.event_name == 'pull_request' || !inputs.workspace_assistant) }}
+    if: ${{ always() && (github.event_name == 'pull_request' || (!inputs.workspace_assistant && !inputs.workspace_shortage)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -199,7 +203,7 @@ jobs:
           LANE_RESULT: ${{ needs.material-allocation-lane.result }}
         run: test "$LANE_RESULT" = success
   workspace-assistant:
-    if: github.event_name == 'workflow_dispatch' && inputs.workspace_assistant
+    if: github.event_name == 'workflow_dispatch' && inputs.workspace_assistant && !inputs.workspace_shortage
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     env:
@@ -226,6 +230,32 @@ jobs:
             ${{ runner.temp }}/workspace-assistant/workspace-assistant-*.png
             ${{ runner.temp }}/workspace-assistant/workspace-assistant-images.json
           if-no-files-found: warn
+          retention-days: 7
+  workspace-shortage:
+    if: github.event_name == 'workflow_dispatch' && inputs.workspace_shortage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    env:
+      COMPOSE_PROJECT_NAME: workspace-shortage-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Verify the joined source Workspace names, shortage inbox and frozen evidence
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: >-
+          python3 -B scripts/rehearsal/workspace_shortage.py --qualified-identity
+          --artifacts "$RUNNER_TEMP/workspace-shortage"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: workspace-shortage-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/workspace-shortage/workspace-shortage.json
+          if-no-files-found: error
           retention-days: 7
   reset-reseed:
     if: github.event_name == 'pull_request'
