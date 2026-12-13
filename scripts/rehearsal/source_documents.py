@@ -132,10 +132,11 @@ def rehearse(work, backend, ui, execution, compose, env, artifacts, serve):
         while monotonic() < deadline:
             probe = subprocess.run(
                 [*compose, "exec", "-T", "workspace-https", "curl", "--noproxy", "*",
-                 "--max-time", "3", "-fsS", "-o", "/dev/null", "http://documents:8100/health/ready"],
+                 "--max-time", "3", "-fsS", "-o", "/dev/null", "--write-out", "%{http_code}",
+                 "http://documents:8100/health/ready"],
                 cwd=backend, env=env, capture_output=True, timeout=10,
             )
-            if probe.returncode == 0:
+            if probe.returncode == 0 and probe.stdout == b"204":
                 return
             sleep(1)
         raise RuntimeError("Documents did not become ready with private Mongo and Garage")
@@ -145,7 +146,7 @@ def rehearse(work, backend, ui, execution, compose, env, artifacts, serve):
             run("build", service, timeout=2400)
         run("up", "-d", "--no-build", "preview-identity", "document-objects")
         garage_setup(compose, env, env["DOCUMENTS_STORAGE_KEY_ID"], key, REGION,
-                     service="document-objects", bucket=BUCKET, cwd=backend)
+                     service="document-objects", bucket=BUCKET, key_name="erp4us-documents", cwd=backend)
         jwks = json.loads(wait_https(identity, HTTPS_ISSUER + "/protocol/openid-connect/certs"))
         if not any(key.get("alg") == "RS256" and key.get("use") == "sig" for key in jwks["keys"]):
             raise RuntimeError("The disposable Keycloak realm returned no RS256 signing key")

@@ -71,7 +71,8 @@ def prepare_identity(backend, identity, fixture):
     }
 
 
-def garage_setup(compose, env, key_id, key, region, *, service="article-objects", bucket=BUCKET, cwd=None):
+def garage_setup(compose, env, key_id, key, region, *,
+                 service="article-objects", bucket=BUCKET, key_name="erp4us-pim", cwd=None):
     garage = [*compose, "exec", "-T", service, "/garage"]
 
     def cli(*args):
@@ -98,8 +99,8 @@ def garage_setup(compose, env, key_id, key, region, *, service="article-objects"
     cli("layout", "assign", "-z", region, "-c", "1G", node)
     cli("layout", "apply", "--version", "1")
     cli("bucket", "create", bucket)
-    cli("key", "import", "--yes", "-n", bucket, key_id, key)
-    cli("bucket", "allow", "--read", "--write", bucket, "--key", bucket)
+    cli("key", "import", "--yes", "-n", key_name, key_id, key)
+    cli("bucket", "allow", "--read", "--write", bucket, "--key", key_name)
 
 
 def wait_https(identity, url, status=200):
