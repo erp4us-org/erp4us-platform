@@ -80,7 +80,12 @@ def https_model(compose, ui):
     return [*compose, "-f", str(HERE / "compose.manual-draft.yaml"),
             "-f", str(ui / "runtime/compose.yaml"), "-f", str(ui / "runtime/compose.oidc.yaml"),
             "-f", str(HERE / "compose.workspace-assistant.yaml"),
-            "-f", str(HERE / "compose.source-model-routing.yaml")]
+             "-f", str(HERE / "compose.source-model-routing.yaml")]
+
+
+def prepare_browser(ui):
+    shutil.copyfile(HERE / "source-model-routing.ts", ui / "tests/platform-source-model-routing.spec.ts")
+    shutil.copyfile(HERE / "workspace-assistant.playwright.ts", ui / "playwright.workspace-assistant.ts")
 
 
 def rehearse(work, backend, ui, execution, compose, env, artifacts, serve):

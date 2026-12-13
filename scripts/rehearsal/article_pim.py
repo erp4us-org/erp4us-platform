@@ -71,12 +71,13 @@ def prepare_identity(backend, identity, fixture):
     }
 
 
-def garage_setup(compose, env, key, region):
-    garage = [*compose, "exec", "-T", "article-objects", "/garage"]
+def garage_setup(compose, env, key_id, key, region, *,
+                 service="article-objects", bucket=BUCKET, key_name="erp4us-pim", cwd=None):
+    garage = [*compose, "exec", "-T", service, "/garage"]
 
     def cli(*args):
         try:
-            result = subprocess.run([*garage, *args], env=env, text=True, timeout=15,
+            result = subprocess.run([*garage, *args], cwd=cwd, env=env, text=True, timeout=15,
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         except subprocess.TimeoutExpired:
             raise RuntimeError(f"Garage fixture command timed out: {' '.join(args[:2])}") from None
@@ -97,9 +98,9 @@ def garage_setup(compose, env, key, region):
             sleep(1)
     cli("layout", "assign", "-z", region, "-c", "1G", node)
     cli("layout", "apply", "--version", "1")
-    cli("bucket", "create", BUCKET)
-    cli("key", "import", "--yes", "-n", "erp4us-pim", env["PIM_STORAGE_KEY_ID"], key)
-    cli("bucket", "allow", "--read", "--write", BUCKET, "--key", "erp4us-pim")
+    cli("bucket", "create", bucket)
+    cli("key", "import", "--yes", "-n", key_name, key_id, key)
+    cli("bucket", "allow", "--read", "--write", bucket, "--key", key_name)
 
 
 def wait_https(identity, url, status=200):
@@ -118,9 +119,11 @@ def wait_https(identity, url, status=200):
         sleep(1)
 
 
-def report_images(execution, compose, env):
-    for service in ("master-data", "preview-identity", "mongo", "article-objects", "workspace-ui", "workspace-https"):
-        container = subprocess.check_output([*compose, "ps", "-q", service], env=env, text=True,
+def report_images(execution, compose, env, cwd=None, services=(
+    "master-data", "preview-identity", "mongo", "article-objects", "workspace-ui", "workspace-https",
+)):
+    for service in services:
+        container = subprocess.check_output([*compose, "ps", "-q", service], cwd=cwd, env=env, text=True,
                                             timeout=15).strip()
         image = subprocess.check_output(["docker", "inspect", "--format", "{{.Image}}", container],
                                         env=env, text=True, timeout=15).strip()
@@ -241,7 +244,7 @@ def rehearse(work, check_config, serve, artifacts, qualified_identity):
             execution.run([*compose, "build", service], env, timeout=2400)
         execution.run([*compose, "up", "-d", "--no-build", "preview-identity", "article-objects"],
                       env, timeout=180)
-        garage_setup(compose, env, key, fixture_s3.REGION)
+        garage_setup(compose, env, env["PIM_STORAGE_KEY_ID"], key, fixture_s3.REGION)
         jwks = wait_https(identity, HTTPS_ISSUER + "/protocol/openid-connect/certs")
         if not any(key.get("alg") == "RS256" and key.get("use") == "sig" for key in json.loads(jwks)["keys"]):
             raise RuntimeError("The disposable Keycloak realm returned no RS256 signing key")

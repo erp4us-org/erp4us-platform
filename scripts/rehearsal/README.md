@@ -807,6 +807,75 @@ screenshots or live results are produced by `--check-config`.
 [editable-registry-owner]: https://github.com/erp4us-org/erp4us/pull/586
 [editable-routing-ui]: https://github.com/erp4us-org/erp4us-ui/pull/269
 
+##### Article documents in the quick Workspace (#223)
+
+```sh
+python3 -B scripts/rehearsal/material_allocation.py --qualified-identity \
+  --source-workspace "$PWD/.sortie/novamotion-documents" --article-documents --serve
+```
+
+This opt-in retains the quick catalog, search, BOM and linked history, then
+reuses the seeded stores behind the static Workspace over local HTTPS. It
+selects Backend [`167fd072d1d9a66a45126f02c9aa65ccb6281b2d`][source-documents-backend]
+([Article image transport][source-documents-s3], including the
+[Article attach decision][source-documents-attach]) and Workspace
+[`bb333663d0e280d786908181f21d963aaac91754`][source-documents-ui] for
+this run only. The Backend's Docker context allowlist is extended to
+include its Documents crate in the disposable checkout. Default source
+and frozen release pins stay in place. Model routing and assistance are off.
+
+The HTTPS phase adds loopback port `14201` and uses the existing Keycloak
+port `9443`. Open `https://workspace.novamotion.localhost:14201/local-access`
+with the printed fixture certificate and sign-in file in a disposable browser.
+Select the legacy NovaMotion scope as `production`. In central search enter
+`Find article named "Servo motor"` and open **MOTOR — Servo motor**.
+Under **Linked documents**, add a synthetic PDF, explicitly publish it, then
+add and publish a successor. Copy the document's scoped bookmark. Sign out
+and reopen it as `auditor` to download both immutable versions; the reader has
+no publication action. Automated proof already creates a synthetic two-version
+sample before `--serve` begins. Ctrl-C removes the project and volumes.
+
+The HTTPS edge routes only the [Workspace Documents methods and paths][source-documents-routes],
+including scoped list queries and same-origin download redemption. It passes
+the owner's checksum header and bytes. The raw PUT is capped at 10 MiB at the
+edge, matching the owner's upload and download byte limit. The internal Article
+attach decision is reachable only from the private owner network. Documents
+uses a database-local `readWrite` account on its own `documents` database in
+the disposable replica set; only Documents and Garage join the internal object
+network. The scoped Garage key has read/write on one private bucket, with no
+S3 listener or URL exposed to Workspace.
+
+Omit `--serve` for automatic teardown after verification, or switch to
+`--check-config` as in the other source profiles. The browser checks two real
+Keycloak sessions, original and successor publication, foreign tenant and
+organization denial, and the raw PUT limit. After restarting Documents,
+Mongo and Garage with the same volumes, it opens the bookmark with a fresh
+reader, compares both downloaded files byte-for-byte, and checks server-side
+write denial. Signed-in screenshots are saved under `article-documents/`.
+
+The existing optional hosted rehearsal covers the joined HTTPS routes and
+roles that the [pinned UI browser lane][source-documents-ui-proof] and
+[Backend owner CI][source-documents-owner-proof] exercise separately:
+
+```sh
+gh workflow run runtime-rehearsal.yml --ref sortie/issue-223 \
+  -f source_article_documents=true -f source_history=quick
+```
+
+The ordinary pull request workflow keeps its existing required jobs.
+To roll back the source opt-in, end the disposable session and omit
+`--article-documents` on the next launch. In this fixture, released metadata
+and object bytes are retained together until teardown. Restart readback
+does not qualify backup/restore or a released or deployed runtime.
+
+[source-documents-backend]: https://github.com/erp4us-org/erp4us/commit/167fd072d1d9a66a45126f02c9aa65ccb6281b2d
+[source-documents-s3]: https://github.com/erp4us-org/erp4us/pull/593
+[source-documents-attach]: https://github.com/erp4us-org/erp4us/pull/591
+[source-documents-ui]: https://github.com/erp4us-org/erp4us-ui/pull/271
+[source-documents-routes]: https://github.com/erp4us-org/erp4us-ui/blob/bb333663d0e280d786908181f21d963aaac91754/README.md#article-documents
+[source-documents-ui-proof]: https://github.com/erp4us-org/erp4us-ui/actions/runs/49156772535/job/151216206982
+[source-documents-owner-proof]: https://github.com/erp4us-org/erp4us/actions/runs/49155402496/job/151211901891
+
 ##### Company selection and located history
 
 **Company selection:** the browser test compares authenticated `GET /v1/session`
