@@ -4,4 +4,4 @@ services:
     environment:
       DOCUMENTS_FIXTURE_MONGO_PASSWORD: ${DOCUMENTS_FIXTURE_MONGO_PASSWORD:?}
     volumes:
-      - ${DOCUMENTS_WORK:?}/init-documents.sh:/docker-entrypoint-initdb.d/init-documents.sh:ro
+      - ${DOCUMENTS_INIT_SCRIPT:?}:/docker-entrypoint-initdb.d/init-documents.sh:ro

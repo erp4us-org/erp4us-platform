@@ -13,6 +13,8 @@ services:
   inventory:
     ports: !reset []
   documents:
+    image: ${COMPOSE_PROJECT_NAME:?}-documents
+    pull_policy: never
     build:
       context: .
       dockerfile: services/documents/Dockerfile
@@ -43,7 +45,7 @@ services:
       mongo-init:
         condition: service_completed_successfully
       master-data:
-        condition: service_healthy
+        condition: service_started
       document-objects:
         condition: service_started
   document-objects:
