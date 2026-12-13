@@ -72,6 +72,7 @@ def prepare(work, backend, ui, identity, manifest, env):
         "DOCUMENTS_BACKEND_REVISION": BACKEND, "DOCUMENTS_UI_REVISION": UI,
         "DOCUMENTS_INIT_SCRIPT": str(HERE / "init-source-documents-db.sh"),
         "DOCUMENTS_HTTPS_CONFIG": str(HERE / "source-documents-nginx.conf"),
+        "DOCUMENTS_ROUTES_CONFIG": str(HERE / "source-documents-routes-nginx.conf"),
         "DOCUMENTS_GARAGE_IMAGE": IMAGE, "DOCUMENTS_STORAGE_KEY_ID": "GK" + secrets.token_hex(12),
         "DOCUMENTS_FIXTURE_MONGO_PASSWORD": secrets.token_hex(32),
         "ERP4US_UI_PUBLIC_OIDC_FILE": str(work / "demo-oidc.json"),
