@@ -11,6 +11,7 @@ from workspace_model_fixture import write_json
 
 
 BACKEND = "167fd072d1d9a66a45126f02c9aa65ccb6281b2d"
+JOINED_BACKEND = "ad59fc40809bc57d6115631c7697542213710997"
 UI = "bb333663d0e280d786908181f21d963aaac91754"
 STORE_OVERLAY = HERE / "compose.source-documents-store.yaml"
 BUCKET = "article-documents"
@@ -21,15 +22,15 @@ GRANTS = {
 }
 
 
-def prepare(work, backend, ui, scope):
+def prepare(work, backend, ui, scope, *, backend_revision):
     from fixture_s3 import CONFIG, IMAGE, REGION
     from identity_fixture import OTHER_TENANT
 
-    # Temporary workaround for the exact Backend pin above (Backend #594).
-    # Include the Documents build inputs in this disposable checkout only.
-    with (backend / ".dockerignore").open("a", encoding="utf-8") as output:
-        output.write("\n!services/documents/\n!services/documents/Cargo.toml\n"
-                     "!services/documents/src/\n!services/documents/src/**\n")
+    # Only the older standalone Documents pin needs the disposable build-context fix.
+    if backend_revision == BACKEND:
+        with (backend / ".dockerignore").open("a", encoding="utf-8") as output:
+            output.write("\n!services/documents/\n!services/documents/Cargo.toml\n"
+                         "!services/documents/src/\n!services/documents/src/**\n")
     write_json(work / "documents-scope.json", scope | {"otherTenant": OTHER_TENANT})
     write_json(work / "entity-owners.json", {
         "article": {
@@ -40,7 +41,7 @@ def prepare(work, backend, ui, scope):
     (work / "garage.toml").write_text(CONFIG.format(rpc=secrets.token_hex(32), region=REGION))
     return {
         "DOCUMENTS_WORK": str(work), "DOCUMENTS_UI_SOURCE": str(ui),
-        "DOCUMENTS_BACKEND_REVISION": BACKEND, "DOCUMENTS_UI_REVISION": UI,
+        "DOCUMENTS_BACKEND_REVISION": backend_revision, "DOCUMENTS_UI_REVISION": UI,
         "DOCUMENTS_INIT_SCRIPT": str(HERE / "init-source-documents-db.sh"),
         "DOCUMENTS_HTTPS_CONFIG": str(HERE / "source-documents-nginx.conf"),
         "DOCUMENTS_ROUTES_CONFIG": str(HERE / "source-documents-routes-nginx.conf"),
