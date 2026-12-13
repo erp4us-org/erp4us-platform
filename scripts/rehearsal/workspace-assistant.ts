@@ -401,13 +401,6 @@ test('operator reads the same persisted status after Registry recreation @restar
 test('without the HTTPS assistant flag, classic search sends no Registry request @no-ai', async ({
   page,
 }) => {
-  const metadata = page.waitForResponse(origin + '/demo-oidc.json');
-  await signIn(page);
-  expect(await (await metadata).json()).toEqual({
-    workspaceOrigin: origin,
-    issuer,
-    clientId: 'erp4us-workspace',
-  });
   const outgoing: string[] = [];
   page.on('request', (request) => {
     if (
@@ -416,6 +409,15 @@ test('without the HTTPS assistant flag, classic search sends no Registry request
       outgoing.push(request.method());
     }
   });
+  // Read the public metadata before the OIDC redirect discards the response.
+  const metadata = await page.goto('/demo-oidc.json');
+  expect(metadata?.status()).toBe(200);
+  expect(await metadata?.json()).toEqual({
+    workspaceOrigin: origin,
+    issuer,
+    clientId: 'erp4us-workspace',
+  });
+  await signIn(page);
   await page
     .getByRole('button', { name: 'Workspace conversation' })
     .press('Enter');
