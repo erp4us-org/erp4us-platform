@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { expect, test } from '@playwright/test';
+import { quotationReference, reconcileQuotationOrder } from './platform-quotation-history';
 
 type Article = { id: string; sku: string; name: string };
 type Partner = { id: string; code: string; name: string };
@@ -16,14 +17,18 @@ export type Order = {
   revision: number;
   line: { id: string; sku: string; product_revision: string; pieces: string };
   confirmation_event_id: string;
+  source_quotation?: { id: string; quotation_number: string; accepted_revision: number };
 };
-export type OwnerRequestOptions = { wrongTenant?: boolean; method?: 'PUT' };
+export type OwnerRequestOptions = { wrongTenant?: boolean; method?: 'PUT' | 'POST' };
 export type OwnerRequest = <T>(path: string, company: { organization: string }, statuses: number[],
   data?: object, options?: OwnerRequestOptions) => Promise<T>;
 type Requirement = { sku: string; name: string; pieces: string; unit: string };
 type ManualDraft = { draft_id: string; line: { quantity: string } };
-type Reads = { boms: unknown[]; requirements: unknown[]; orders: Order[]; drafts: ManualDraft[]; numbers: string[] };
-type Phase = 'seed' | 'replay' | 'restart-read';
+type Reads = {
+  boms: unknown[]; requirements: unknown[]; orders: Order[]; drafts: ManualDraft[]; numbers: string[];
+  quotations: Awaited<ReturnType<typeof reconcileQuotationOrder>>['quote'][];
+};
+export type Phase = 'seed' | 'replay' | 'restart-read';
 
 export async function readOrderNumber(
   request: OwnerRequest, sales: string, scope: { organization: string }, order: Order,
@@ -58,7 +63,8 @@ export function historyId(organization: string, kind: string, ordinal: number) {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-export async function runHistory({ orders, bomsPerCompany, sources, endpoints, request, restart, numbered }: {
+export async function runHistory({ orders, bomsPerCompany, sources, endpoints, request, restart,
+                                     numbered, quotations }: {
   orders: number;
   bomsPerCompany: number;
   sources: Source[];
@@ -66,6 +72,7 @@ export async function runHistory({ orders, bomsPerCompany, sources, endpoints, r
   request: OwnerRequest;
   restart: () => Promise<void>;
   numbered: boolean;
+  quotations: number;
 }) {
   const [automation, neighbor] = sources;
   expect(sources).toHaveLength(5);
@@ -77,6 +84,9 @@ export async function runHistory({ orders, bomsPerCompany, sources, endpoints, r
   const draftPath = `${endpoints.procurement}/v1/procurement/manual-drafts`;
   const previewPath = `${endpoints.manufacturing}/v1/manufacturing/requirements:preview`;
   const revision = 'A';
+  // Sales requires a future time for first issue. Replay uses the original
+  // conversion identity and never reissues or changes the accepted offer.
+  const validUntil = new Date(Date.now() + 24 * 60 * 60_000).toISOString();
 
   async function requirements(company: Source, sku: string, pieces: string) {
     const need = await request<{ materials: Requirement[] }>(previewPath, company, [200], {
@@ -89,13 +99,13 @@ export async function runHistory({ orders, bomsPerCompany, sources, endpoints, r
     return need;
   }
 
-  async function verifySalesList(expected: Order[]) {
-    const found: Order[] = [];
+  async function verifySalesList<T extends { id: string }>(path: string, expected: T[]) {
+    const found: T[] = [];
     let after: string | null = null;
     for (let page = 0; page <= Math.ceil(expected.length / 50); page++) {
       const suffix: string = after ? `&after=${encodeURIComponent(after)}` : '';
-      const result = await request<{ items: Order[]; next_after: string | null }>(
-        `${orderPath}?limit=50${suffix}`, automation, [200],
+      const result = await request<{ items: T[]; next_after: string | null }>(
+        `${path}?limit=50${suffix}`, automation, [200],
       );
       found.push(...result.items);
       if (result.next_after === null) {
@@ -110,12 +120,12 @@ export async function runHistory({ orders, bomsPerCompany, sources, endpoints, r
       if (after !== null) expect(result.next_after > after).toBe(true);
       after = result.next_after;
     }
-    throw new Error('Sales history listing did not terminate');
+    throw new Error(`Sales history listing did not terminate: ${path}`);
   }
 
   async function phase(mode: Phase) {
     const started = performance.now();
-    const observed: Reads = { boms: [], requirements: [], orders: [], drafts: [], numbers: [] };
+    const observed: Reads = { boms: [], requirements: [], orders: [], drafts: [], numbers: [], quotations: [] };
     for (const company of sources) {
       expect(company.outputs).toHaveLength(bomsPerCompany);
       expect(company.supplier.code).toBe(`${company.prefix}-SUPPLIER`);
@@ -154,12 +164,19 @@ export async function runHistory({ orders, bomsPerCompany, sources, endpoints, r
       const confirmation = { command_id: key('confirmation'), expected_revision: 1 };
       const orderDetail = `${orderPath}/${command.id}`;
       const draftDetail = `${draftPath}/${key('purchase-draft')}`;
+      const { id: orderId, ...offer } = command;
+      const quoted = ordinal > 1 && ordinal <= quotations + 1
+        ? await reconcileQuotationOrder(request, endpoints.sales, automation, neighbor, orderId, offer,
+            key, ordinal === 2, mode, validUntil)
+        : undefined;
       if (mode !== 'restart-read') {
-        const saved = await request(orderPath, automation, [mode === 'seed' && ordinal > 1 ? 201 : 200], command);
+        const saved = quoted?.converted ?? await request<Order>(
+          orderPath, automation, [mode === 'seed' && ordinal > 1 ? 201 : 200], command,
+        );
         expect(saved).toMatchObject({ id: command.id, revision: 1, status: 'draft' });
         const confirmed = await request(`${orderDetail}/confirmation`, automation, [200], confirmation);
         expect(confirmed).toEqual({
-          ...(saved as object), revision: 2, status: 'confirmed',
+          ...saved, revision: 2, status: 'confirmed',
           confirmed_at: expect.any(String), confirmation_event_id: expect.any(String),
         });
       }
@@ -169,6 +186,15 @@ export async function runHistory({ orders, bomsPerCompany, sources, endpoints, r
         customer: { id: customer.id, code: customer.code, name: customer.name, profile: { currency: 'EUR' } },
         line: { sku: command.sku, product_revision: revision, pieces: command.pieces, unit: 'EA', unit_price: '1290.00' },
       });
+      const quote = quoted?.quote;
+      if (quote) {
+        expect(order).toMatchObject({
+          ...quote.offer, line: { ...quote.offer.line, id: order.line.id },
+          source_quotation: quotationReference(quote),
+        });
+        expect(order.line.id).not.toBe(quote.offer.line.id);
+        observed.quotations.push(quote);
+      }
       observed.orders.push(order);
       const number = numbered
         ? await readOrderNumber(request, endpoints.sales, automation, order, ordinal === 1 ? neighbor : undefined)
@@ -182,7 +208,8 @@ export async function runHistory({ orders, bomsPerCompany, sources, endpoints, r
       // Manual drafts have no foreign key to Sales or Manufacturing. Preserve the
       // actual references in the description and leave quote terms unresolved.
       const line = {
-        description: `${material.sku} for Sales ${number ?? order.id} line ${order.line.id} (${order.line.sku}/${revision})`,
+        description: `${material.sku} for Sales ${number ?? order.id} line ${order.line.id} (${order.line.sku}/${revision})`
+          + (quote ? ` from ${quote.quotation_number}` : ''),
         quantity: material.pieces, unit: material.unit, supplier_id: supplier.id,
         source: null, price: null,
       };
@@ -213,17 +240,26 @@ export async function runHistory({ orders, bomsPerCompany, sources, endpoints, r
       }
     }
 
-    await verifySalesList(observed.orders);
+    await verifySalesList(orderPath, observed.orders);
     expect(new Set(observed.orders.map(order => order.line.id)).size).toBe(orders);
     expect(new Set(observed.orders.map(order => order.confirmation_event_id)).size).toBe(orders);
     expect(new Set(observed.drafts.map(draft => draft.draft_id)).size).toBe(orders);
     expect(new Set(observed.numbers).size).toBe(numbered ? orders : 0);
+    expect(observed.quotations).toHaveLength(quotations);
+    expect(new Set(observed.quotations.map(quote => quote.quotation_number)).size).toBe(quotations);
     expect(requested).toBe(2 * ordered);
     expect(drafted).toBe(requested);
+    if (quotations) {
+      await verifySalesList(`${endpoints.sales}/v1/sales/quotations`, observed.quotations);
+      const directory = `${endpoints.procurement}/v1/procurement/purchase-orders`;
+      expect(await request(directory, automation, [200])).toEqual({ items: [], next_cursor: null });
+      await request(directory, automation, [403], undefined, { wrongTenant: true });
+    }
     console.log(`NovaMotion linked history ${mode}: ${JSON.stringify({
       companies: sources.map(company => ({ company: company.prefix, boms: company.outputs.length })),
       boms: observed.boms.length, confirmedOrders: observed.orders.length, salesLines: observed.orders.length,
       numberedOrders: observed.numbers.length,
+      convertedQuotations: observed.quotations.length,
       manualPurchaseDrafts: observed.drafts.length, orderedFinishedEA: ordered,
       requestedComponentEA: requested, draftedComponentEA: drafted,
       issuedPurchases: 0, productionOrders: 0, stockMovements: 0,
@@ -242,5 +278,14 @@ export async function runHistory({ orders, bomsPerCompany, sources, endpoints, r
     console.log(`NovaMotion linked history owner restart: ${(performance.now() - started) / 1000}s`);
     expect(await phase('restart-read')).toEqual(seeded);
   });
-  return seeded.orders;
+  if (quotations) {
+    const sample = seeded.quotations[0];
+    console.log(`NovaMotion quotation sample in ${automation.prefix}: `
+      + `${sample.quotation_number} → ${seeded.numbers[1]} → manual draft ${seeded.drafts[1].draft_id}`);
+  }
+  return {
+    orders: seeded.orders,
+    // Ordinal 1 remains the existing directly confirmed reference order.
+    quotationOrder: quotations ? { order: seeded.orders[1], number: seeded.numbers[1] } : null,
+  };
 }

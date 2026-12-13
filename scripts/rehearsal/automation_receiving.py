@@ -12,7 +12,10 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 from automation_oidc import CLIENT, EXECUTION_ACTORS, ISSUER
-from material_allocation import disposable_environment, install_browser, require_unused_project
+from material_allocation import (
+    SOURCE_WORKSPACE_BACKEND, SOURCE_WORKSPACE_UI, disposable_environment, install_browser,
+    require_unused_project,
+)
 from qualified_identity import (
     checkout_identity_source, select_qualified_identity, write_qualified_identity_override,
 )
@@ -80,8 +83,8 @@ def environments(work, backend):
     return legacy, automation
 
 
-def prepare_workspace(work, env):
-    ui = checkout(work, "erp4us-ui", WORKSPACE_UI)
+def prepare_workspace(work, env, numbered_purchase):
+    ui = checkout(work, "erp4us-ui", SOURCE_WORKSPACE_UI if numbered_purchase else WORKSPACE_UI)
     for spec in ("automation-receipt-status", "automation-saved-dispatch"):
         shutil.copyfile(HERE / f"{spec}.ts", ui / f"tests/platform-{spec}.spec.ts")
     (ui / "public/demo-oidc.json").write_text(json.dumps({
@@ -93,7 +96,7 @@ def prepare_workspace(work, env):
     return ui
 
 
-def rehearse(work, backend, check_config, warehouse_history):
+def rehearse(work, backend, check_config, warehouse_history, numbered_purchase):
     legacy, automation = environments(work, backend)
     identity = backend / ".erp4us-preview"
     dispatch_identity = work / "dispatch-identity"
@@ -146,7 +149,9 @@ def rehearse(work, backend, check_config, warehouse_history):
     for env in (oidc, dispatch):
         env["COMPOSE_FILE"] += f":{override}"
         run(env, *COMPOSE, "config", "--quiet")
-    ui = prepare_workspace(work, oidc)
+    if numbered_purchase:
+        oidc["ERP4US_AUTOMATION_NUMBERED_PURCHASE"] = "1"
+    ui = prepare_workspace(work, oidc, numbered_purchase)
 
     try:
         run(automation, *COMPOSE, "build", *LEGACY_APIS, "procurement", "delivery-init", timeout=1800)
@@ -220,12 +225,19 @@ def main():
                       help="run the live rehearsal with the qualified Keycloak digest")
     parser.add_argument("--warehouse-history", action="store_true",
                         help="exercise warehouse adoption, journal and transfers after scoped execution")
+    parser.add_argument("--numbered-purchase", action="store_true",
+                        help="also read the numbered issued order and receipt evidence on the source candidates")
     args = parser.parse_args()
+    if args.numbered_purchase and not args.warehouse_history:
+        parser.error("--numbered-purchase requires --warehouse-history")
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     with TemporaryDirectory(prefix="erp4us-automation-receiving-") as directory:
         work = Path(directory)
         revision = WAREHOUSE_BACKEND if args.warehouse_history else BACKEND
-        rehearse(work, checkout(work, "erp4us", revision), args.check_config, args.warehouse_history)
+        if args.numbered_purchase:
+            revision = SOURCE_WORKSPACE_BACKEND
+        rehearse(work, checkout(work, "erp4us", revision), args.check_config,
+                 args.warehouse_history, args.numbered_purchase)
 
 
 if __name__ == "__main__":
