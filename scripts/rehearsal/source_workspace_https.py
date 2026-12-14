@@ -369,7 +369,9 @@ class SourceWorkspaceHttps:
                 source_model_routing.browser(*browser_args, "@edit")
 
             if self.documents:
-                run("restart", "mongo", "document-objects", "documents", "procurement")
+                run("restart", "mongo", "document-objects")
+                run("up", "--no-build", "--wait", "--wait-timeout", "90", "mongo")
+                run("restart", "documents", "procurement")
                 source_documents.wait_ready(compose, env, backend)
                 wait_https(identity, WORKSPACE_ORIGIN + "/v1/procurement/purchase-orders", status=401)
             if self.model_routing:
