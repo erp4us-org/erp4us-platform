@@ -25,7 +25,7 @@ import workspace_shortage
 
 OWNERS = ("master-data", "manufacturing", "procurement", "sales", "inventory")
 PARTIAL_BACKEND = "23f001dcd93d58f73486540f0842e2a88fd8648f"
-PARTIAL_UI = "677067b06da2b7984c6ad3e9a887f6c45e81a316"
+PARTIAL_UI = "c3c9b4a754ef67aee4f32b7b3a49f4ce2d3928e6"
 PARTIAL_WAREHOUSES = ("PF-SHIPPING", "PF-SOURCE", "PF-SECOND")
 PARTIAL_READ = ("sales.order.read", "inventory.reservation.read", "inventory.warehouse-stock.journal.read")
 
@@ -48,7 +48,8 @@ class SourceWorkspaceHttps:
         pins = source_documents if documents else source_model_routing
         self.backend_revision = source_documents.JOINED_BACKEND if documents and model_routing else pins.BACKEND
         self.ui_revision = pins.UI
-        if partial_fulfillment or shortage_inbox:
+        self.combined_sales_directory = partial_fulfillment or shortage_inbox
+        if self.combined_sales_directory:
             self.backend_revision = PARTIAL_BACKEND
             self.ui_revision = PARTIAL_UI
         self.store_overlays = tuple(module.STORE_OVERLAY for module in self.capabilities)

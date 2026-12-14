@@ -48,6 +48,7 @@ type Run = {
   reference: { prefix: string; manufacturing: string; sales: string } | null;
   history: [orders: number, bomsPerCompany: number] | null;
   workspaceArtifacts?: string | null;
+  combinedSalesDirectory?: boolean;
   located?: LocatedConfig | null;
   quotations?: number;
 };
@@ -967,6 +968,7 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
         legacyOrganization: run.located.legacyOrganization,
         motors: initial[0].motors, rich: run.development === 'rich',
         partners: initial[0].directory, artifacts: run.workspaceArtifacts, quotationOrder,
+        combinedSalesDirectory: run.combinedSalesDirectory ?? false,
       });
     } finally {
       await context.close();
