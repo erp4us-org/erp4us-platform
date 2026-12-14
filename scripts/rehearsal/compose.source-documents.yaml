@@ -8,6 +8,8 @@ services:
     ports: !reset []
   procurement:
     ports: !reset []
+    environment:
+      ERP4US_PROCUREMENT_DOCUMENTS_AUTHORITY: documents:8100
   sales:
     ports: !reset []
   inventory:

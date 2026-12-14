@@ -97,7 +97,7 @@ class SourceWorkspaceHttps:
             (documents, source_documents), (model_routing, source_model_routing),
         ) if enabled)
         pins = source_documents if documents else source_model_routing
-        self.backend_revision = source_documents.JOINED_BACKEND if documents and model_routing else pins.BACKEND
+        self.backend_revision = pins.BACKEND
         self.ui_revision = pins.UI
         self.combined_sales_directory = partial_fulfillment or shortage_inbox or managed_kanban
         if self.combined_sales_directory:
@@ -107,8 +107,9 @@ class SourceWorkspaceHttps:
             self.ui_revision = KANBAN_UI
         self.full_joined = partial_fulfillment and shortage_inbox and managed_kanban
         if self.full_joined:
-            self.backend_revision = JOINED_BACKEND
             self.ui_revision = JOINED_UI
+        if documents:
+            self.backend_revision = source_documents.BACKEND
         self.store_overlays = tuple(module.STORE_OVERLAY for module in self.capabilities)
         if shortage_inbox:
             self.store_overlays += (workspace_shortage.STORE_OVERLAY,)
@@ -186,7 +187,7 @@ class SourceWorkspaceHttps:
         }
         if self.documents:
             env.update(source_documents.prepare(
-                work, backend, ui, scope, backend_revision=self.backend_revision, ui_revision=self.ui_revision,
+                work, ui, scope, ui_revision=self.ui_revision,
             ))
         if self.model_routing:
             env.update(source_model_routing.prepare(

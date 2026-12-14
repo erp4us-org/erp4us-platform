@@ -1,4 +1,4 @@
-"""Private Article Documents phase for the quick NovaMotion source Workspace."""
+"""Private Documents phase for the quick NovaMotion source Workspace."""
 
 import secrets
 import shutil
@@ -10,8 +10,7 @@ from novamotion_v2 import HERE
 from workspace_model_fixture import write_json
 
 
-BACKEND = "167fd072d1d9a66a45126f02c9aa65ccb6281b2d"
-JOINED_BACKEND = "ad59fc40809bc57d6115631c7697542213710997"
+BACKEND = "284061c5342b078d7cccb7bc47519f52f8af9bb0"
 UI = "bb333663d0e280d786908181f21d963aaac91754"
 STORE_OVERLAY = HERE / "compose.source-documents-store.yaml"
 BUCKET = "article-documents"
@@ -20,30 +19,38 @@ GRANTS = {
                    "documents.upload"],
     "auditor": ["documents.document.read", "documents.version.read"],
 }
+ENTITY_OWNERS = {
+    "article": ("master-data", 8080, "/v1/articles/{id}"),
+    "partner": ("master-data", 8080, "/v1/partners/{id}"),
+    "sales-quotation": ("sales", 8092, "/v1/sales/quotations/{id}"),
+    "sales-order": ("sales", 8092, "/v1/sales/orders/{id}"),
+    "supplier-quotation": ("procurement", 8094, "/v1/procurement/supplier-quote-drafts/{id}/policy-versioned"),
+    "configured-supplier-quotation": (
+        "procurement", 8094, "/v1/procurement/supplier-quote-drafts/{id}/configured-units",
+    ),
+    "purchase-order": ("procurement", 8094, "/v1/procurement/purchase-orders/{id}"),
+    "stock-run-completion": ("manufacturing", 8090, "/v1/manufacturing/stock-runs/{id}/completion"),
+}
 
 
-def prepare(work, backend, ui, scope, *, backend_revision, ui_revision):
+def prepare(work, ui, scope, *, ui_revision):
     from fixture_s3 import CONFIG, IMAGE, REGION
     from identity_fixture import OTHER_TENANT
 
-    # Only the older standalone Documents pin needs the disposable build-context fix.
-    if backend_revision == BACKEND:
-        with (backend / ".dockerignore").open("a", encoding="utf-8") as output:
-            output.write("\n!services/documents/\n!services/documents/Cargo.toml\n"
-                         "!services/documents/src/\n!services/documents/src/**\n")
     write_json(work / "documents-scope.json", scope | {"otherTenant": OTHER_TENANT})
     write_json(work / "entity-owners.json", {
-        "article": {
-            "host": "master-data", "port": 8080, "path": "/v1/articles/{id}",
-            "attach_path": "/v1/articles/{id}/document-attach-check",
-        },
+        kind: {
+            "host": host, "port": port, "path": path,
+            "attach_path": path.removesuffix("/policy-versioned") + "/document-attach-check",
+        }
+        for kind, (host, port, path) in ENTITY_OWNERS.items()
     })
     garage = work / "garage.toml"
     garage.write_text(CONFIG.format(rpc=secrets.token_hex(32), region=REGION))
     garage.chmod(0o444)  # Only the disposable Garage service mounts this file.
     return {
         "DOCUMENTS_WORK": str(work), "DOCUMENTS_UI_SOURCE": str(ui),
-        "DOCUMENTS_BACKEND_REVISION": backend_revision, "DOCUMENTS_UI_REVISION": ui_revision,
+        "DOCUMENTS_BACKEND_REVISION": BACKEND, "DOCUMENTS_UI_REVISION": ui_revision,
         "DOCUMENTS_INIT_SCRIPT": str(HERE / "init-source-documents-db.sh"),
         "DOCUMENTS_HTTPS_CONFIG": str(HERE / "source-documents-nginx.conf"),
         "DOCUMENTS_ROUTES_CONFIG": str(HERE / "source-documents-routes-nginx.conf"),
