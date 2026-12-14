@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     fs::{self, File, OpenOptions, TryLockError},
     io::{self, Read, Seek, Write},
     net::{Ipv4Addr, SocketAddr, TcpStream},
@@ -15,7 +16,10 @@ use uuid::Uuid;
 
 use crate::{
     config::{DeploymentConfig, Profile, private},
-    release::{InstallPlan, pinned_reference},
+    release::{
+        Architecture, ComponentIdentity, InstallPlan, Migration, PlannedChange, VerifiedManifest,
+        lower_hex, pinned_reference,
+    },
 };
 
 pub mod alpha;
@@ -130,6 +134,43 @@ struct InstallRecord {
     port: u16,
     master_data: String,
     mongo: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    provenance: Option<RecordedProvenance>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct RecordedProvenance {
+    components: BTreeMap<String, ComponentIdentity>,
+    data_contracts_sha256: String,
+}
+
+impl InstallRecord {
+    fn from_plan(plan: &InstallPlan, port: u16) -> Self {
+        Self {
+            platform_version: plan.platform_version.clone(),
+            manifest_sha256: plan.manifest_sha256.clone(),
+            port,
+            master_data: plan.master_data.clone(),
+            mongo: plan.mongo.clone(),
+            provenance: Some(RecordedProvenance {
+                components: plan.components.clone(),
+                data_contracts_sha256: plan.data_contracts_sha256.clone(),
+            }),
+        }
+    }
+
+    fn same_release(&self, other: &Self) -> bool {
+        self.platform_version == other.platform_version
+            && self.manifest_sha256 == other.manifest_sha256
+            && self.port == other.port
+            && self.master_data == other.master_data
+            && self.mongo == other.mongo
+            && match (&self.provenance, &other.provenance) {
+                (Some(left), Some(right)) => left == right,
+                _ => true,
+            }
+    }
 }
 
 #[derive(Serialize)]
@@ -178,6 +219,55 @@ pub fn status(root: &Path) -> Result<InstallStatus, InstallError> {
 pub struct InstalledReleaseIdentity {
     pub platform_version: semver::Version,
     pub manifest_sha256: String,
+    pub components: Option<BTreeMap<String, ComponentIdentity>>,
+    #[serde(skip)]
+    data_contracts_sha256: Option<String>,
+    #[serde(skip)]
+    mongo: String,
+}
+
+impl InstalledReleaseIdentity {
+    pub fn compatible_candidate(
+        &self,
+        target: &VerifiedManifest,
+        plan: &InstallPlan,
+        client_version: &semver::Version,
+        architecture: Architecture,
+    ) -> bool {
+        if self.manifest_sha256 == plan.manifest_sha256 {
+            return true;
+        }
+        development_update_supported(
+            &self.mongo,
+            self.data_contracts_sha256.as_deref() == Some(plan.data_contracts_sha256.as_str()),
+            plan,
+            target
+                .plan_update(
+                    plan.channel,
+                    client_version,
+                    &self.platform_version,
+                    architecture,
+                )
+                .ok()
+                .map(|plan| plan.change),
+        )
+    }
+}
+
+fn development_update_supported(
+    source_mongo: &str,
+    same_data_contracts: bool,
+    target: &InstallPlan,
+    change: Option<PlannedChange>,
+) -> bool {
+    source_mongo == target.mongo
+        && same_data_contracts
+        && matches!(
+            change,
+            Some(PlannedChange::Upgrade {
+                migration: Migration::None
+            })
+        )
 }
 
 /// Read committed development metadata without probing services or opening
@@ -197,9 +287,18 @@ pub fn installed_release_identity(
     ensure_operable(&root)?;
     let record = installed_record(&root)?;
     ensure_operable(&root)?;
+    let (components, data_contracts_sha256) = record.provenance.map_or((None, None), |evidence| {
+        (
+            Some(evidence.components),
+            Some(evidence.data_contracts_sha256),
+        )
+    });
     Ok(InstalledReleaseIdentity {
         platform_version: record.platform_version,
         manifest_sha256: record.manifest_sha256,
+        components,
+        data_contracts_sha256,
+        mongo: record.mongo,
     })
 }
 
@@ -218,13 +317,7 @@ pub fn install(
     }
     let root = DeploymentConfig::normalize_root(root).map_err(|_| InstallError::UnsafeInput)?;
     let project = format!("erp4us-{}", config.deployment_id().simple());
-    let intent = InstallRecord {
-        platform_version: plan.platform_version.clone(),
-        manifest_sha256: plan.manifest_sha256.clone(),
-        port,
-        master_data: plan.master_data.clone(),
-        mongo: plan.mongo.clone(),
-    };
+    let intent = InstallRecord::from_plan(plan, port);
     ensure_operable(&root)?;
     check_intent(&root, &intent)?;
     for name in ["identity-policy.json", "issuer-jwks.json"] {
@@ -242,7 +335,7 @@ pub fn install(
     ensure_operable(&root)?;
     check_intent(&root, &intent)?;
     let record = serde_json::to_vec(&intent).map_err(|_| InstallError::UnsafeInput)?;
-    if read_record(&root.join("installed.release"))?.is_none() {
+    if read_record(&root.join("install.intent"))?.is_none() {
         put_fixed(&root, "install.intent", &record)?;
     }
     put_fixed(&root, "erpctl.compose.yaml", COMPOSE)?;
@@ -288,7 +381,9 @@ pub fn install(
         Duration::from_secs(105),
     )?;
     wait_ready(port)?;
-    put_fixed(&root, "installed.release", &record)?;
+    // An authenticated retry can populate provenance for a legacy record.
+    // The operation lock and check_intent still bind it to the same release.
+    update::persist_state(&root, "installed.release", &intent)?;
     Ok(InstallResult {
         action: "installed",
         project,
@@ -347,7 +442,7 @@ fn installed_record(root: &Path) -> Result<InstallRecord, InstallError> {
 }
 
 fn matches_bootstrap(intent: &InstallRecord, record: &InstallRecord) -> bool {
-    intent == record
+    intent.same_release(record)
         || (record
             .platform_version
             .cmp_precedence(&intent.platform_version)
@@ -491,11 +586,22 @@ fn read_record(path: &Path) -> Result<Option<InstallRecord>, InstallError> {
             if record.port == 0
                 || !pinned_reference(&record.master_data)
                 || !pinned_reference(&record.mongo)
-                || record.manifest_sha256.len() != 64
-                || !record
-                    .manifest_sha256
-                    .bytes()
-                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+                || !lower_hex(&record.manifest_sha256, 64)
+                || record.provenance.as_ref().is_some_and(|evidence| {
+                    !lower_hex(&evidence.data_contracts_sha256, 64)
+                        || evidence.components.len() != 2
+                        || [
+                            ("master-data", &record.master_data),
+                            ("mongo", &record.mongo),
+                        ]
+                        .iter()
+                        .any(|(service, image)| {
+                            !evidence
+                                .components
+                                .get(*service)
+                                .is_some_and(|component| component.matches_record(image))
+                        })
+                })
             {
                 return Err(InstallError::UnsafeInput);
             }
@@ -509,7 +615,7 @@ fn check_intent(root: &Path, expected: &InstallRecord) -> Result<(), InstallErro
         Some(_) => Some(installed_record(root)?),
         None => read_record(&root.join("install.intent"))?,
     };
-    if current.is_some_and(|current| current != *expected) {
+    if current.is_some_and(|current| !current.same_release(expected)) {
         return Err(InstallError::ReleaseConflict);
     }
     Ok(())

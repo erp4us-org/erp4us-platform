@@ -13,7 +13,7 @@ import shutil
 import signal
 import socket
 import subprocess
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
 from threading import Thread
 import time
 
@@ -270,6 +270,8 @@ def rehearse(work, ssh_directory, env):
     require_empty(inventory)
     ssh_commands = prepare_ssh(ssh_directory, env)
     verify_ssh_fixture(work, env, ssh_commands)
+    # Check browser tooling while the disposable host is still empty.
+    prepare_browser(work, ui, env, docker_root)
     try:
         with measure_phase("qualified-identity-pull", work, docker_root):
             launcher, identity_id = stage_qualified_launcher(work, backend, env, inventory)
@@ -289,14 +291,45 @@ def rehearse(work, ssh_directory, env):
                   dict(env, ERP4US_IDENTITY_DIR="./.erp4us-preview"), 180)
 
 
-def smoke_ui(work, backend, ui, env, docker_root, inventory, ssh_commands):
+def install_chromium_dependencies(playwright, ui, env):
+    deadline = time.monotonic() + 600
+    for attempt in (1, 2):
+        remaining = deadline - time.monotonic()
+        require(remaining > 0, "Chromium system dependency setup exhausted its time budget")
+        # APT output can include URLs. Inspect the terminal lines privately and
+        # report only fixed labels, like the launcher diagnostics.
+        with TemporaryFile() as output:
+            try:
+                result = subprocess.run(
+                    [playwright, "install-deps", "chromium"], cwd=ui, env=dict(env, LC_ALL="C"),
+                    stdout=output, stderr=subprocess.STDOUT, timeout=remaining,
+                )
+            except subprocess.TimeoutExpired:
+                raise RuntimeError("Chromium system dependency setup timed out") from None
+            if result.returncode == 0:
+                return
+            end = output.seek(0, os.SEEK_END)
+            output.seek(max(0, end - 32 * 1024))
+            tail = output.read(32 * 1024)
+        fetch_failed = b"E: Failed to fetch " in tail or b"W: Failed to fetch " in tail
+        outcome = "APT fetch error" if fetch_failed else "no recognized APT fetch error"
+        message = f"Chromium system dependency setup failed (exit {result.returncode}; {outcome})"
+        if attempt == 2 or result.returncode < 0 or not fetch_failed:
+            raise RuntimeError(message)
+        print(f"{message}; retrying once within the same time budget", flush=True)
+
+
+def prepare_browser(work, ui, env, docker_root):
     with measure_phase("ui-npm-ci", work, docker_root):
         quiet(["npm", "ci"], ui, env, 300)
-    shutil.copyfile(backend / "ui/public/demo-oidc.json", ui / "public/demo-oidc.json")
     playwright = str(ui / "node_modules/.bin/playwright")
-    # Give APT its own budget so it cannot consume the browser download timeout.
-    quiet([playwright, "install-deps", "chromium"], ui, env, 600)
+    with measure_phase("ui-chromium-system-deps", work, docker_root):
+        install_chromium_dependencies(playwright, ui, env)
     quiet([playwright, "install", "chromium"], ui, env, 300)
+
+
+def smoke_ui(work, backend, ui, env, docker_root, inventory, ssh_commands):
+    shutil.copyfile(backend / "ui/public/demo-oidc.json", ui / "public/demo-oidc.json")
     started = time.monotonic()
     with process(["npm", "start", "--", "--host", "127.0.0.1", "--live-reload=false", "--hmr=false"],
                  ui, env) as angular:

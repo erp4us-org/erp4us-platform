@@ -316,7 +316,7 @@ Use the job log and step summary for these separate observations:
 | Phase | Recorded evidence |
 | --- | --- |
 | Source and preflight | Exact Platform PR head checked out by `operator-entry`, Backend, UI and SDK revisions, lock hashes, OS/architecture, tools and available memory, disk and CPUs. |
-| Cold launcher and UI preparation | Source fetch time, launcher build-and-seed time, locked `npm ci` time and separate UI startup/readiness time. Build/seed and npm phases record before/after and two-second sampled minimum available host memory and free disk, plus interval-average host CPU busy percentage. |
+| Browser preparation and cold launcher | Locked `npm ci` and Chromium setup run before the cold build. APT fetch errors get one retry within the original time budget; only fixed diagnostic labels are logged. Build/seed, npm and Chromium system dependency phases record before/after and two-second sampled minimum host memory and free disk, plus interval-average host CPU busy percentage. Source fetch and UI startup/readiness are timed separately. |
 | Ready, idle stack | One CPU/memory sample per running container, Angular process-group RSS (shared pages may be counted more than once), and host headroom before browser traffic. |
 | SSH browser journey | `ssh-entry` records the fixed forwards and login-form check. `ssh-sales-and-sign-out`, `ssh-auditor-and-sign-out` and `ssh-platform-monitor-and-sign-out` record elapsed time, interval-average host CPU busy and before/after and two-second sampled minimum headroom. The corresponding `-passed` markers require exactly one passing test in each lane. Playwright captures are disabled and its private result is reduced to test counts before reporting. |
 

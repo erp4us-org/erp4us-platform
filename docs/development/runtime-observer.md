@@ -234,6 +234,60 @@ execution is part of the observer.
 }
 ```
 
+### Opt-in v3: component build provenance
+
+For [Platform #245](https://github.com/erp4us-org/erp4us-platform/issues/245),
+add `--component-provenance` to the configured observer to select `version: 3`
+(`observation-v3.json` in directory mode). This is the operator/consumer
+handoff for component identity. It leaves the v2 file and wire shape
+unchanged. Use a separate directory if you need both versions. Existing
+Diagnostics v2 readers should continue consuming `observation-v2.json` until
+the Backend owner adopts v3. Match entries by configured service name (the
+owner catalog `id`) and replica number, checking project and freshness as in v2.
+
+```sh
+python3 scripts/observe-preview-runtime.py --project "$COMPOSE_PROJECT_NAME" \
+  --service master-data --service mongo --erpctl-root "$ERP4US_DEPLOYMENT_ROOT" \
+  --component-provenance --snapshot
+```
+
+In v3, `versions.installed` and a verified `versions.candidate` can include a
+`components` map. These are signed/recorded release claims, with each role's
+exact `version`, `image` digest reference and optional `build` containing
+`manifest_digest`, `config_digest`, `source_revision` and `built_at`.
+`components: null` denotes an old record or reader without component
+evidence; `build: null` means no per-platform build was supplied. The
+[manifest schema](../specifications/platform-release-manifest.md#schema-3-development-component-build-identity)
+does not reuse the product Git SHA or release timestamp as build evidence.
+Existing installations can acquire component records on a successful
+install retry using the same signed manifest or on a verified update.
+Use erpctl 0.2.0 or later for lifecycle operations on these updated records:
+the 0.1.0 strict reader does not recognize the provenance field.
+
+Verified candidates also expose `compatibility: "compatible" | "unknown"`.
+`compatible` means the same signed release, or a supported development
+upgrade from the committed baseline with a declared direct, migration-free
+path, retained Mongo image, and equal database/schema, protocol and dataset
+contracts. It is not approval to apply or proof that the runtime is healthy
+or the image reachable. `relation: "newer"` alone is a version comparison;
+a failed/absent verification or missing baseline evidence does not establish
+availability. Alpha bundle records and source-only projects are not legacy
+`erpctl install` records and this adapter supplies no installed provenance for
+them. The signed alpha component planner retains its own compatibility checks.
+
+In a v3 replica, `image_config_digest` remains the immutable local config
+identity. `image_manifest_digest` is the observed platform manifest descriptor
+when Engine exposes it, or `null`. On stores without a descriptor, it can also
+be established when the configured pin and signed platform manifest match and
+the daemon associates that manifest with the observed config. In particular,
+neither an OCI index pin nor a matching tag alone can establish the selected
+manifest. Only when **both** digests match the signed installed component does
+`component_build` have `state: "verified"` with `version`, `source_revision`
+and `built_at` (which can be null). Otherwise it has `state: "unknown"`.
+Stopped/replaced replicas and stale observations retain the same runtime and
+freshness semantics as v2. Labels and SDK/REST/NATS metadata are not guessed
+from an image name; those service details remain with their SDK/Backend owners.
+
 ## Focused proof
 
 ```sh
