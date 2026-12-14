@@ -12,14 +12,14 @@ use thiserror::Error;
 
 use super::{
     InstallError, InstallRecord, LOCAL_HOST, OPERATION_LOCK, Project, check_bootstrap_files,
-    ensure_no_restore, ensure_operable, installed_record, local_docker, lock_operations, put_fixed,
-    read_private, ready, run_command, wait_ready,
+    development_update_supported, ensure_no_restore, ensure_operable, installed_record,
+    local_docker, lock_operations, put_fixed, read_private, ready, run_command, wait_ready,
 };
 use crate::{
     config::{DeploymentConfig, Profile},
     release::{
-        Architecture, Channel, ComponentPlan, ComponentSelection, InstallPlan, Migration,
-        PlannedChange, ReleaseError, UpdatePlan, VerifiedManifest,
+        Architecture, Channel, ComponentPlan, ComponentSelection, InstallPlan, PlannedChange,
+        ReleaseError, UpdatePlan, VerifiedManifest,
     },
 };
 
@@ -398,15 +398,9 @@ pub fn apply(
         &current.platform_version,
         architecture,
     )?;
-    let next = InstallRecord {
-        platform_version: candidate.platform_version.clone(),
-        manifest_sha256: candidate.manifest_sha256.clone(),
-        port: current.port,
-        master_data: candidate.master_data.clone(),
-        mongo: candidate.mongo.clone(),
-    };
+    let next = InstallRecord::from_plan(&candidate, current.port);
     if matches!(target_plan.change, PlannedChange::SameVersion) {
-        return if next == current {
+        return if next.same_release(&current) {
             Ok(ApplyResult {
                 action: "already_installed",
                 platform_version: current.platform_version,
@@ -422,15 +416,12 @@ pub fn apply(
     {
         return Err(DownloadError::WrongSource);
     }
-    if next.mongo != current.mongo
-        || !source.same_data_contracts(target)
-        || !matches!(
-            target_plan.change,
-            PlannedChange::Upgrade {
-                migration: Migration::None
-            }
-        )
-    {
+    if !development_update_supported(
+        &current.mongo,
+        source.same_data_contracts(target),
+        &candidate,
+        Some(target_plan.change),
+    ) {
         return Err(DownloadError::IncompatibleChange);
     }
     check_bootstrap_files(&root)?;

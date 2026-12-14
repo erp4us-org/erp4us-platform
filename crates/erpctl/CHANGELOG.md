@@ -1,0 +1,24 @@
+# erpctl changes
+
+`erpctl` uses its own pre-1.0 SemVer, independent of the product release,
+manifest schema, REST/NATS contracts, source commit and image digests. The CLI
+reports the Cargo package version. At the end of a coherent functional change,
+update `Cargo.toml`, `Cargo.lock` and these notes together: patch for fixes,
+minor for features or an explicitly documented pre-1.0 incompatible change.
+Documentation-only changes do not require a bump. Existing compatibility and
+release approvals still apply; a version bump does not create a tag or publish
+an artifact. See the [component versioning decision][policy].
+
+## 0.2.0
+
+- Extend the read-only runtime identity report with component provenance and
+  explicit candidate compatibility.
+
+## 0.1.0 — existing baseline
+
+- The existing CLI verifies signed release manifests and bundles, operates the
+  development Compose lifecycle, backs up and restores Master Data, and plans
+  rehearsed updates. It also exposes recorded release identity for the local
+  runtime observer. This is the previously declared package version.
+
+[policy]: https://github.com/erp4us-org/erp4us/issues/617

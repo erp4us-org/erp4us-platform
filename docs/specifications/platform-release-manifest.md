@@ -151,6 +151,27 @@ override cannot produce a curated Compose snapshot. This declaration is not
 an `upgrade_paths` entry. See the [planning command](../development/erpctl.md#plan-a-selective-development-component-override)
 for the JSON contract and stale-plan checks.
 
+## Schema 3: development component build identity
+
+Schema 3 retains the schema 1 development install model and signature/trust
+policy. Each image can additionally supply `builds`, keyed by declared Linux
+architecture (`amd64`, `arm64`). Omit the object when no producer evidence is
+available. Each supplied entry contains:
+
+| Field | Verified release statement binds |
+|---|---|
+| `manifest_digest` | `sha256:` digest of the selected platform's **image manifest**. The existing top-level image `digest` can instead refer to an OCI index. |
+| `config_digest` | `sha256:` digest of the selected image's **configuration**, as reported locally by Docker for the container's image. |
+| `source_revision` | Exact 40-character lowercase Git SHA from that component's build provenance. The release's top-level `git_commit` is not a fallback. |
+| `built_at` | Optional UTC RFC 3339 build timestamp (at most 35 characters) when supplied by the producer. Omit or set to `null` otherwise; release creation, image retrieval and container startup times have different meanings. |
+
+Use the image's existing `service_version` for its exact published component
+version. The release signer must verify the version, platform manifest/config
+pair and component source against the exact artifact and owner evidence before
+signing. `erpctl` authenticates the binding through the existing signature
+policy; it does not retrieve attestations or resolve image tags. Schemas 1 and
+2 are unchanged. This format does not authorize or change a publisher.
+
 ## Rehearse signing offline
 
 Run `python3 tests/integration/erpctl_signing.py --erpctl target/debug/erpctl` with OpenSSL 3 available. The rehearsal generates temporary Ed25519 keys, calls `scripts/sign-release-manifest.py` on a synthetic fixture, and verifies the detached signature with the real CLI. It also checks that a mismatched pin or channel leaves no output, an existing signature is preserved, and modified manifest bytes are rejected. The rehearsal separately exercises `release verify` with an OpenSSL-signed statement and an independently pinned test policy.

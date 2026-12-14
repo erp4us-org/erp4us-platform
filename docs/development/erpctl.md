@@ -1,5 +1,8 @@
 # erpctl operator CLI
 
+See the [erpctl changelog](../../crates/erpctl/CHANGELOG.md) for the CLI's
+independent package version and change notes.
+
 The current build can initialize and inspect local deployment metadata, [validate release manifests](../specifications/platform-release-manifest.md), and install, back up and apply compatible signed upgrades to the loopback-only Master Data development stack. It does not install the complete business platform or reset data.
 
 For the restricted demonstrator's authenticated manufacturing restart, see

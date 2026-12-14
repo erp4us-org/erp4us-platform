@@ -1,4 +1,7 @@
-use std::{collections::BTreeSet, io::Read};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::Read,
+};
 
 use ed25519_dalek::{Signature, VerifyingKey};
 use semver::Version;
@@ -131,6 +134,82 @@ struct Image {
     service_version: Version,
     repository: String,
     digest: String,
+    #[serde(
+        default,
+        deserialize_with = "present_builds",
+        skip_serializing_if = "Option::is_none"
+    )]
+    builds: Option<ImageBuilds>,
+}
+
+fn present_builds<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<ImageBuilds>, D::Error> {
+    ImageBuilds::deserialize(deserializer).map(Some)
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ImageBuilds {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    amd64: Option<ImageBuild>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    arm64: Option<ImageBuild>,
+}
+
+impl ImageBuilds {
+    fn get(&self, architecture: Architecture) -> Option<&ImageBuild> {
+        match architecture {
+            Architecture::Amd64 => self.amd64.as_ref(),
+            Architecture::Arm64 => self.arm64.as_ref(),
+        }
+    }
+
+    fn valid(&self, architectures: &[Architecture]) -> bool {
+        (self.amd64.is_some() || self.arm64.is_some())
+            && [Architecture::Amd64, Architecture::Arm64]
+                .into_iter()
+                .all(|architecture| {
+                    self.get(architecture)
+                        .is_none_or(|build| architectures.contains(&architecture) && build.valid())
+                })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ImageBuild {
+    manifest_digest: String,
+    config_digest: String,
+    source_revision: String,
+    built_at: Option<String>,
+}
+
+impl ImageBuild {
+    fn valid(&self) -> bool {
+        [&self.manifest_digest, &self.config_digest]
+            .into_iter()
+            .all(|digest| image_digest(digest))
+            && lower_hex(&self.source_revision, 40)
+            && self
+                .built_at
+                .as_deref()
+                .is_none_or(|value| value.len() <= 35 && utc_timestamp(value))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ComponentIdentity {
+    pub(crate) version: Version,
+    pub(crate) image: String,
+    pub(crate) build: Option<ImageBuild>,
+}
+
+impl ComponentIdentity {
+    pub(crate) fn matches_record(&self, image: &str) -> bool {
+        self.image == image && self.build.as_ref().is_none_or(ImageBuild::valid)
+    }
 }
 
 #[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -168,11 +247,23 @@ pub struct InstallPlan {
     pub(crate) manifest_sha256: String,
     pub(crate) master_data: String,
     pub(crate) mongo: String,
+    #[serde(skip)]
+    pub(crate) components: BTreeMap<String, ComponentIdentity>,
+    #[serde(skip)]
+    pub(crate) data_contracts_sha256: String,
 }
 
 impl InstallPlan {
     pub fn platform_version(&self) -> &Version {
         &self.platform_version
+    }
+
+    pub fn components(&self) -> &BTreeMap<String, ComponentIdentity> {
+        &self.components
+    }
+
+    pub fn manifest_sha256(&self) -> &str {
+        &self.manifest_sha256
     }
 }
 
@@ -267,6 +358,25 @@ impl VerifiedManifest {
             manifest_sha256: self.digest.clone(),
             master_data: reference("master-data")?,
             mongo: reference("mongo")?,
+            components: manifest
+                .images
+                .iter()
+                .map(|image| {
+                    (
+                        image.service.clone(),
+                        ComponentIdentity {
+                            version: image.service_version.clone(),
+                            image: format!("{}@{}", image.repository, image.digest),
+                            build: image
+                                .builds
+                                .as_ref()
+                                .and_then(|builds| builds.get(architecture))
+                                .cloned(),
+                        },
+                    )
+                })
+                .collect(),
+            data_contracts_sha256: manifest.data_contracts_sha256(),
         })
     }
 
@@ -367,6 +477,21 @@ fn parse_public_key(public_key: &str) -> Result<VerifyingKey, ReleaseError> {
 }
 
 impl Manifest {
+    fn data_contracts_sha256(&self) -> String {
+        fn ordered(components: &[ComponentVersion]) -> BTreeMap<&str, &Version> {
+            components
+                .iter()
+                .map(|entry| (entry.component.as_str(), &entry.version))
+                .collect()
+        }
+        let contracts = serde_json::json!([
+            ordered(&self.database_schemas),
+            ordered(&self.protocol_versions),
+            self.demo_dataset_version,
+        ]);
+        hex::encode(Sha256::digest(contracts.to_string().as_bytes()))
+    }
+
     /// Validate structure and any caller-supplied digest or independently pinned signer.
     pub fn read(
         reader: impl Read,
@@ -436,7 +561,7 @@ impl Manifest {
 
     fn validate(&self) -> Result<(), ReleaseError> {
         match (self.schema_version, &self.alpha_bundle) {
-            (1, None) => {}
+            (1 | 3, None) => {}
             (2, Some(binding)) => binding.validate(self)?,
             _ => return Err(ReleaseError::UnsupportedSchema),
         }
@@ -448,9 +573,7 @@ impl Manifest {
         if !lower_hex(&self.git_commit, 40) {
             return Err(ReleaseError::InvalidField("git_commit"));
         }
-        if !OffsetDateTime::parse(&self.created_at, &Rfc3339)
-            .is_ok_and(|value| value.offset() == UtcOffset::UTC)
-        {
+        if !utc_timestamp(&self.created_at) {
             return Err(ReleaseError::InvalidField("created_at"));
         }
         let mut services = BTreeSet::new();
@@ -459,10 +582,10 @@ impl Manifest {
                 !identifier(&image.service)
                     || !services.insert(&image.service)
                     || !valid_repository(&image.repository)
-                    || !image
-                        .digest
-                        .strip_prefix("sha256:")
-                        .is_some_and(|hex| lower_hex(hex, 64))
+                    || !image_digest(&image.digest)
+                    || image.builds.as_ref().is_some_and(|builds| {
+                        self.schema_version != 3 || !builds.valid(&self.compatible_architectures)
+                    })
             })
         {
             return Err(ReleaseError::InvalidField("images"));
@@ -528,11 +651,21 @@ fn read_manifest_bytes(reader: impl Read) -> Result<Vec<u8>, ReleaseError> {
     Ok(bytes)
 }
 
-fn lower_hex(value: &str, width: usize) -> bool {
+pub(crate) fn lower_hex(value: &str, width: usize) -> bool {
     value.len() == width
         && value
             .bytes()
             .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
+}
+
+fn image_digest(value: &str) -> bool {
+    value
+        .strip_prefix("sha256:")
+        .is_some_and(|hex| lower_hex(hex, 64))
+}
+
+fn utc_timestamp(value: &str) -> bool {
+    OffsetDateTime::parse(value, &Rfc3339).is_ok_and(|value| value.offset() == UtcOffset::UTC)
 }
 
 fn identifier(value: &str) -> bool {

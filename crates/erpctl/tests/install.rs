@@ -113,16 +113,22 @@ fn install_stages_only_fixed_assets_and_retries_the_same_release() {
     let policy = policy(vec![signer_rule("release", &signing)]).to_string();
     let trust_pin = hex::encode(Sha256::digest(policy.as_bytes()));
     fs::write(&trust_policy, &policy).unwrap();
-    let write_release = |version, changes: bool, path: bool| {
+    let write_release = |version, changes: bool, migration: Option<&str>| {
         let mut release: Value = serde_json::from_str(MANIFEST).unwrap();
+        release["schema_version"] = json!(3);
         release["platform_version"] = json!(version);
+        release["images"][0]["builds"] = json!({"amd64": {
+            "manifest_digest": format!("sha256:{}", "b".repeat(64)),
+            "config_digest": format!("sha256:{}", "c".repeat(64)),
+            "source_revision": "d".repeat(40),
+        }});
         if changes {
             release["release_notes"] = json!("A different signed manifest");
         }
-        if path {
+        if let Some(migration) = migration {
             release["upgrade_paths"] = json!([{
                 "from": "0.2.0-nightly.1",
-                "migration": "offline_backup_required",
+                "migration": migration,
             }]);
         }
         release["images"].as_array_mut().unwrap().push(json!({
@@ -135,7 +141,7 @@ fn install_stages_only_fixed_assets_and_retries_the_same_release() {
         fs::write(&manifest, bytes).unwrap();
         fs::write(&signature, signed.to_string()).unwrap();
     };
-    write_release("0.2.0-nightly.1", false, false);
+    write_release("0.2.0-nightly.1", false, None);
 
     fs::write(
         &docker,
@@ -333,6 +339,18 @@ fn install_stages_only_fixed_assets_and_retries_the_same_release() {
     };
     let recorded = result(versions(project, false));
     assert_eq!(recorded["installed"]["platform_version"], "0.2.0-nightly.1");
+    let components = &recorded["installed"]["components"];
+    assert_eq!(components["master-data"]["version"], "0.1.0");
+    assert_eq!(
+        components["master-data"]["build"],
+        json!({
+            "manifest_digest": format!("sha256:{}", "b".repeat(64)),
+            "config_digest": format!("sha256:{}", "c".repeat(64)),
+            "source_revision": "d".repeat(40),
+            "built_at": null,
+        })
+    );
+    assert!(components["mongo"]["build"].is_null());
     assert_eq!(recorded["candidate"]["state"], "not_configured");
     let foreign = versions("erp4us-other", true);
     assert!(!foreign.status.success() && foreign.stdout.is_empty());
@@ -342,21 +360,38 @@ fn install_stages_only_fixed_assets_and_retries_the_same_release() {
     );
 
     assert_eq!(result(download(&[], false))["action"], "already_installed");
-    write_release("0.2.0-nightly.1", true, false);
+    write_release("0.2.0-nightly.1", true, None);
     denied(download(&[], false), "release_version_conflict");
     assert_eq!(
         result(versions(project, true))["candidate"]["relation"],
         "version_conflict"
     );
-    write_release("0.2.0-nightly.2", false, false);
+    write_release("0.2.0-nightly.2", false, None);
     denied(download(&[], false), "incompatible_release");
-    // Signed newer metadata is displayable even without an upgrade path.
+    // Signed newer metadata alone does not establish a compatible upgrade.
     let observed = result(versions(project, true));
     assert_eq!(observed["installed"], recorded["installed"]);
     assert_eq!(observed["candidate"]["relation"], "newer");
+    assert_eq!(observed["candidate"]["compatibility"], "unknown");
     assert_eq!(observed["candidate"]["platform_version"], "0.2.0-nightly.2");
     assert_eq!(install(&[], false).status.code(), Some(8));
-    write_release("0.2.0-nightly.2", false, true);
+    write_release("0.2.0-nightly.2", false, Some("none"));
+    assert_eq!(
+        result(versions(project, true))["candidate"]["compatibility"],
+        "compatible"
+    );
+    let mut legacy: Value = serde_json::from_slice(&snapshot).unwrap();
+    legacy.as_object_mut().unwrap().remove("provenance");
+    fs::write(root.join("installed.release"), legacy.to_string()).unwrap();
+    let legacy_report = result(versions(project, true));
+    assert!(legacy_report["installed"]["components"].is_null());
+    assert_eq!(legacy_report["candidate"]["compatibility"], "unknown");
+    fs::write(root.join("installed.release"), &snapshot).unwrap();
+    write_release("0.2.0-nightly.2", false, Some("offline_backup_required"));
+    assert_eq!(
+        result(versions(project, true))["candidate"]["compatibility"],
+        "unknown"
+    );
     let signed = fs::read(&signature).unwrap();
     let mut damaged: Value = serde_json::from_slice(&signed).unwrap();
     damaged["signature"] = json!("00".repeat(64));

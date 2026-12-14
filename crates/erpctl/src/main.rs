@@ -841,18 +841,22 @@ fn run(command: Command, output: Output, root: &std::path::Path) -> Result<(), C
                 None => serde_json::json!({"state": "not_configured"}),
                 Some(RuntimeVersionCandidate::Candidate(release)) => {
                     let identity = release.verify(config.channel()).and_then(|manifest| {
-                        let plan = manifest.plan_install(
-                            config.channel(),
-                            &client_version()?,
-                            Architecture::current()?,
-                        )?;
-                        Ok((
-                            plan.platform_version().clone(),
-                            manifest.manifest_sha256().to_owned(),
-                        ))
+                        let version = client_version()?;
+                        let architecture = Architecture::current()?;
+                        let plan =
+                            manifest.plan_install(config.channel(), &version, architecture)?;
+                        let compatible = installed.compatible_candidate(
+                            &manifest,
+                            &plan,
+                            &version,
+                            architecture,
+                        );
+                        Ok((plan, compatible))
                     });
                     match identity {
-                        Ok((version, digest)) => {
+                        Ok((plan, compatible)) => {
+                            let version = plan.platform_version();
+                            let digest = plan.manifest_sha256();
                             let relation = match version.cmp_precedence(&installed.platform_version)
                             {
                                 std::cmp::Ordering::Less => "older",
@@ -869,6 +873,8 @@ fn run(command: Command, output: Output, root: &std::path::Path) -> Result<(), C
                                 "platform_version": version,
                                 "manifest_sha256": digest,
                                 "relation": relation,
+                                "compatibility": if compatible { "compatible" } else { "unknown" },
+                                "components": plan.components(),
                             })
                         }
                         Err(_) => serde_json::json!({"state": "unavailable"}),
