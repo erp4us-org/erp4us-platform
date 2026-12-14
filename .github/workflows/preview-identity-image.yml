@@ -1,0 +1,58 @@
+name: Preview identity image
+# Build the patched Keycloak once and publish it, so rehearsals pull it instead of
+# compiling Keycloak with Maven on every run. The tag is derived from the Dockerfile
+# and patch, so a changed recipe never reuses an old image.
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/preview-identity-image.yml
+      - infrastructure/preview-identity/**
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: preview-identity-image
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    env:
+      REPOSITORY: ghcr.io/erp4us-org/erp4us-preview-keycloak
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Derive the source tag
+        id: tag
+        run: |
+          context=infrastructure/preview-identity
+          tag=src-$(cat "$context/Dockerfile" "$context/guava-dependency.patch" | sha256sum | cut -c1-16)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Log in to GHCR
+        run: echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Build and publish unless this recipe is already published
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          if docker manifest inspect "$REPOSITORY:$TAG" >/dev/null 2>&1 && [ "$GITHUB_EVENT_NAME" != schedule ]; then
+            echo "$REPOSITORY:$TAG already published"
+            exit 0
+          fi
+          docker build --platform linux/amd64 \
+            --label org.opencontainers.image.source="https://github.com/$GITHUB_REPOSITORY" \
+            --label org.opencontainers.image.revision="$GITHUB_SHA" \
+            --tag "$REPOSITORY:$TAG" infrastructure/preview-identity
+          docker push "$REPOSITORY:$TAG"
+          docker image inspect --format '{{index .RepoDigests 0}}' "$REPOSITORY:$TAG" >> "$GITHUB_STEP_SUMMARY"
