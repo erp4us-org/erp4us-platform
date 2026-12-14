@@ -32,9 +32,10 @@ PARTIAL_WAREHOUSES = ("PF-SHIPPING", "PF-SOURCE", "PF-SECOND")
 PARTIAL_READ = ("sales.order.read", "inventory.reservation.read", "inventory.warehouse-stock.journal.read")
 
 
-def compose_model(compose, env, cwd):
+def compose_model(compose, env, cwd, *, include_profiles=False):
+    profile = ["--profile", "*"] if include_profiles else []
     return json.loads(subprocess.check_output(
-        [*compose, "config", "--format", "json"], cwd=cwd, env=env, timeout=30,
+        [*compose, *profile, "config", "--format", "json"], cwd=cwd, env=env, timeout=30,
     ))
 
 

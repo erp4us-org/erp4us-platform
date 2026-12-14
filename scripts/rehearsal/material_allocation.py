@@ -696,12 +696,12 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
 
         sandbox = SandboxWorkspace(work, env)
         seed_compose, seed_ports, seed_fixtures = sandbox.render(
-            compose, "seed", compose_model(compose, seed_env, backend), seed_env,
+            compose, "seed", compose_model(compose, seed_env, backend, include_profiles=True), seed_env,
         )
         compose, _, preview_fixtures = sandbox.render(
-            compose, "catalog", compose_model(compose, env, backend), env,
+            compose, "catalog", compose_model(compose, env, backend, include_profiles=True), env,
         )
-        https_model = compose_model(extension_compose, https_env, backend)
+        https_model = compose_model(extension_compose, https_env, backend, include_profiles=True)
         extension_compose, https_ports, https_fixtures = sandbox.render(
             extension_compose, "https", https_model, https_env,
         )
@@ -709,8 +709,12 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
         if source_extension and source_extension.documents and source_extension.model_routing:
             from source_workspace_https import compose_model, report_runner_requirements
 
-            report_runner_requirements("synthetic seed", compose_model(seed_compose, seed_env, backend))
-            report_runner_requirements("Keycloak catalog/history", compose_model(compose, env, backend))
+            report_runner_requirements(
+                "synthetic seed", compose_model(seed_compose, seed_env, backend, include_profiles=isolated_sandbox),
+            )
+            report_runner_requirements(
+                "Keycloak catalog/history", compose_model(compose, env, backend, include_profiles=isolated_sandbox),
+            )
             report_runner_requirements("joined HTTPS", https_model)
             print("Compose models validated; Docker daemon capabilities and live rehearsal not tested.")
         else:

@@ -54,6 +54,9 @@ class SandboxWorkspace:
             mode = service.get("network_mode", "")
             if service.get("privileged") or (mode and not mode.startswith("service:")):
                 raise RuntimeError(f"Unexpected runtime isolation for {name}")
+            if name == "preview-identity":
+                # The rootless daemon may report more memory than the job can use.
+                service["environment"]["JAVA_OPTS_KC_HEAP"] = "-Xms64m -Xmx512m"
             for port in service.pop("ports", []):
                 local = int(port["published"])
                 if (port.get("host_ip") != "127.0.0.1" or port.get("protocol", "tcp") != "tcp"
@@ -87,7 +90,7 @@ class SandboxWorkspace:
         path.touch(mode=0o600, exist_ok=False)
         path.write_text(json.dumps(model).replace("$", "$$"), encoding="utf-8")
         command = [*compose[:compose.index("--env-file")], "--env-file", "/dev/null", "-f", str(path)]
-        subprocess.run([*command, "config", "--quiet"], env=env, check=True, timeout=30)
+        subprocess.run([*command, "--profile", "*", "config", "--quiet"], env=env, check=True, timeout=30)
         return command, ports, fixtures
 
     def stage(self, fixtures, env, *, pending=()):
