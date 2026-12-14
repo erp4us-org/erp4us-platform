@@ -38,7 +38,9 @@ def prepare(work, backend, ui, scope, *, backend_revision, ui_revision):
             "attach_path": "/v1/articles/{id}/document-attach-check",
         },
     })
-    (work / "garage.toml").write_text(CONFIG.format(rpc=secrets.token_hex(32), region=REGION))
+    garage = work / "garage.toml"
+    garage.write_text(CONFIG.format(rpc=secrets.token_hex(32), region=REGION))
+    garage.chmod(0o444)  # Only the disposable Garage service mounts this file.
     return {
         "DOCUMENTS_WORK": str(work), "DOCUMENTS_UI_SOURCE": str(ui),
         "DOCUMENTS_BACKEND_REVISION": backend_revision, "DOCUMENTS_UI_REVISION": ui_revision,

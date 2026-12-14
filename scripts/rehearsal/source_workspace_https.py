@@ -18,6 +18,7 @@ from novamotion_v2 import (
 )
 import source_documents
 import source_model_routing
+from source_workspace_sandbox import IDENTITY_START_TIMEOUT
 from workspace_assistant import report_images, wait_registry
 from workspace_model_fixture import write_json
 import workspace_shortage
@@ -240,7 +241,7 @@ class SourceWorkspaceHttps:
             }, check=True, timeout=180,
         )
 
-    def rehearse(self, work, backend, ui, execution, compose, env, artifacts, serve, *, stage_jwks=None):
+    def rehearse(self, work, backend, ui, execution, compose, env, artifacts, serve, *, stage_late_fixtures=None):
         identity = Path(env["ERP4US_IDENTITY_DIR"])
         certificate = identity / "provider/localhost.crt"
         owners = ["documents"] if self.documents else []
@@ -264,12 +265,15 @@ class SourceWorkspaceHttps:
                 source_documents.start_store(work, compose, env, backend, run)
             if self.model_routing:
                 run("up", "-d", "--no-build", "registry-peer")
-            jwks = json.loads(wait_https(identity, HTTPS_ISSUER + "/protocol/openid-connect/certs"))
+            jwks = json.loads(wait_https(
+                identity, HTTPS_ISSUER + "/protocol/openid-connect/certs",
+                timeout=IDENTITY_START_TIMEOUT if stage_late_fixtures is not None else 90,
+            ))
             if not any(key.get("alg") == "RS256" and key.get("use") == "sig" for key in jwks["keys"]):
                 raise RuntimeError("The disposable Keycloak realm returned no RS256 signing key")
             write_json(identity / "issuer-jwks.json", jwks)
-            if stage_jwks:
-                stage_jwks()
+            if stage_late_fixtures:
+                stage_late_fixtures()
             run("up", "--no-build", "--wait", "--wait-timeout", "90", *OWNERS, "workspace-ui")
             if self.model_routing:
                 run("run", "--rm", "-T", "--no-deps", "registry", "provision-model-ledger")
@@ -370,5 +374,5 @@ class SourceWorkspaceHttps:
                 except KeyboardInterrupt:
                     pass
         finally:
-            if stage_jwks is None:
+            if stage_late_fixtures is None:
                 run("down", "--volumes", "--remove-orphans")

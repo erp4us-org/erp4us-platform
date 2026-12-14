@@ -1134,8 +1134,10 @@ python3 -B scripts/rehearsal/material_allocation.py --qualified-identity --isola
 ```
 
 The sandbox mode stages each fixture file or directory into a subpath of a
-disposable named volume. It preserves read-only mounts, uses a writable subpath
-for Registry's durable ledger and copies the JWKS after Keycloak supplies it.
+disposable named volume. It preserves read-only mounts and the service users'
+access to public fixtures even when the checkout uses a private umask. Registry
+uses a writable subpath for its durable ledger. The launcher copies the JWKS
+after Keycloak supplies it and allows a bounded startup window for cold Preview.
 All Compose networks are internal, with no Docker-published ports. The launcher
 forwards the original runner-loopback endpoints over the assigned daemon's exec
 stream to Compose DNS names and container ports. The browser continues to use the

@@ -22,7 +22,7 @@ import novamotion_v2
 import quote_model
 from qualified_identity import write_qualified_identity_override
 from source_checkout import checkout
-from source_workspace_sandbox import SandboxWorkspace, forward_loopback
+from source_workspace_sandbox import IDENTITY_START_TIMEOUT, SandboxWorkspace, forward_loopback
 
 
 HERE = Path(__file__).resolve().parent
@@ -466,10 +466,15 @@ def report_preview_readiness(backend, compose, env):
     print(f"Preview identity TLS discovery: {outcome}", flush=True)
 
 
-def start_quote_identity(backend, execution, compose, preview):
+def start_quote_identity(backend, execution, compose, preview, *, isolated_sandbox=False):
     try:
         execution.run([*compose, "up", "--no-build", "--renew-anon-volumes",
                        "-d", "preview-identity"], preview, timeout=180)
+        if isolated_sandbox:
+            from article_pim import wait_https
+
+            wait_https(Path(preview["ERP4US_IDENTITY_DIR"]), PREVIEW_ISSUER + "/protocol/openid-connect/certs",
+                       timeout=IDENTITY_START_TIMEOUT)
         execution.run(["python3", "scripts/preview-identity.py", "configure"], preview, timeout=120)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
         report_preview_readiness(backend, compose, preview)
@@ -792,7 +797,7 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
         # volume. Reference commands, when requested, use only real Keycloak.
         if sandbox:
             sandbox.stage(preview_fixtures, env, pending=(preview_jwks,))
-        start_quote_identity(backend, execution, compose, env)
+        start_quote_identity(backend, execution, compose, env, isolated_sandbox=isolated_sandbox)
         if sandbox:
             sandbox.stage(preview_fixtures, env)
             # Browser seed replays must use the active issuer's resolved model.
@@ -871,15 +876,16 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
                 # retaining the stores used by the quick catalog and history.
                 transports.close()
                 execution.run([*compose, "down", "--remove-orphans"], env, timeout=180)
-                stage_jwks = None
+                stage_late_fixtures = None
                 if sandbox:
                     sandbox_https_started = True
                     sandbox.stage(https_fixtures, https_env,
                                   pending=(https_identity / "issuer-jwks.json", work / "s3-key"))
                     transports.enter_context(forward_loopback(extension_compose, https_ports, https_env))
-                    stage_jwks = lambda: sandbox.stage(https_fixtures, https_env)
+                    stage_late_fixtures = lambda: sandbox.stage(https_fixtures, https_env)
                 source_extension.rehearse(work, backend, ui, execution, extension_compose,
-                                          https_env, workspace_artifacts, serve, stage_jwks=stage_jwks)
+                                          https_env, workspace_artifacts, serve,
+                                          stage_late_fixtures=stage_late_fixtures)
             elif serve:
                 print("Workspace: http://127.0.0.1:4200/local-access (Ctrl-C to tear down). "
                       f"Disposable Preview login file: {env['ERP4US_IDENTITY_DIR']}/credentials.json",

@@ -5,14 +5,17 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import re
+import shutil
 import socketserver
 import subprocess
+from tempfile import TemporaryDirectory
 from threading import Thread
 
 
 FIXTURE_IMAGE = "busybox@sha256:66a6306db78bf2dbf3487f293aa8d6990d8e506fdffab9cc43fe422becf886e4"
 FIXTURE_VOLUME = "sandbox-fixtures"
 ACCESS_SERVICE = "sandbox-access"
+IDENTITY_START_TIMEOUT = 180
 CONTAINER_OPTIONS = {
     "image": FIXTURE_IMAGE,
     "platform": "linux/amd64",
@@ -32,7 +35,7 @@ class SandboxWorkspace:
     def render(self, compose, phase, model, env):
         """Compile a rendered Compose model; retain ports only for local forwarding."""
         networks = model["networks"]
-        volumes = model["volumes"]
+        volumes = model.setdefault("volumes", {})
         services = model["services"]
         project_resources = [*networks.items(), *volumes.items()]
         if (set(networks) - {"default", "ingress", "document-objects"}
@@ -113,10 +116,20 @@ class SandboxWorkspace:
              FIXTURE_IMAGE, "true"], env=env, text=True, timeout=60,
         ).strip()
         try:
-            for key, path in missing.items():
-                subprocess.run(["docker", "cp", str(path), f"{container}:/fixtures/{key}"],
-                               env=env, check=True, timeout=30)
-                self.staged.add(key)
+            with TemporaryDirectory(dir=self.work) as copy:
+                for key, path in missing.items():
+                    # Checkouts can have a private umask. Public fixtures must
+                    # still be readable after services drop to their own UID.
+                    if path.is_file() and (path.parent == Path(__file__).resolve().parent
+                                           or path.is_relative_to(self.work / "erp4us/infrastructure/compose")
+                                           or path.is_relative_to(self.work / "erp4us/contracts/examples")):
+                        public_file = Path(copy) / key
+                        shutil.copyfile(path, public_file)
+                        public_file.chmod((path.stat().st_mode & 0o777) | 0o444)
+                        path = public_file
+                    subprocess.run(["docker", "cp", str(path), f"{container}:/fixtures/{key}"],
+                                   env=env, check=True, timeout=30)
+                    self.staged.add(key)
         finally:
             subprocess.run(["docker", "rm", container], env=env, stdout=subprocess.DEVNULL,
                            check=True, timeout=30)
