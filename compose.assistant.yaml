@@ -1,0 +1,162 @@
+# Opt-in local assistant: Registry behind a TLS LiteLLM gateway with a synthetic mock model.
+# Run sh scripts/init-local-services.sh first. Development only.
+x-hardened: &hardened
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+x-registry: &registry
+  <<: *hardened
+  image: ${COMPOSE_PROJECT_NAME:-erp4us}-registry
+  environment: &registry-env
+    ERP4US_WORKSPACE_INTENT_CONFIG: /etc/erp4us/workspace-models.json
+x-python: &python
+  <<: *hardened
+  # Same pin as the infrastructure model-gateway mock.
+  image: docker.io/library/python:3.13-alpine@sha256:d76f585fb0d5107dd47143da5e61554fd9cae656a30f3470f815cb8475769b6a
+  user: "65532:65532"
+
+services:
+  registry-db-init:
+    image: mongo:8.0.38@sha256:479e85ced54ffb8a40dade1dcde2da2a9ae858515b9415e9cc54bfb8f0575d01
+    entrypoint: ["/bin/sh", "/opt/erp4us/init-db.sh"]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: dev_mongo_admin
+      MONGO_INITDB_ROOT_PASSWORD: ${DEV_MONGO_ROOT_PASSWORD:?Run sh scripts/init-dev.sh first}
+      DB_NAME: registry
+      DB_USER: registry_app
+      DB_PASSWORD: ${DEV_REGISTRY_MONGO_PASSWORD:?Run sh scripts/init-local-services.sh first}
+    volumes:
+      - ${ERP4US_LOCAL_DIR:-./.dev-local}/init-db.sh:/opt/erp4us/init-db.sh:ro
+    depends_on:
+      mongo:
+        condition: service_healthy
+  registry-ledger-owner:
+    # The named volume starts root-owned; hand it to the Registry UID once.
+    <<: *python
+    user: "0:0"
+    cap_add: [CHOWN]
+    command: ["python", "-c", "import os; os.chown('/var/lib/erp4us', 10001, 10001)"]
+    network_mode: none
+    volumes:
+      - registry-ledger:/var/lib/erp4us
+  registry-ledger:
+    <<: *registry
+    # Provision the budget ledger once; it is never overwritten.
+    entrypoint: ["/bin/sh", "-c", "test -e /var/lib/erp4us/model-ledger.json || exec registry provision-model-ledger"]
+    network_mode: none
+    volumes:
+      - ${ERP4US_LOCAL_DIR:-./.dev-local}/workspace-models.json:/etc/erp4us/workspace-models.json:ro
+      - registry-ledger:/var/lib/erp4us
+    depends_on:
+      registry-ledger-owner:
+        condition: service_completed_successfully
+  registry-peer:
+    # Registry accepts only literal loopback owners and binds 127.0.0.1; these bridges
+    # give it Master Data, Inventory and the gateway (TLS passes through unchanged).
+    <<: *python
+    command:
+      - python
+      - -B
+      - /opt/erp4us/bridge.py
+      - 127.0.0.1:8080=master-data:8080
+      - 127.0.0.1:8093=inventory:8093
+      - 127.0.0.1:4000=model-gateway:4000
+      - 0.0.0.0:8096=127.0.0.1:8095
+    networks: [default, model]
+    ports:
+      - "127.0.0.1:${ERP4US_REGISTRY_PORT:-8095}:8096"
+    volumes:
+      - ${ERP4US_LOCAL_DIR:-./.dev-local}/bridge.py:/opt/erp4us/bridge.py:ro
+  registry:
+    <<: *registry
+    build:
+      context: .
+      dockerfile: services/registry/Dockerfile
+    network_mode: service:registry-peer
+    restart: on-failure
+    environment:
+      <<: *registry-env
+      ERP4US_REGISTRY_PORT: "8095"
+      ERP4US_REGISTRY_MONGO_URI: mongodb://registry_app:${DEV_REGISTRY_MONGO_PASSWORD:?Run sh scripts/init-local-services.sh first}@mongo:27017/registry?replicaSet=erp4us&serverSelectionTimeoutMS=3000
+      ERP4US_IDENTITY_POLICY: /etc/erp4us/identity-policy.json
+      ERP4US_ISSUER_JWKS: /etc/erp4us/issuer-jwks.json
+      ERP4US_OBSERVER_APPROVAL: /etc/erp4us/approval.json
+    volumes:
+      - type: bind
+        source: ${ERP4US_IDENTITY_DIR:-./.dev-auth}/identity-policy.json
+        target: /etc/erp4us/identity-policy.json
+        read_only: true
+      - type: bind
+        source: ${ERP4US_IDENTITY_DIR:-./.dev-auth}/issuer-jwks.json
+        target: /etc/erp4us/issuer-jwks.json
+        read_only: true
+      - ${ERP4US_LOCAL_DIR:-./.dev-local}/approval.json:/etc/erp4us/approval.json:ro
+      - ${ERP4US_LOCAL_DIR:-./.dev-local}/workspace-models.json:/etc/erp4us/workspace-models.json:ro
+      - ${ERP4US_LOCAL_DIR:-./.dev-local}/model-gateway-ca.der:/etc/erp4us/model-gateway-ca.der:ro
+      - ${ERP4US_LOCAL_DIR:-./.dev-local}/model-gateway.key:/run/erp4us/model-gateway.key:ro
+      - registry-ledger:/var/lib/erp4us
+    depends_on:
+      registry-db-init:
+        condition: service_completed_successfully
+      registry-ledger:
+        condition: service_completed_successfully
+      registry-peer:
+        condition: service_started
+      model-gateway:
+        condition: service_healthy
+  model-gateway:
+    # Same LiteLLM pin as the infrastructure model-gateway.
+    image: ghcr.io/berriai/litellm:v1.112.2@sha256:813aeafe4a30ec7238c4d5ccfc8966a4d995cfddad0be2409a149d0ce0f7b10c
+    entrypoint: ["/bin/sh", "/opt/erp4us/model-gateway.sh"]
+    environment:
+      LITELLM_MODE: PRODUCTION
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      LITELLM_TELEMETRY: "False"
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ${ERP4US_MODEL_GATEWAY_CONFIG:-./.dev-local/models.mock.yaml}:/etc/erp4us/models.yaml:ro
+      - ${ERP4US_LOCAL_DIR:-./.dev-local}/model-gateway.sh:/opt/erp4us/model-gateway.sh:ro
+      - ${ERP4US_LOCAL_DIR:-./.dev-local}/model-gateway.key:/run/erp4us/model-gateway.key:ro
+      - ${ERP4US_LOCAL_DIR:-./.dev-local}/model-gateway.pem:/etc/erp4us/tls/model-gateway.pem:ro
+      - ${ERP4US_LOCAL_DIR:-./.dev-local}/model-gateway-tls.key:/etc/erp4us/tls/model-gateway.key:ro
+      - ${ERP4US_LOCAL_DIR:-./.dev-local}/ca.pem:/etc/erp4us/tls/ca.pem:ro
+    networks: [model]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1536m
+    pids_limit: 160
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import http.client, ssl;
+          context = ssl.create_default_context(cafile="/etc/erp4us/tls/ca.pem");
+          connection = http.client.HTTPSConnection("127.0.0.1", 4000, context=context, timeout=3);
+          connection.request("GET", "/health/liveliness");
+          raise SystemExit(connection.getresponse().status != 200)
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 90s
+    depends_on:
+      model-mock:
+        condition: service_healthy
+  model-mock:
+    <<: *python
+    command: ["python", "-B", "/opt/erp4us/model_mock.py"]
+    networks: [model]
+    volumes:
+      - ${ERP4US_LOCAL_DIR:-./.dev-local}/model_mock.py:/opt/erp4us/model_mock.py:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8000/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+networks:
+  model:
+    internal: true
+volumes:
+  registry-ledger:

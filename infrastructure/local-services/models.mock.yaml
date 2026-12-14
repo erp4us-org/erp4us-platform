@@ -1,0 +1,44 @@
+# Synthetic default: the erp4us profiles route to the local mock. No upstream, no key.
+model_list:
+  - model_name: erp-assistant
+    litellm_params:
+      model: openai/fixture-assistant
+      api_base: &base http://model-mock:8000/v1
+      api_key: &key synthetic-no-upstream
+      timeout: 10
+      rpm: 30
+    model_info: &chat
+      mode: chat
+      max_input_tokens: 8192
+      max_output_tokens: 512
+  - model_name: erp-reasoning
+    litellm_params:
+      model: openai/fixture-reasoning
+      api_base: *base
+      api_key: *key
+      timeout: 10
+      rpm: 10
+    model_info: *chat
+
+router_settings:
+  num_retries: 0
+  fallbacks: []
+  disable_cooldowns: true
+
+litellm_settings:
+  telemetry: false
+  turn_off_message_logging: true
+  redact_user_api_key_info: true
+  cache: false
+  store_audit_logs: false
+  request_timeout: 20
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  ui_access_mode: admin_only
+  store_model_in_db: false
+  disable_spend_logs: true
+  store_prompts_in_spend_logs: false
+  disable_error_logs: true
+  global_max_parallel_requests: 2
+  background_health_checks: false

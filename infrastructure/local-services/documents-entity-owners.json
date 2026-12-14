@@ -1,0 +1,4 @@
+{
+  "article": {"host": "master-data", "port": 8080, "path": "/v1/articles/{id}", "attach_path": "/v1/articles/{id}/document-attach-check"},
+  "partner": {"host": "master-data", "port": 8080, "path": "/v1/partners/{id}", "attach_path": "/v1/partners/{id}/document-attach-check"}
+}

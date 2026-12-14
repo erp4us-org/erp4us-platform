@@ -16,6 +16,7 @@ jobs:
     outputs:
       mongo: ${{ steps.changed.outputs.mongo }}
       restricted: ${{ steps.changed.outputs.restricted }}
+      local: ${{ steps.changed.outputs.local }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -35,7 +36,12 @@ jobs:
             scripts/restricted-alpha-evidence.py scripts/plan-alpha-candidate.py \
             scripts/alpha_product.py scripts/alpha_domain.py scripts/alpha3_candidate.py \
             > "$RUNNER_TEMP/restricted-changes"
-          for lane in mongo restricted; do
+          git diff --name-only --no-renames "$BASE" HEAD -- .github/workflows/ci.yml compose.yaml \
+            compose.assistant.yaml compose.assistant-provider.yaml compose.documents.yaml \
+            infrastructure/local-services/ scripts/init-local-services.sh \
+            tests/integration/local_services.py tests/integration/local_stack.py \
+            > "$RUNNER_TEMP/local-changes"
+          for lane in mongo restricted local; do
             selected=false
             if test -s "$RUNNER_TEMP/$lane-changes"; then selected=true; fi
             printf '%s=%s\n' "$lane" "$selected" >> "$GITHUB_OUTPUT"
@@ -88,6 +94,8 @@ jobs:
         run: |
           docker compose --env-file tests/quality/compose.env -f compose.yaml -f compose.delivery.yaml -f compose.manufacturing.yaml -f compose.diagnostics.yaml -f compose.diagnostics-observer.yaml config --quiet
           python3 -m unittest discover -s tests/integration -p test_preview_observer.py
+      - name: Validate local assistant and object storage overlays
+        run: python3 -B tests/integration/local_services.py --check-config
       - name: Validate synthetic rehearsal inventory checks
         run: python3 -m unittest discover -s tests/integration -p test_rehearsal_scenario.py
       - name: Validate reset preflight ownership denials
@@ -145,8 +153,33 @@ jobs:
             ${{ runner.temp }}/mongo-evidence/
             !${{ runner.temp }}/mongo-evidence/oci/**
           retention-days: 7
+  local-stack:
+    needs: impact
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || needs.impact.outputs.local == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Check out Backend main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: erp4us-org/erp4us
+          ref: main
+          path: backend
+          persist-credentials: false
+      - name: Gateway TLS path and idempotent object storage initialisation
+        env:
+          COMPOSE_PROJECT_NAME: erp4us-local-services-${{ github.run_id }}-${{ github.run_attempt }}
+        run: python3 -B tests/integration/local_services.py
+      - name: Assistant, Documents and Article images end to end on the local stack
+        env:
+          COMPOSE_PROJECT_NAME: erp4us-local-stack-${{ github.run_id }}-${{ github.run_attempt }}
+        run: python3 -B tests/integration/local_stack.py backend
   quality-gate:
-    needs: [impact, erpctl, compose-syntax, mongo-candidate-evidence, restricted-alpha-evidence]
+    needs: [impact, erpctl, compose-syntax, mongo-candidate-evidence, restricted-alpha-evidence, local-stack]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -156,6 +189,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           MONGO: ${{ needs.impact.outputs.mongo }}
           RESTRICTED: ${{ needs.impact.outputs.restricted }}
+          LOCAL: ${{ needs.impact.outputs.local }}
           RESULTS: ${{ toJSON(needs) }}
         run: |
           python3 - <<'PY'
@@ -168,7 +202,8 @@ jobs:
           expected = {"erpctl": "success", "compose-syntax": "success",
                       "impact": "success" if pr else "skipped"}
           for job, flag in (("mongo-candidate-evidence", "MONGO"),
-                            ("restricted-alpha-evidence", "RESTRICTED")):
+                            ("restricted-alpha-evidence", "RESTRICTED"),
+                            ("local-stack", "LOCAL")):
               selected = os.environ[flag]
               if pr and selected not in ("true", "false"):
                   raise SystemExit(f"Impact classification missing or invalid for {job}: {selected!r}")
