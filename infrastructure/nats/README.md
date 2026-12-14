@@ -1,6 +1,6 @@
 # NATS operations
 
-`compose.delivery.yaml` runs one pinned NATS broker with JetStream, configured
+`compose.yaml` runs one pinned NATS broker with JetStream, configured
 by [`../compose/article-nats.conf`](../compose/article-nats.conf). It has
 per-service password identities, subject ACLs, a private network and the
 `jetstream-data` volume; no port is published to the host and the HTTP monitor
@@ -24,16 +24,16 @@ discard-new. Heartbeats and queries are not stored.
 
 ## Relay heartbeat
 
-With the delivery overlay running, read and change the heartbeat setting:
+With the stack running, read and change the heartbeat setting:
 
 ```sh
-docker compose -f compose.yaml -f compose.delivery.yaml run --rm --no-deps article-config-reader
-docker compose -f compose.yaml -f compose.delivery.yaml run --rm --no-deps article-relay set-heartbeat 0 30
+erpctl compose -- --profile operator run --rm --no-deps article-config-reader
+erpctl compose -- run --rm --no-deps article-relay set-heartbeat 0 30
 ```
 
 The first argument is the expected revision (use the one returned by the
 reader); a stale revision fails. Seconds are `0` (off) or `1`–`3600`. Revision
-zero falls back to `ERP4US_HEARTBEAT_SECONDS` (default 15). The setting lives
+zero falls back to the relay default of 15 seconds. The setting lives
 in MongoDB, so include it in MongoDB backups.
 
 ## Replay and recovery

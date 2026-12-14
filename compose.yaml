@@ -1,54 +1,679 @@
+# erp4us self-hosted stack. Start it with `erpctl up`, which supplies the image digests
+# from images.lock and the settings and secrets that `erpctl init` generated.
+#
+# Services without a profile are the core: MongoDB, NATS, Keycloak, Master Data, the
+# Registry assistant behind its model gateway, Documents on Garage, the Workspace UI and
+# the TLS proxy. Profiles add the business owners: sales, purchasing, inventory,
+# manufacturing, diagnostics (`erpctl up --profile all` selects all of them).
+# Only the proxy publishes a port; every other service stays on private networks.
+
+x-hardened: &hardened
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+x-python: &python
+  <<: *hardened
+  image: docker.io/library/python:3.13-alpine@sha256:d76f585fb0d5107dd47143da5e61554fd9cae656a30f3470f815cb8475769b6a
+  user: "65532:65532"
+x-mongo-image: &mongo-image mongo:8.0.38@sha256:479e85ced54ffb8a40dade1dcde2da2a9ae858515b9415e9cc54bfb8f0575d01
+x-mongo-root: &mongo-root
+  MONGO_INITDB_ROOT_USERNAME: erp4us_admin
+  MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?Run erpctl init and erpctl up}
+x-identity-env: &identity-env
+  ERP4US_IDENTITY_POLICY: /etc/erp4us/identity-policy.json
+  ERP4US_ISSUER_JWKS: /etc/erp4us/identity/issuer-jwks.json
+x-scope: &scope
+  # The installation's company. NATS subjects (article-nats.conf) carry the same tenant.
+  ERP4US_TENANT: &tenant ddcae139-c1e8-47d2-8b48-349cb6f30ce5
+x-owner-health: &owner-health
+  # Owner images have bash but no HTTP client; ERP4US_HEALTH is PORT/PATH.
+  test:
+    - CMD
+    - bash
+    - -c
+    - >-
+      exec 3<>/dev/tcp/127.0.0.1/$${ERP4US_HEALTH%%/*}
+      && printf 'GET /%s HTTP/1.0\r\n\r\n' "$${ERP4US_HEALTH#*/}" >&3
+      && read -r status <&3 && [[ $$status == *' 20'[04]* ]]
+  interval: 5s
+  timeout: 3s
+  retries: 60
+  start_period: 60s
+x-owner-ready: &owner-ready
+  mongo-users:
+    condition: service_completed_successfully
+  identity-keys:
+    condition: service_completed_successfully
+
 services:
+  # --- Data and messaging ---------------------------------------------------------
   mongo:
-    image: mongo:8.0.38@sha256:479e85ced54ffb8a40dade1dcde2da2a9ae858515b9415e9cc54bfb8f0575d01
+    image: *mongo-image
     entrypoint: ["/bin/sh", "/opt/erp4us/start-mongo.sh"]
-    environment:
-      MONGO_INITDB_ROOT_USERNAME: dev_mongo_admin
-      MONGO_INITDB_ROOT_PASSWORD: ${DEV_MONGO_ROOT_PASSWORD:?Run sh scripts/init-dev.sh first}
-      DEV_MASTER_DATA_PASSWORD: ${DEV_MASTER_DATA_PASSWORD:?Run sh scripts/init-dev.sh first}
+    restart: unless-stopped
+    environment: *mongo-root
     volumes:
       - mongo-data:/data/db
-      - ./infrastructure/compose/init-master-data.sh:/docker-entrypoint-initdb.d/init-master-data.sh:ro
       - ./infrastructure/compose/start-mongo.sh:/opt/erp4us/start-mongo.sh:ro
     healthcheck:
       test: ["CMD", "mongosh", "--quiet", "--eval", "const h = db.hello(); quit(h.setName === 'erp4us' && h.isWritablePrimary ? 0 : 1)", "mongodb://mongo:27017/admin?directConnection=true"]
       interval: 3s
       timeout: 5s
-      retries: 20
+      retries: 40
   mongo-init:
-    image: mongo:8.0.38@sha256:479e85ced54ffb8a40dade1dcde2da2a9ae858515b9415e9cc54bfb8f0575d01
+    image: *mongo-image
     entrypoint: ["/bin/sh", "/opt/erp4us/init-replica-set.sh"]
-    environment:
-      MONGO_INITDB_ROOT_USERNAME: dev_mongo_admin
-      MONGO_INITDB_ROOT_PASSWORD: ${DEV_MONGO_ROOT_PASSWORD:?Run sh scripts/init-dev.sh first}
+    environment: *mongo-root
     volumes:
       - ./infrastructure/compose/init-replica-set.sh:/opt/erp4us/init-replica-set.sh:ro
     depends_on:
       mongo:
         condition: service_started
-  master-data:
-    image: ${ERP4US_MASTER_DATA_IMAGE:-${COMPOSE_PROJECT_NAME:-erp4us}-master-data}
-    build:
-      context: .
-      dockerfile: services/master-data/Dockerfile
+  mongo-users:
+    # One account per owner database, created once; every profile's owner is included.
+    image: *mongo-image
+    entrypoint: ["/bin/sh", "/opt/erp4us/init-databases.sh"]
     environment:
-      ERP4US_BIND: 0.0.0.0:8080
-      ERP4US_IDENTITY_POLICY: /etc/erp4us/identity-policy.json
-      ERP4US_ISSUER_JWKS: /etc/erp4us/issuer-jwks.json
-      MASTER_DATA_MONGODB_URI: mongodb://master_data_app:${DEV_MASTER_DATA_PASSWORD:?Run sh scripts/init-dev.sh first}@mongo:27017/master_data?replicaSet=erp4us&serverSelectionTimeoutMS=3000&connectTimeoutMS=3000
+      <<: *mongo-root
+      OWNERS: >-
+        master_data:master_data_app:MASTER_DATA registry:registry_app:REGISTRY
+        documents:documents_app:DOCUMENTS article_receipts:article_receipts_app:RECEIPTS
+        sales:sales_app:SALES inventory:inventory_app:INVENTORY
+        procurement:procurement_app:PROCUREMENT manufacturing:manufacturing_app:MANUFACTURING
+      MASTER_DATA: ${MASTER_DATA_DB_PASSWORD:?Run erpctl init}
+      REGISTRY: ${REGISTRY_DB_PASSWORD:?Run erpctl init}
+      DOCUMENTS: ${DOCUMENTS_DB_PASSWORD:?Run erpctl init}
+      RECEIPTS: ${RECEIPTS_DB_PASSWORD:?Run erpctl init}
+      SALES: ${SALES_DB_PASSWORD:?Run erpctl init}
+      INVENTORY: ${INVENTORY_DB_PASSWORD:?Run erpctl init}
+      PROCUREMENT: ${PROCUREMENT_DB_PASSWORD:?Run erpctl init}
+      MANUFACTURING: ${MANUFACTURING_DB_PASSWORD:?Run erpctl init}
     volumes:
-      - ./.dev-auth/identity-policy.json:/etc/erp4us/identity-policy.json:ro
-      - ./.dev-auth/issuer-jwks.json:/etc/erp4us/issuer-jwks.json:ro
+      - ./infrastructure/compose/init-databases.sh:/opt/erp4us/init-databases.sh:ro
     depends_on:
       mongo:
         condition: service_healthy
       mongo-init:
         condition: service_completed_successfully
-    ports:
-      - "127.0.0.1:${ERP4US_PORT:-8080}:8080"
-    read_only: true
+  nats:
+    image: nats:2.12.15-alpine@sha256:b270f5e2428354c0335612694d7dd2fb588148e567a5757fdff325ef9c9332e6
+    command: ["-c", "/etc/nats/article-nats.conf"]
+    restart: unless-stopped
+    environment:
+      # NATS parses environment substitutions as config values; force string literals.
+      DEV_NATS_ADMIN_PASSWORD: "\"${NATS_ADMIN_PASSWORD:?Run erpctl init}\""
+      DEV_NATS_RELAY_PASSWORD: "\"${NATS_RELAY_PASSWORD:?Run erpctl init}\""
+      DEV_NATS_RECEIPTS_PASSWORD: "\"${NATS_RECEIPTS_PASSWORD:?Run erpctl init}\""
+      DEV_NATS_REPLAY_PASSWORD: "\"${NATS_REPLAY_PASSWORD:?Run erpctl init}\""
+      DEV_NATS_CONFIG_READER_PASSWORD: "\"${NATS_CONFIG_READER_PASSWORD:?Run erpctl init}\""
+      DEV_NATS_DIAGNOSTICS_PASSWORD: "\"${NATS_DIAGNOSTICS_PASSWORD:?Run erpctl init}\""
+      DEV_NATS_SALES_RELAY_PASSWORD: "\"${NATS_SALES_RELAY_PASSWORD:?Run erpctl init}\""
+      DEV_NATS_INVENTORY_PASSWORD: "\"${NATS_INVENTORY_PASSWORD:?Run erpctl init}\""
+      DEV_NATS_INVENTORY_PLAN_PASSWORD: "\"${NATS_INVENTORY_PLAN_PASSWORD:?Run erpctl init}\""
+      DEV_NATS_PROCUREMENT_PASSWORD: "\"${NATS_PROCUREMENT_PASSWORD:?Run erpctl init}\""
+    volumes:
+      - ./infrastructure/compose/article-nats.conf:/etc/nats/article-nats.conf:ro
+      - jetstream-data:/data
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8222/healthz?js-enabled-only=true"]
+      interval: 2s
+      timeout: 1s
+      retries: 30
+  object-storage:
+    <<: *hardened
+    # Same pin as the Backend integration fixture (tests/integration/fixture_s3.py).
+    image: dxflrs/garage@sha256:a5706cf1f3d7b349ac5133ec59ad8181b709270b75e5f2fa7b3e1a5c07d67137
+    restart: unless-stopped
+    networks: [objects]
+    volumes:
+      - ${ERP4US_STATE:?Run erpctl init}/secrets/garage.toml:/etc/garage.toml:ro
+      - object-data:/var/lib/garage
+  object-storage-init:
+    <<: *python
+    command: ["python", "-B", "/opt/erp4us/garage_init.py"]
+    environment:
+      GARAGE_BUCKETS: >-
+        documents=${DOCUMENTS_S3_KEY_ID:?Run erpctl init}:/run/erp4us/documents-s3-key
+        article-images=${ARTICLE_IMAGES_S3_KEY_ID:?Run erpctl init}:/run/erp4us/article-images-s3-key
+    networks: [objects]
+    volumes:
+      - ./infrastructure/local-services/garage_init.py:/opt/erp4us/garage_init.py:ro
+      - ${ERP4US_STATE}/secrets/garage-admin-token:/run/erp4us/garage-admin-token:ro
+      - ${ERP4US_STATE}/secrets/documents-s3-key:/run/erp4us/documents-s3-key:ro
+      - ${ERP4US_STATE}/secrets/article-images-s3-key:/run/erp4us/article-images-s3-key:ro
+    depends_on:
+      object-storage:
+        condition: service_started
+
+  # --- Identity -------------------------------------------------------------------
+  keycloak-db:
+    image: postgres:18.7-alpine3.23@sha256:339a86bf416979bb4d3d2e30a1f9e096e7302564faff4151b804cf53463059d5
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: keycloak
+      POSTGRES_USER: keycloak
+      POSTGRES_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?Run erpctl init}
+    networks: [identity-db]
+    volumes:
+      - keycloak-db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "keycloak", "-d", "keycloak"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+  keycloak:
+    # The standard login. erpctl init writes the realm with the first administrator.
+    image: ${ERP4US_IMAGE_KEYCLOAK:?Run erpctl up}
+    command:
+      - start
+      - --import-realm
+      - --hostname=${ERP4US_ORIGIN:?Run erpctl init}
+      - --http-enabled=true
+      - --proxy-headers=xforwarded
+      - --health-enabled=true
+      - --db=postgres
+      - --db-url=jdbc:postgresql://keycloak-db:5432/keycloak
+      - --db-username=keycloak
+    restart: unless-stopped
+    environment:
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?Run erpctl init}
+    networks: [default, identity-db]
+    volumes:
+      - ${ERP4US_STATE}/secrets/keycloak-realm.json:/opt/keycloak/data/import/erp4us-realm.json:ro
+      - ./infrastructure/keycloak/themes/erp4us-v1:/opt/keycloak/themes/erp4us-v1:ro
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -c
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/9000
+          && printf 'GET /health/ready HTTP/1.0\r\n\r\n' >&3
+          && read -r status <&3 && [[ $$status == *' 200'* ]]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+      start_period: 90s
+    depends_on:
+      keycloak-db:
+        condition: service_healthy
+  identity-keys:
+    # Publishes the realm's public signing keys to the owners on every start.
+    <<: *python
+    user: "0:0"
+    command: ["python", "-B", "/opt/erp4us/fetch_jwks.py"]
+    environment:
+      KEYCLOAK_CERTS: http://keycloak:8080/realms/erp4us/protocol/openid-connect/certs
+      JWKS_FILE: /var/lib/erp4us/identity/issuer-jwks.json
+    volumes:
+      - ./infrastructure/identity/fetch_jwks.py:/opt/erp4us/fetch_jwks.py:ro
+      - identity-keys:/var/lib/erp4us/identity
+    depends_on:
+      keycloak:
+        condition: service_healthy
+
+  # --- Core owners ----------------------------------------------------------------
+  master-data:
+    <<: *hardened
+    image: ${ERP4US_IMAGE_MASTER_DATA:?Run erpctl up}
+    restart: unless-stopped
+    networks: [default, objects]
+    environment:
+      <<: *identity-env
+      ERP4US_BIND: 0.0.0.0:8080
+      ERP4US_HEALTH: 8080/health/ready
+      MASTER_DATA_MONGODB_URI: mongodb://master_data_app:${MASTER_DATA_DB_PASSWORD}@mongo:27017/master_data?replicaSet=erp4us&serverSelectionTimeoutMS=3000&connectTimeoutMS=3000
+      MASTER_DATA_IMAGE_STORAGE_ENDPOINT: http://object-storage:3900
+      MASTER_DATA_IMAGE_STORAGE_BUCKET: article-images
+      MASTER_DATA_IMAGE_STORAGE_REGION: garage
+      MASTER_DATA_IMAGE_STORAGE_ACCESS_KEY_ID: ${ARTICLE_IMAGES_S3_KEY_ID}
+      MASTER_DATA_IMAGE_STORAGE_SECRET_ACCESS_KEY_FILE: /run/erp4us/s3-key
+    volumes:
+      - &policy ${ERP4US_STATE}/identity-policy.json:/etc/erp4us/identity-policy.json:ro
+      - &jwks identity-keys:/etc/erp4us/identity:ro
+      - ${ERP4US_STATE}/secrets/article-images-s3-key:/run/erp4us/s3-key:ro
+    healthcheck: *owner-health
+    depends_on:
+      <<: *owner-ready
+      object-storage-init:
+        condition: service_completed_successfully
+  documents:
+    <<: *hardened
+    image: ${ERP4US_IMAGE_DOCUMENTS:?Run erpctl up}
+    restart: unless-stopped
+    networks: [default, objects]
+    environment:
+      <<: *identity-env
+      ERP4US_BIND: 0.0.0.0:8100
+      ERP4US_HEALTH: 8100/health/ready
+      DOCUMENTS_ENTITY_OWNERS: /etc/erp4us/entity-owners.json
+      DOCUMENTS_MONGODB_URI: mongodb://documents_app:${DOCUMENTS_DB_PASSWORD}@mongo:27017/documents?replicaSet=erp4us&serverSelectionTimeoutMS=3000&connectTimeoutMS=3000
+      DOCUMENTS_STORAGE_ENDPOINT: http://object-storage:3900
+      DOCUMENTS_STORAGE_BUCKET: documents
+      DOCUMENTS_STORAGE_REGION: garage
+      DOCUMENTS_STORAGE_ACCESS_KEY_ID: ${DOCUMENTS_S3_KEY_ID}
+      DOCUMENTS_STORAGE_SECRET_ACCESS_KEY_FILE: /run/erp4us/s3-key
+      DOCUMENTS_MAX_BYTES: "10485760"
+    volumes:
+      - *policy
+      - *jwks
+      - ./infrastructure/local-services/documents-entity-owners.json:/etc/erp4us/entity-owners.json:ro
+      - ${ERP4US_STATE}/secrets/documents-s3-key:/run/erp4us/s3-key:ro
+    healthcheck: *owner-health
+    depends_on:
+      <<: *owner-ready
+      object-storage-init:
+        condition: service_completed_successfully
+  delivery-init:
+    <<: *hardened
+    image: &delivery ${ERP4US_IMAGE_ARTICLE_DELIVERY:?Run erpctl up}
+    command: ["init"]
+    environment:
+      NATS_USER: provisioner
+      NATS_PASSWORD: ${NATS_ADMIN_PASSWORD}
+    depends_on:
+      nats:
+        condition: service_healthy
+  article-relay:
+    <<: *hardened
+    image: *delivery
+    command: ["relay"]
+    restart: unless-stopped
+    environment:
+      NATS_USER: article_relay
+      ARTICLE_RELAY_TENANT: *tenant
+      NATS_PASSWORD: ${NATS_RELAY_PASSWORD}
+      HEARTBEAT_SECONDS: "15"
+      MONGODB_URI: mongodb://master_data_app:${MASTER_DATA_DB_PASSWORD}@mongo:27017/master_data?replicaSet=erp4us&serverSelectionTimeoutMS=3000&w=majority
+    depends_on:
+      mongo-users:
+        condition: service_completed_successfully
+      delivery-init:
+        condition: service_completed_successfully
+  article-receipts:
+    <<: *hardened
+    image: *delivery
+    command: ["consumer"]
+    restart: unless-stopped
+    environment:
+      NATS_USER: article_receipts
+      NATS_PASSWORD: ${NATS_RECEIPTS_PASSWORD}
+      MONGODB_URI: mongodb://article_receipts_app:${RECEIPTS_DB_PASSWORD}@mongo:27017/article_receipts?replicaSet=erp4us&serverSelectionTimeoutMS=3000&w=majority
+    depends_on:
+      mongo-users:
+        condition: service_completed_successfully
+      delivery-init:
+        condition: service_completed_successfully
+  article-replay:
+    <<: *hardened
+    image: *delivery
+    profiles: ["operator"]
+    environment:
+      NATS_USER: article_replay
+      NATS_PASSWORD: ${NATS_REPLAY_PASSWORD}
+      MONGODB_URI: mongodb://article_receipts_app:${RECEIPTS_DB_PASSWORD}@mongo:27017/article_receipts?replicaSet=erp4us&serverSelectionTimeoutMS=3000&w=majority
+  article-config-reader:
+    <<: *hardened
+    image: *delivery
+    profiles: ["operator"]
+    command: ["get-heartbeat"]
+    environment:
+      NATS_USER: article_config_reader
+      NATS_PASSWORD: ${NATS_CONFIG_READER_PASSWORD}
+
+  # --- Registry assistant behind the TLS model gateway -------------------------------
+  registry-ledger-owner:
+    # The named volume starts root-owned; hand it to the Registry UID once.
+    <<: *python
+    user: "0:0"
+    cap_add: [CHOWN]
+    command: ["python", "-c", "import os; os.chown('/var/lib/erp4us', 10001, 10001)"]
+    network_mode: none
+    volumes:
+      - registry-ledger:/var/lib/erp4us
+  registry-ledger:
+    <<: *hardened
+    image: &registry ${ERP4US_IMAGE_REGISTRY:?Run erpctl up}
+    # Provision the budget ledger once; it is never overwritten.
+    entrypoint: ["/bin/sh", "-c", "test -e /var/lib/erp4us/model-ledger.json || exec registry provision-model-ledger"]
+    network_mode: none
+    environment:
+      ERP4US_WORKSPACE_INTENT_CONFIG: /etc/erp4us/workspace-models.json
+    volumes:
+      - ${ERP4US_STATE}/workspace-models.json:/etc/erp4us/workspace-models.json:ro
+      - registry-ledger:/var/lib/erp4us
+    depends_on:
+      registry-ledger-owner:
+        condition: service_completed_successfully
+  registry-peer:
+    # Registry accepts only literal loopback owners and binds 127.0.0.1; these bridges
+    # give it Master Data, Inventory and the gateway (TLS passes through unchanged).
+    <<: *python
+    command:
+      - python
+      - -B
+      - /opt/erp4us/bridge.py
+      - 127.0.0.1:8080=master-data:8080
+      - 127.0.0.1:8093=inventory:8093
+      - 127.0.0.1:4000=model-gateway:4000
+      - 0.0.0.0:8096=127.0.0.1:8095
+    restart: unless-stopped
+    networks: [default, model]
+    volumes:
+      - ./infrastructure/local-services/bridge.py:/opt/erp4us/bridge.py:ro
+  registry:
+    <<: *hardened
+    image: *registry
+    network_mode: service:registry-peer
+    restart: unless-stopped
+    environment:
+      <<: *identity-env
+      ERP4US_WORKSPACE_INTENT_CONFIG: /etc/erp4us/workspace-models.json
+      ERP4US_REGISTRY_PORT: "8095"
+      ERP4US_HEALTH: 8095/health/live
+      ERP4US_REGISTRY_MONGO_URI: mongodb://registry_app:${REGISTRY_DB_PASSWORD}@mongo:27017/registry?replicaSet=erp4us&serverSelectionTimeoutMS=3000
+      ERP4US_OBSERVER_APPROVAL: /etc/erp4us/approval.json
+    volumes:
+      - *policy
+      - *jwks
+      - ${ERP4US_STATE}/approval.json:/etc/erp4us/approval.json:ro
+      - ${ERP4US_STATE}/workspace-models.json:/etc/erp4us/workspace-models.json:ro
+      - ${ERP4US_STATE}/tls/ca.der:/etc/erp4us/model-gateway-ca.der:ro
+      - ${ERP4US_STATE}/secrets/model-gateway.key:/run/erp4us/model-gateway.key:ro
+      - registry-ledger:/var/lib/erp4us
+    healthcheck: *owner-health
+    depends_on:
+      <<: *owner-ready
+      registry-ledger:
+        condition: service_completed_successfully
+      registry-peer:
+        condition: service_started
+      model-gateway:
+        condition: service_healthy
+  model-gateway:
+    # LiteLLM with TLS. The default configuration routes to the built-in test model; set
+    # ERP4US_MODEL_GATEWAY_CONFIG, ERP4US_MODEL_PROVIDER_KEY_FILE and
+    # ERP4US_MODEL_EGRESS_INTERNAL=false in the install's compose.env for a real provider.
+    image: ghcr.io/berriai/litellm:v1.112.2@sha256:813aeafe4a30ec7238c4d5ccfc8966a4d995cfddad0be2409a149d0ce0f7b10c
+    entrypoint: ["/bin/sh", "/opt/erp4us/model-gateway.sh"]
+    restart: unless-stopped
+    environment:
+      LITELLM_MODE: PRODUCTION
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      LITELLM_TELEMETRY: "False"
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ${ERP4US_MODEL_GATEWAY_CONFIG:-./infrastructure/local-services/models.mock.yaml}:/etc/erp4us/models.yaml:ro
+      - ./infrastructure/local-services/model-gateway.sh:/opt/erp4us/model-gateway.sh:ro
+      - ${ERP4US_STATE}/secrets/model-gateway.key:/run/erp4us/model-gateway.key:ro
+      - ${ERP4US_MODEL_PROVIDER_KEY_FILE:-${ERP4US_STATE}/secrets/model-provider.key}:/run/erp4us/model-provider.key:ro
+      - ${ERP4US_STATE}/tls/model-gateway.pem:/etc/erp4us/tls/model-gateway.pem:ro
+      - ${ERP4US_STATE}/secrets/model-gateway-tls.key:/etc/erp4us/tls/model-gateway.key:ro
+      - ${ERP4US_STATE}/tls/ca.pem:/etc/erp4us/tls/ca.pem:ro
+    networks: [model, model-egress]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1536m
+    pids_limit: 160
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import http.client, ssl;
+          context = ssl.create_default_context(cafile="/etc/erp4us/tls/ca.pem");
+          connection = http.client.HTTPSConnection("127.0.0.1", 4000, context=context, timeout=3);
+          connection.request("GET", "/health/liveliness");
+          raise SystemExit(connection.getresponse().status != 200)
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 90s
+    depends_on:
+      model-mock:
+        condition: service_healthy
+  model-mock:
+    # Deterministic test model of the default gateway configuration. Synthetic answers only.
+    <<: *python
+    command: ["python", "-B", "/opt/erp4us/model_mock.py"]
+    restart: unless-stopped
+    networks: [model]
+    volumes:
+      - ./infrastructure/local-services/model_mock.py:/opt/erp4us/model_mock.py:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8000/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # --- Workspace UI and TLS entry point ----------------------------------------------
+  ui:
+    <<: *hardened
+    image: ${ERP4US_IMAGE_UI:?Run erpctl up}
+    restart: unless-stopped
+    tmpfs:
+      - /tmp:uid=101,gid=101,mode=0700
+    volumes:
+      - ${ERP4US_STATE}/demo-oidc.json:/etc/erp4us/public/demo-oidc.json:ro
+  proxy:
+    <<: *hardened
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    restart: unless-stopped
+    environment:
+      ERP4US_HOST: ${ERP4US_HOST:?Run erpctl init}
+    ports:
+      - "${ERP4US_LISTEN:-127.0.0.1}:${ERP4US_PORT:-443}:8443"
+    tmpfs:
+      - /data
+      - /config
+    volumes:
+      - ./infrastructure/proxy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${ERP4US_STATE}/tls/site.pem:/etc/erp4us/tls/site.pem:ro
+      - ${ERP4US_STATE}/secrets/site.key:/run/erp4us/site.key:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    depends_on:
+      ui:
+        condition: service_started
+      keycloak:
+        condition: service_healthy
+
+  # --- sales: quotations and orders -------------------------------------------------
+  sales:
+    <<: *hardened
+    profiles: [sales]
+    image: &sales ${ERP4US_IMAGE_SALES:?Run erpctl up}
+    restart: unless-stopped
+    environment:
+      <<: *identity-env
+      ERP4US_BIND: 0.0.0.0:8092
+      ERP4US_HEALTH: 8092/health/ready
+      SALES_MONGODB_URI: &sales-db mongodb://sales_app:${SALES_DB_PASSWORD}@mongo:27017/sales?replicaSet=erp4us&serverSelectionTimeoutMS=3000&w=majority
+    volumes: [*policy, *jwks]
+    healthcheck: *owner-health
+    depends_on: *owner-ready
+  sales-relay:
+    <<: *hardened
+    profiles: [sales]
+    image: *sales
+    command: ["relay"]
+    restart: unless-stopped
+    environment:
+      SALES_MONGODB_URI: *sales-db
+      SALES_RELAY_TENANT: *tenant
+      NATS_URL: nats://nats:4222
+      NATS_PASSWORD: ${NATS_SALES_RELAY_PASSWORD}
+    depends_on:
+      mongo-users:
+        condition: service_completed_successfully
+      nats:
+        condition: service_healthy
+
+  # --- purchasing: proposals, purchase orders, supplier quotes ------------------------
+  procurement:
+    <<: *hardened
+    profiles: [purchasing]
+    image: &procurement ${ERP4US_IMAGE_PROCUREMENT:?Run erpctl up}
+    command: ["serve"]
+    restart: unless-stopped
+    environment:
+      <<: *identity-env
+      ERP4US_BIND: 0.0.0.0:8094
+      ERP4US_HEALTH: 8094/health/ready
+      PROCUREMENT_MONGO_URI: &procurement-db mongodb://procurement_app:${PROCUREMENT_DB_PASSWORD}@mongo:27017/procurement?replicaSet=erp4us&serverSelectionTimeoutMS=3000&w=majority
+    volumes: [*policy, *jwks]
+    healthcheck: *owner-health
+    depends_on: *owner-ready
+  procurement-consumer-init:
+    <<: *hardened
+    profiles: [purchasing]
+    image: *procurement
+    command: ["provision-consumer"]
+    environment: &procurement-scope
+      PROCUREMENT_TENANT_ID: *tenant
+      PROCUREMENT_ORGANIZATION_ID: &organization 3e793fb5-75a7-45f6-8f66-45a58fcec674
+      NATS_URL: nats://nats:4222
+      NATS_PASSWORD: ${NATS_ADMIN_PASSWORD}
+    depends_on:
+      delivery-init:
+        condition: service_completed_successfully
+  procurement-worker:
+    <<: *hardened
+    profiles: [purchasing]
+    image: *procurement
+    command: ["consume"]
+    restart: unless-stopped
+    environment:
+      <<: *procurement-scope
+      PROCUREMENT_MONGO_URI: *procurement-db
+      NATS_PASSWORD: ${NATS_PROCUREMENT_PASSWORD}
+    depends_on:
+      mongo-users:
+        condition: service_completed_successfully
+      procurement-consumer-init:
+        condition: service_completed_successfully
+
+  # --- inventory: stock, reservations, receipts, shipments ----------------------------
+  inventory:
+    <<: *hardened
+    profiles: [inventory]
+    image: &inventory ${ERP4US_IMAGE_INVENTORY:?Run erpctl up}
+    command: ["serve"]
+    restart: unless-stopped
+    environment:
+      <<: *identity-env
+      ERP4US_BIND: 0.0.0.0:8093
+      ERP4US_HEALTH: 8093/health/ready
+      INVENTORY_MONGO_URI: &inventory-db mongodb://inventory_app:${INVENTORY_DB_PASSWORD}@mongo:27017/inventory?replicaSet=erp4us&serverSelectionTimeoutMS=3000&w=majority
+    volumes: [*policy, *jwks]
+    healthcheck: *owner-health
+    depends_on: *owner-ready
+  inventory-consumer-init:
+    <<: *hardened
+    profiles: [inventory]
+    image: *inventory
+    command: ["provision-consumer"]
+    environment: &warehouse
+      INVENTORY_TENANT_ID: *tenant
+      INVENTORY_ORGANIZATION_ID: *organization
+      INVENTORY_WAREHOUSE_ID: 49e7372b-0b8d-4363-b610-99ce38348825
+      NATS_URL: nats://nats:4222
+      NATS_PASSWORD: ${NATS_ADMIN_PASSWORD}
+    depends_on:
+      delivery-init:
+        condition: service_completed_successfully
+  inventory-worker:
+    <<: *hardened
+    profiles: [inventory]
+    image: *inventory
+    command: ["consume"]
+    restart: unless-stopped
+    environment:
+      <<: *warehouse
+      INVENTORY_MONGO_URI: *inventory-db
+      NATS_PASSWORD: ${NATS_INVENTORY_PASSWORD}
+    depends_on:
+      mongo-users:
+        condition: service_completed_successfully
+      inventory-consumer-init:
+        condition: service_completed_successfully
+  inventory-plan-relay:
+    <<: *hardened
+    profiles: [inventory]
+    image: *inventory
+    command: ["relay-plans"]
+    restart: unless-stopped
+    environment:
+      <<: *warehouse
+      INVENTORY_MONGO_URI: *inventory-db
+      NATS_PASSWORD: ${NATS_INVENTORY_PLAN_PASSWORD}
+    depends_on:
+      mongo-users:
+        condition: service_completed_successfully
+      delivery-init:
+        condition: service_completed_successfully
+
+  # --- manufacturing: products, BOMs, production runs ---------------------------------
+  manufacturing:
+    <<: *hardened
+    profiles: [manufacturing]
+    image: ${ERP4US_IMAGE_MANUFACTURING:?Run erpctl up}
+    restart: unless-stopped
+    environment:
+      <<: *identity-env
+      ERP4US_BIND: 0.0.0.0:8090
+      ERP4US_HEALTH: 8090/health/ready
+      MANUFACTURING_MONGODB_URI: mongodb://manufacturing_app:${MANUFACTURING_DB_PASSWORD}@mongo:27017/manufacturing?replicaSet=erp4us&serverSelectionTimeoutMS=3000&w=majority
+    volumes: [*policy, *jwks]
+    healthcheck: *owner-health
+    depends_on: *owner-ready
+
+  # --- diagnostics: health and runtime reads for administrators -----------------------
+  diagnostics:
+    <<: *hardened
+    profiles: [diagnostics]
+    image: ${ERP4US_IMAGE_DIAGNOSTICS:?Run erpctl up}
+    restart: unless-stopped
+    environment:
+      <<: *identity-env
+      ERP4US_BIND: 0.0.0.0:8091
+      ERP4US_HEALTH: 8091/health/ready
+      NATS_URL: nats://nats:4222
+      # Fixed JetStream metadata reads and Article Relay heartbeat/interval observation only.
+      NATS_PASSWORD: ${NATS_DIAGNOSTICS_PASSWORD}
+    volumes: [*policy, *jwks]
+    healthcheck: *owner-health
+    depends_on:
+      identity-keys:
+        condition: service_completed_successfully
+      nats:
+        condition: service_healthy
+
+networks:
+  model:
+    internal: true
+  model-egress:
+    # Only a real provider needs the internet; the default test model does not.
+    internal: ${ERP4US_MODEL_EGRESS_INTERNAL:-true}
+  objects:
+    internal: true
+  identity-db:
+    internal: true
 
 volumes:
   mongo-data:
+  jetstream-data:
+  object-data:
+  keycloak-db:
+  identity-keys:
+  registry-ledger:

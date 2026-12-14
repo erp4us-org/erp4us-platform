@@ -1,6 +1,8 @@
 use std::{
+    ffi::OsString,
     fs::File,
     io::{self, Write},
+    net::IpAddr,
     path::PathBuf,
     process::ExitCode,
 };
@@ -16,6 +18,7 @@ use erpctl::release::{
     Architecture, Channel, ComponentSelection, Manifest, ReleaseError, SignatureCheck, TrustPolicy,
     VerifiedManifest,
 };
+use erpctl::stack::{self, InitOptions, StackError, StackProfile, UpOptions};
 use semver::Version;
 use serde::Serialize;
 
@@ -27,9 +30,13 @@ struct Cli {
     #[arg(long, global = true, value_enum, default_value_t = Output::Text)]
     output: Output,
 
-    /// Operator-owned deployment directory (its parent must exist).
-    #[arg(long, global = true, default_value = "/var/lib/erp4us")]
+    /// Operator-owned private deployment directory (its parent must exist).
+    #[arg(long, global = true, default_value = ".erp4us")]
     root: PathBuf,
+
+    /// erp4us-platform directory with compose.yaml and images.lock (for up, down, compose).
+    #[arg(long, global = true, default_value = ".")]
+    platform_dir: PathBuf,
 
     #[command(subcommand)]
     command: Command,
@@ -43,7 +50,7 @@ enum Output {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Initialize deployment identity and policy without starting services.
+    /// Initialize the deployment and generate every secret and certificate of the stack.
     Init {
         #[arg(long, value_enum, default_value_t = Profile::Production)]
         profile: Profile,
@@ -51,6 +58,41 @@ enum Command {
         channel: Option<Channel>,
         #[arg(long)]
         dry_run: bool,
+        /// Host name users open over HTTPS [default: erp4us.localhost].
+        #[arg(long)]
+        host: Option<String>,
+        /// HTTPS port of the host [default: 443].
+        #[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
+        port: Option<u16>,
+        /// Address the HTTPS port binds to [default: 127.0.0.1].
+        #[arg(long)]
+        listen: Option<IpAddr>,
+    },
+    /// Start the stack (core plus selected profiles) and wait until it is healthy.
+    Up {
+        /// Business profiles to add to the core; repeat or use `all`.
+        #[arg(long = "profile", value_enum)]
+        profiles: Vec<StackProfile>,
+        /// Development only: build the Backend images from this erp4us checkout.
+        #[arg(long)]
+        build_from: Option<PathBuf>,
+        /// Development only: build the Workspace UI image from this erp4us-ui checkout.
+        #[arg(long)]
+        ui_from: Option<PathBuf>,
+        /// Seconds to wait for health after starting the containers.
+        #[arg(long, default_value_t = 600)]
+        wait_timeout: u64,
+    },
+    /// Stop and remove the stack's containers; data stays unless --volumes.
+    Down {
+        /// Also delete every database, document and key store. Cannot be undone.
+        #[arg(long)]
+        volumes: bool,
+    },
+    /// Run a docker compose subcommand on the stack, e.g. `erpctl compose -- logs keycloak`.
+    Compose {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
+        args: Vec<OsString>,
     },
     /// Install the loopback-only Master Data development stack from a signed release.
     Install {
@@ -457,6 +499,10 @@ enum CliError {
     Baseline(BaselineError),
     #[error(transparent)]
     Reset(ResetError),
+    #[error(transparent)]
+    Stack(#[from] StackError),
+    #[error("docker compose exited with status {0}")]
+    Passthrough(i32),
     #[error("cannot write command output")]
     Output,
 }
@@ -589,6 +635,24 @@ impl CliError {
             Self::Reset(ResetError::Evidence) => ("reset_evidence_mismatch", 9),
             Self::Reset(ResetError::Stale) => ("stale_reset_plan", 8),
             Self::Reset(ResetError::Install(_) | ResetError::Release(_)) => ("internal", 1),
+            Self::Stack(
+                StackError::InvalidHost
+                | StackError::UnsupportedPath
+                | StackError::InvalidLock(_)
+                | StackError::InvalidCheckout(..)
+                | StackError::MissingPlatformFile(_),
+            ) => ("invalid_stack_input", 6),
+            Self::Stack(StackError::NotInitialized) => ("not_initialized", 7),
+            Self::Stack(StackError::Conflict(_) | StackError::LegacyInstall) => {
+                ("deployment_conflict", 8)
+            }
+            Self::Stack(StackError::UnsafeState) => ("invalid_config", 6),
+            Self::Stack(StackError::Unpublished(_)) => ("images_unpublished", 5),
+            Self::Stack(StackError::Io(_)) => ("stack_io", 3),
+            Self::Stack(StackError::DockerMissing) => ("docker_missing", 9),
+            Self::Stack(StackError::Compose(_) | StackError::Timeout(_)) => ("compose_failed", 9),
+            Self::Stack(_) => ("internal", 1),
+            Self::Passthrough(_) => ("compose_failed", 9),
             Self::Version | Self::Output => ("internal", 1),
         }
     }
@@ -596,7 +660,7 @@ impl CliError {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    match run(cli.command, cli.output, &cli.root) {
+    match run(cli.command, cli.output, &cli.root, &cli.platform_dir) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             let (code, status) = error.kind();
@@ -611,8 +675,64 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(command: Command, output: Output, root: &std::path::Path) -> Result<(), CliError> {
+fn run(
+    command: Command,
+    output: Output,
+    root: &std::path::Path,
+    platform: &std::path::Path,
+) -> Result<(), CliError> {
     match command {
+        Command::Up {
+            profiles,
+            build_from,
+            ui_from,
+            wait_timeout,
+        } => {
+            let result = stack::up(
+                root,
+                platform,
+                &UpOptions {
+                    profiles,
+                    backend: build_from,
+                    ui: ui_from,
+                    wait_timeout,
+                },
+            )?;
+            write_result(
+                output,
+                &result,
+                format_args!(
+                    "erp4us is running at {}\nSign in as {}; the first-login password is in {} \
+                     (Keycloak asks you to replace it).\nTo avoid browser warnings, trust {}.",
+                    result.url,
+                    result.admin_user,
+                    result.admin_password_file.display(),
+                    result.ca_certificate.display(),
+                ),
+            )
+        }
+        Command::Down { volumes } => {
+            stack::down(root, platform, volumes)?;
+            write_result(
+                output,
+                &serde_json::json!({"state": "down", "volumes_deleted": volumes}),
+                format_args!(
+                    "Stack stopped{}",
+                    if volumes {
+                        " and its data deleted"
+                    } else {
+                        "; data kept"
+                    }
+                ),
+            )
+        }
+        Command::Compose { args } => {
+            let status = stack::passthrough(root, platform, &args)?;
+            match status.code() {
+                Some(0) => Ok(()),
+                code => Err(CliError::Passthrough(code.unwrap_or(-1))),
+            }
+        }
         Command::Reset { command } => {
             let (input, expected) = match command {
                 ResetCommand::Plan(input) => (input, None),
@@ -746,21 +866,43 @@ fn run(command: Command, output: Output, root: &std::path::Path) -> Result<(), C
             profile,
             channel,
             dry_run,
+            host,
+            port,
+            listen,
         } => {
+            if host.as_deref().is_some_and(|host| !stack::valid_host(host)) {
+                return Err(StackError::InvalidHost.into());
+            }
             let result = DeploymentConfig::init(
                 root,
                 profile,
                 channel.unwrap_or_else(|| profile.default_channel()),
                 dry_run,
             )?;
+            let summary = format!(
+                "{} ({}, {})",
+                result.action.description(),
+                result.profile.as_str(),
+                result.channel.as_str(),
+            );
+            if dry_run {
+                return write_result(output, &result, format_args!("{summary}"));
+            }
+            let stack = stack::init(root, &InitOptions { host, port, listen })?;
             write_result(
                 output,
-                &result,
+                &serde_json::json!({
+                    "action": result.action,
+                    "profile": result.profile,
+                    "channel": result.channel,
+                    "deployment_id": result.deployment_id,
+                    "stack": &stack,
+                }),
                 format_args!(
-                    "{} ({}, {})",
-                    result.action.description(),
-                    result.profile.as_str(),
-                    result.channel.as_str(),
+                    "{summary}\nStack secrets and certificates {} in {}\nNext: erpctl up, then open {}",
+                    stack.action,
+                    stack.directory.display(),
+                    stack.url,
                 ),
             )
         }

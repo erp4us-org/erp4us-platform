@@ -1,0 +1,230 @@
+use std::os::unix::fs::PermissionsExt;
+
+use serde_json::Value;
+
+use super::*;
+
+const LOCK: &str = include_str!("../../../../images.lock");
+
+fn root() -> (tempfile::TempDir, PathBuf) {
+    let parent = tempfile::tempdir().unwrap();
+    let root = parent.path().join("deployment");
+    fs::create_dir(&root).unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+    (parent, root)
+}
+
+fn mode(path: &Path) -> u32 {
+    fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+#[test]
+fn hosts_follow_the_workspace_origin_rule() {
+    for host in ["erp4us.localhost", "erp.example.com", "a-1.b2.test"] {
+        assert!(valid_host(host), "{host}");
+    }
+    for host in [
+        "localhost",
+        "Erp.example.com",
+        "-erp.example.com",
+        "erp..example.com",
+        "erp.example.com.",
+        "erp.example.1com",
+        "erp_1.example.com",
+        "127.0.0.1",
+    ] {
+        assert!(!valid_host(host), "{host}");
+    }
+}
+
+#[test]
+fn committed_lock_lists_every_image_and_pins_keycloak() {
+    let lock = parse_lock(LOCK).unwrap();
+    assert_eq!(lock.len(), IMAGES.len());
+    assert!(lock["keycloak"].as_deref().is_some_and(valid_reference));
+}
+
+#[test]
+fn lock_rejects_tags_unknown_and_duplicate_images() {
+    let all = |extra: &str| {
+        let mut text = IMAGES
+            .iter()
+            .map(|(name, _, _)| format!("{name}=\n"))
+            .collect::<String>();
+        text.push_str(extra);
+        text
+    };
+    let digest = "a".repeat(64);
+    let pinned = format!("ghcr.io/erp4us-org/x@sha256:{digest}");
+    assert!(parse_lock(&all("")).is_ok());
+    assert!(parse_lock(&all("ui=x\n")).is_err());
+    assert!(parse_lock(&all("unknown=\n")).is_err());
+    assert!(parse_lock(&all(&format!("ui={pinned}\n"))).is_err());
+    let replaced = all("").replace("ui=\n", &format!("ui={pinned}\n"));
+    assert_eq!(parse_lock(&replaced).unwrap()["ui"], Some(pinned.clone()));
+    let tagged = all("").replace("ui=\n", "ui=ghcr.io/erp4us-org/x:latest\n");
+    assert!(parse_lock(&tagged).is_err());
+    assert!(parse_lock("ui=\n").is_err());
+}
+
+#[test]
+fn init_writes_a_private_complete_stack_once() {
+    let (_parent, root) = root();
+    let created = init(&root, &InitOptions::default()).unwrap();
+    assert_eq!(created.action, "created");
+    assert_eq!(created.url, "https://erp4us.localhost");
+    let dir = root.join(STATE);
+    assert_eq!(mode(&dir), 0o700);
+    assert_eq!(mode(&dir.join("secrets")), 0o700);
+    for private in ["compose.env", "admin-password", "install.json"] {
+        assert_eq!(mode(&dir.join(private)), 0o600, "{private}");
+    }
+    let env = fs::read_to_string(dir.join("compose.env")).unwrap();
+    for name in generate_names() {
+        let line = env
+            .lines()
+            .find(|line| line.starts_with(&format!("{name}=")))
+            .unwrap_or_else(|| panic!("{name} missing"));
+        assert_eq!(line.len(), name.len() + 1 + 64, "{name}");
+    }
+    assert!(env.contains("ERP4US_ORIGIN=https://erp4us.localhost\n"));
+    assert!(env.contains("ERP4US_LISTEN=127.0.0.1\n"));
+
+    let install: Install =
+        serde_json::from_slice(&fs::read(dir.join("install.json")).unwrap()).unwrap();
+    let policy: Value =
+        serde_json::from_slice(&fs::read(dir.join("identity-policy.json")).unwrap()).unwrap();
+    assert_eq!(policy["issuer"], "https://erp4us.localhost/realms/erp4us");
+    assert_eq!(policy["audience"], AUDIENCE);
+    let admin = &policy["principals"][install.admin_subject.to_string()];
+    let permissions = admin["grants"][0]["permissions"].as_array().unwrap();
+    for needed in [
+        "master-data.article.register",
+        "documents.upload",
+        "sales.quotation.issue",
+        "procurement.purchase-order.issue",
+        "inventory.purchase-receipt.post",
+        "sales.order.dispatch",
+    ] {
+        assert!(permissions.iter().any(|p| p == needed), "{needed}");
+    }
+
+    let realm: Value =
+        serde_json::from_slice(&fs::read(dir.join("secrets/keycloak-realm.json")).unwrap())
+            .unwrap();
+    let password = fs::read_to_string(dir.join("admin-password")).unwrap();
+    let user = &realm["users"][0];
+    assert_eq!(user["id"], install.admin_subject.to_string());
+    assert_eq!(user["credentials"][0]["value"], password.trim());
+    assert_eq!(user["credentials"][0]["temporary"], true);
+    let client = &realm["clients"][0];
+    assert_eq!(client["clientId"], CLIENT);
+    assert_eq!(client["publicClient"], true);
+    assert_eq!(client["directAccessGrantsEnabled"], false);
+    assert_eq!(
+        client["redirectUris"][0],
+        "https://erp4us.localhost/auth/callback"
+    );
+    let oidc: Value =
+        serde_json::from_slice(&fs::read(dir.join("demo-oidc.json")).unwrap()).unwrap();
+    assert_eq!(oidc["workspaceOrigin"], "https://erp4us.localhost");
+
+    let site = fs::read_to_string(dir.join("tls/site.pem")).unwrap();
+    assert_eq!(site.matches("BEGIN CERTIFICATE").count(), 2);
+    assert!(
+        fs::read_to_string(dir.join("secrets/site.key"))
+            .unwrap()
+            .contains("PRIVATE KEY")
+    );
+    assert!(!dir.join("tls/ca.key").exists());
+
+    let before = fs::read(dir.join("compose.env")).unwrap();
+    let again = init(&root, &InitOptions::default()).unwrap();
+    assert_eq!(again.action, "unchanged");
+    assert_eq!(fs::read(dir.join("compose.env")).unwrap(), before);
+    let other = InitOptions {
+        host: Some("erp.example.com".to_owned()),
+        ..InitOptions::default()
+    };
+    assert!(matches!(init(&root, &other), Err(StackError::Conflict(_))));
+    assert_eq!(
+        fs::read_dir(&root).unwrap().count(),
+        1,
+        "no temporary directories remain"
+    );
+}
+
+#[test]
+fn custom_port_is_part_of_every_origin() {
+    let (_parent, root) = root();
+    let options = InitOptions {
+        host: Some("erp.example.com".to_owned()),
+        port: Some(8443),
+        listen: Some("0.0.0.0".parse().unwrap()),
+    };
+    assert_eq!(
+        init(&root, &options).unwrap().url,
+        "https://erp.example.com:8443"
+    );
+    let dir = root.join(STATE);
+    let policy: Value =
+        serde_json::from_slice(&fs::read(dir.join("identity-policy.json")).unwrap()).unwrap();
+    assert_eq!(
+        policy["issuer"],
+        "https://erp.example.com:8443/realms/erp4us"
+    );
+    let env = fs::read_to_string(dir.join("compose.env")).unwrap();
+    assert!(env.contains("ERP4US_PORT=8443\n") && env.contains("ERP4US_LISTEN=0.0.0.0\n"));
+}
+
+#[test]
+fn invalid_hosts_leave_nothing_behind() {
+    let (_parent, root) = root();
+    let options = InitOptions {
+        host: Some("localhost".to_owned()),
+        ..InitOptions::default()
+    };
+    assert!(matches!(
+        init(&root, &options),
+        Err(StackError::InvalidHost)
+    ));
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+}
+
+fn generate_names() -> Vec<&'static str> {
+    vec![
+        "MONGO_ROOT_PASSWORD",
+        "KEYCLOAK_ADMIN_PASSWORD",
+        "KEYCLOAK_DB_PASSWORD",
+        "NATS_ADMIN_PASSWORD",
+        "DOCUMENTS_DB_PASSWORD",
+    ]
+}
+
+#[test]
+fn every_compose_variable_is_generated() {
+    let compose = include_str!("../../../../compose.yaml");
+    let (_parent, root) = root();
+    init(&root, &InitOptions::default()).unwrap();
+    let env = fs::read_to_string(root.join(STATE).join("compose.env")).unwrap();
+    let mut rest = compose;
+    while let Some(start) = rest.find("${") {
+        rest = &rest[start + 2..];
+        let end = rest.find(['}', ':', '-']).unwrap();
+        let name = &rest[..end];
+        let optional = name.starts_with("ERP4US_MODEL_")
+            || name.starts_with("ERP4US_IMAGE_")
+            || name == "ERP4US_HEALTH%%/*"
+            || name == "ERP4US_HEALTH#*/";
+        assert!(
+            optional || env.contains(&format!("\n{name}=")),
+            "{name} is not generated"
+        );
+    }
+    for (name, _, _) in IMAGES {
+        assert!(
+            compose.contains(&format!("${{{}:?", variable(name))),
+            "{name}"
+        );
+    }
+}

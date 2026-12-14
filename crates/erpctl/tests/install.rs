@@ -64,7 +64,8 @@ fn installer_rejects_demo_and_production_before_accessing_any_artifacts() {
                 "invalid_backup"
             );
         }
-        assert_eq!(fs::read_dir(root).unwrap().count(), 1);
+        // deployment.json and the generated stack directory only.
+        assert_eq!(fs::read_dir(root).unwrap().count(), 2);
     }
 }
 

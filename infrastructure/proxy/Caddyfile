@@ -1,0 +1,44 @@
+# TLS entry point of the self-hosted stack. The only published port; everything else
+# stays on private Compose networks. erpctl init issues the certificate.
+{
+	admin off
+	auto_https disable_redirects
+	http_port 8080
+	https_port 8443
+	persist_config off
+}
+
+{$ERP4US_HOST} {
+	tls /etc/erp4us/tls/site.pem /run/erp4us/site.key
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	# Keycloak: login pages, OIDC endpoints and the administration console.
+	@identity path /realms/* /resources/* /admin/*
+	handle @identity {
+		reverse_proxy keycloak:8080
+	}
+
+	# Owners the Workspace image does not route itself.
+	@documents path /v1/documents /v1/documents/*
+	handle @documents {
+		reverse_proxy documents:8100
+	}
+	@registry path /v1/workspace/* /v1/admin/workspace-models /v1/admin/workspace-models/* /v1/admin/workspace-model-health /v1/registry/*
+	handle @registry {
+		reverse_proxy registry-peer:8096
+	}
+
+	# Workspace UI; it also routes the remaining /v1 calls to their owners.
+	handle {
+		reverse_proxy ui:8080
+	}
+}
+
+# Container health only; not published.
+http://:8080 {
+	respond /healthz 200
+}

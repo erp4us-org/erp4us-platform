@@ -1,0 +1,682 @@
+//! The self-hosted stack: `erpctl init` generates its secrets and `erpctl up` starts
+//! the single `compose.yaml` with the images pinned in `images.lock`.
+
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    fs::{self, File},
+    io::{self, Read},
+    net::IpAddr,
+    path::{Path, PathBuf, absolute},
+    process::{Command, ExitStatus, Stdio},
+    thread::sleep,
+    time::{Duration, Instant},
+};
+
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+use uuid::Uuid;
+
+use crate::config::{DeploymentConfig, private};
+
+mod generate;
+
+/// The installation's company scope; the NATS subjects carry the same tenant.
+pub const TENANT: &str = "ddcae139-c1e8-47d2-8b48-349cb6f30ce5";
+pub const ORGANIZATION: &str = "3e793fb5-75a7-45f6-8f66-45a58fcec674";
+const REALM: &str = "erp4us";
+/// The Workspace UI accepts only this client ID.
+const CLIENT: &str = "erp4us-workspace";
+const AUDIENCE: &str = "erp4us";
+const GATEWAY_HOST: &str = "model-gateway.erp4us.internal";
+const STATE: &str = "stack";
+const SCHEMA_VERSION: u32 = 1;
+const LOCK_LIMIT: u64 = 16 * 1024;
+const BUILD_TIMEOUT: Duration = Duration::from_secs(2 * 60 * 60);
+const PULL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+
+#[derive(Debug, Error)]
+pub enum StackError {
+    #[error(
+        "the host name must be a lowercase DNS name with at least one dot, such as erp4us.localhost or erp.example.com"
+    )]
+    InvalidHost,
+    #[error("the deployment directory path must not contain quotes, colons or line breaks")]
+    UnsupportedPath,
+    #[error("no stack has been generated; run erpctl init first")]
+    NotInitialized,
+    #[error(
+        "the stack was generated for {0}; remove the deployment directory to start over with other settings"
+    )]
+    Conflict(String),
+    #[error("the stack directory is incomplete, not private or was changed by hand")]
+    UnsafeState,
+    #[error("this deployment holds a signed Master Data install; use a separate --root")]
+    LegacyInstall,
+    #[error("{0} is missing; run erpctl in the erp4us-platform directory or pass --platform-dir")]
+    MissingPlatformFile(&'static str),
+    #[error("images.lock line {0} is not NAME=REFERENCE@sha256:DIGEST for a known image")]
+    InvalidLock(usize),
+    #[error(
+        "images not published yet: {0}. For development, build them with --build-from BACKEND_CHECKOUT and --ui-from UI_CHECKOUT"
+    )]
+    Unpublished(String),
+    #[error("{0} is not a checkout of the {1} repository")]
+    InvalidCheckout(String, &'static str),
+    #[error("the system random number generator is unavailable")]
+    Random,
+    #[error("cannot create the local certificates")]
+    Certificate,
+    #[error("cannot encode the stack configuration")]
+    Encode,
+    #[error("Docker is not installed or is not on PATH")]
+    DockerMissing,
+    #[error("docker compose {0} failed; see its output above")]
+    Compose(&'static str),
+    #[error("docker compose {0} timed out")]
+    Timeout(&'static str),
+    #[error("cannot access the stack files ({0})")]
+    Io(io::ErrorKind),
+}
+
+impl From<io::Error> for StackError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error.kind())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Install {
+    schema_version: u32,
+    pub host: String,
+    pub port: u16,
+    pub listen: IpAddr,
+    pub admin_subject: Uuid,
+}
+
+/// Operator choices for `erpctl init`; `None` keeps the stored or default value.
+#[derive(Default)]
+pub struct InitOptions {
+    pub host: Option<String>,
+    pub port: Option<u16>,
+    pub listen: Option<IpAddr>,
+}
+
+#[derive(Serialize)]
+pub struct InitReport {
+    pub action: &'static str,
+    pub url: String,
+    pub admin_user: &'static str,
+    pub admin_password_file: PathBuf,
+    pub ca_certificate: PathBuf,
+    pub directory: PathBuf,
+}
+
+fn origin(host: &str, port: u16) -> String {
+    match port {
+        443 => format!("https://{host}"),
+        port => format!("https://{host}:{port}"),
+    }
+}
+
+/// The Workspace UI requires a dotted HTTPS host; `*.localhost` resolves to loopback.
+pub fn valid_host(host: &str) -> bool {
+    let labels: Vec<&str> = host.split('.').collect();
+    host.len() <= 253
+        && labels.len() >= 2
+        && labels.iter().all(|label| {
+            (1..=63).contains(&label.len())
+                && label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+        })
+        && labels
+            .last()
+            .is_some_and(|tld| tld.starts_with(|c: char| c.is_ascii_lowercase()))
+}
+
+fn report(action: &'static str, dir: &Path, install: &Install) -> InitReport {
+    InitReport {
+        action,
+        url: origin(&install.host, install.port),
+        admin_user: "admin",
+        admin_password_file: dir.join("admin-password"),
+        ca_certificate: dir.join("tls/ca.pem"),
+        directory: dir.to_path_buf(),
+    }
+}
+
+/// Generate the stack once into `ROOT/stack`. The deployment root must already exist.
+pub fn init(root: &Path, options: &InitOptions) -> Result<InitReport, StackError> {
+    let root = DeploymentConfig::normalize_root(root).map_err(|_| StackError::UnsafeState)?;
+    let dir = root.join(STATE);
+    let text = dir.to_str().ok_or(StackError::UnsupportedPath)?;
+    if text.contains(['\'', ':', '\n', '\r']) {
+        return Err(StackError::UnsupportedPath);
+    }
+    if let Some(existing) = read_install(&dir)? {
+        return unchanged(&dir, existing, options);
+    }
+    let host = options
+        .host
+        .clone()
+        .unwrap_or_else(|| "erp4us.localhost".to_owned());
+    if !valid_host(&host) {
+        return Err(StackError::InvalidHost);
+    }
+    let install = Install {
+        schema_version: SCHEMA_VERSION,
+        host,
+        port: options.port.unwrap_or(443),
+        listen: options
+            .listen
+            .unwrap_or(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)),
+        admin_subject: generate::subject(),
+    };
+    let pending = tempfile::Builder::new()
+        .prefix(".stack-")
+        .tempdir_in(&root)?;
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(pending.path(), fs::Permissions::from_mode(0o700))?;
+    }
+    generate::populate(pending.path(), &install, &dir)?;
+    match fs::rename(pending.path(), &dir) {
+        Ok(()) => {
+            File::open(&root)?.sync_all()?;
+            Ok(report("created", &dir, &install))
+        }
+        // A concurrent init won; report its stack if the settings agree.
+        Err(_) if dir.exists() => {
+            let existing = read_install(&dir)?.ok_or(StackError::UnsafeState)?;
+            unchanged(&dir, existing, options)
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn unchanged(
+    dir: &Path,
+    existing: Install,
+    options: &InitOptions,
+) -> Result<InitReport, StackError> {
+    let differs = options
+        .host
+        .as_ref()
+        .is_some_and(|host| *host != existing.host)
+        || options.port.is_some_and(|port| port != existing.port)
+        || options
+            .listen
+            .is_some_and(|listen| listen != existing.listen);
+    if differs {
+        return Err(StackError::Conflict(origin(&existing.host, existing.port)));
+    }
+    Ok(report("unchanged", dir, &existing))
+}
+
+fn read_private(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, StackError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() && private(&metadata) => {}
+        Ok(_) => return Err(StackError::UnsafeState),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    }
+    let mut data = Vec::new();
+    File::open(path)?.take(limit + 1).read_to_end(&mut data)?;
+    if data.len() as u64 > limit {
+        return Err(StackError::UnsafeState);
+    }
+    Ok(Some(data))
+}
+
+fn read_install(dir: &Path) -> Result<Option<Install>, StackError> {
+    match fs::symlink_metadata(dir) {
+        Ok(metadata) if metadata.is_dir() && private(&metadata) => {}
+        Ok(_) => return Err(StackError::UnsafeState),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    }
+    let data = read_private(&dir.join("install.json"), 4096)?.ok_or(StackError::UnsafeState)?;
+    let install: Install = serde_json::from_slice(&data).map_err(|_| StackError::UnsafeState)?;
+    if install.schema_version != SCHEMA_VERSION || !valid_host(&install.host) {
+        return Err(StackError::UnsafeState);
+    }
+    Ok(Some(install))
+}
+
+/// Optional groups of business owners on top of the core.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, clap::ValueEnum, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StackProfile {
+    Sales,
+    Purchasing,
+    Inventory,
+    Manufacturing,
+    Diagnostics,
+    All,
+}
+
+impl StackProfile {
+    const BUSINESS: [Self; 5] = [
+        Self::Sales,
+        Self::Purchasing,
+        Self::Inventory,
+        Self::Manufacturing,
+        Self::Diagnostics,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Sales => "sales",
+            Self::Purchasing => "purchasing",
+            Self::Inventory => "inventory",
+            Self::Manufacturing => "manufacturing",
+            Self::Diagnostics => "diagnostics",
+            Self::All => "all",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Source {
+    Backend(&'static str),
+    Ui,
+    Published,
+}
+
+/// Every image in images.lock: name, selecting profile (None = core), source and
+/// the service in compose.build.yaml that builds it.
+const IMAGES: [(&str, Option<StackProfile>, Source); 11] = [
+    ("master-data", None, Source::Backend("master-data")),
+    ("registry", None, Source::Backend("registry")),
+    ("documents", None, Source::Backend("documents")),
+    ("article-delivery", None, Source::Backend("delivery-init")),
+    ("ui", None, Source::Ui),
+    ("keycloak", None, Source::Published),
+    ("sales", Some(StackProfile::Sales), Source::Backend("sales")),
+    (
+        "procurement",
+        Some(StackProfile::Purchasing),
+        Source::Backend("procurement"),
+    ),
+    (
+        "inventory",
+        Some(StackProfile::Inventory),
+        Source::Backend("inventory"),
+    ),
+    (
+        "manufacturing",
+        Some(StackProfile::Manufacturing),
+        Source::Backend("manufacturing"),
+    ),
+    (
+        "diagnostics",
+        Some(StackProfile::Diagnostics),
+        Source::Backend("diagnostics"),
+    ),
+];
+
+fn variable(name: &str) -> String {
+    format!(
+        "ERP4US_IMAGE_{}",
+        name.to_ascii_uppercase().replace('-', "_")
+    )
+}
+
+fn local_tag(name: &str) -> String {
+    format!("erp4us-local/{name}:dev")
+}
+
+fn valid_reference(reference: &str) -> bool {
+    let Some((repository, digest)) = reference.split_once("@sha256:") else {
+        return false;
+    };
+    digest.len() == 64
+        && digest
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        && !repository.is_empty()
+        && repository.contains('/')
+        && repository.bytes().all(|byte| {
+            byte.is_ascii_lowercase()
+                || byte.is_ascii_digit()
+                || matches!(byte, b'.' | b'/' | b'_' | b'-' | b':')
+        })
+}
+
+/// Parse images.lock: every known image exactly once, each pinned by digest or empty.
+pub fn parse_lock(text: &str) -> Result<BTreeMap<&'static str, Option<String>>, StackError> {
+    let mut images = BTreeMap::new();
+    for (index, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let invalid = StackError::InvalidLock(index + 1);
+        let (name, value) = line
+            .split_once('=')
+            .ok_or(StackError::InvalidLock(index + 1))?;
+        let known = IMAGES
+            .iter()
+            .find(|(known, _, _)| *known == name.trim())
+            .ok_or(StackError::InvalidLock(index + 1))?
+            .0;
+        let value = value.trim();
+        let reference = match value {
+            "" => None,
+            value if valid_reference(value) => Some(value.to_owned()),
+            _ => return Err(invalid),
+        };
+        if images.insert(known, reference).is_some() {
+            return Err(invalid);
+        }
+    }
+    if images.len() != IMAGES.len() {
+        return Err(StackError::InvalidLock(text.lines().count() + 1));
+    }
+    Ok(images)
+}
+
+/// Where `up` takes the images from; checkouts select the development fallback.
+pub struct UpOptions {
+    pub profiles: Vec<StackProfile>,
+    pub backend: Option<PathBuf>,
+    pub ui: Option<PathBuf>,
+    pub wait_timeout: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Selection {
+    images: BTreeMap<String, String>,
+    build: bool,
+    profiles: Vec<String>,
+}
+
+#[derive(Serialize)]
+pub struct UpReport {
+    pub url: String,
+    pub profiles: Vec<StackProfile>,
+    pub built: Vec<&'static str>,
+    pub admin_user: &'static str,
+    pub admin_password_file: PathBuf,
+    pub ca_certificate: PathBuf,
+}
+
+struct Stack {
+    dir: PathBuf,
+    install: Install,
+    project: String,
+    platform: PathBuf,
+}
+
+impl Stack {
+    fn open(root: &Path, platform: &Path) -> Result<Self, StackError> {
+        let config = DeploymentConfig::load(root).map_err(|_| StackError::NotInitialized)?;
+        let root = DeploymentConfig::normalize_root(root).map_err(|_| StackError::UnsafeState)?;
+        if ["installed.release", "install.intent"]
+            .iter()
+            .any(|name| root.join(name).exists())
+        {
+            return Err(StackError::LegacyInstall);
+        }
+        let dir = root.join(STATE);
+        let install = read_install(&dir)?.ok_or(StackError::NotInitialized)?;
+        read_private(&dir.join("compose.env"), 16 * 1024)?.ok_or(StackError::UnsafeState)?;
+        let platform = absolute(platform)?;
+        for name in ["compose.yaml", "compose.build.yaml", "images.lock"] {
+            if !platform.join(name).is_file() {
+                return Err(StackError::MissingPlatformFile(name));
+            }
+        }
+        Ok(Self {
+            dir,
+            install,
+            project: format!("erp4us-{}", config.deployment_id().simple()),
+            platform,
+        })
+    }
+
+    fn lock(&self) -> Result<BTreeMap<&'static str, Option<String>>, StackError> {
+        let mut text = String::new();
+        File::open(self.platform.join("images.lock"))?
+            .take(LOCK_LIMIT)
+            .read_to_string(&mut text)
+            .map_err(|_| StackError::InvalidLock(0))?;
+        parse_lock(&text)
+    }
+
+    /// The image selection of the last `up`, or the lock with local placeholders.
+    fn selection(&self) -> Result<Selection, StackError> {
+        if let Some(data) = read_private(&self.dir.join("selection.json"), 16 * 1024)? {
+            return serde_json::from_slice(&data).map_err(|_| StackError::UnsafeState);
+        }
+        let images = self
+            .lock()?
+            .into_iter()
+            .map(|(name, reference)| (variable(name), reference.unwrap_or_else(|| local_tag(name))))
+            .collect();
+        Ok(Selection {
+            images,
+            build: false,
+            profiles: Vec::new(),
+        })
+    }
+
+    fn compose(&self, selection: &Selection, sources: &[(&str, &Path)]) -> Command {
+        let mut command = Command::new("docker");
+        for (name, _) in std::env::vars_os() {
+            if name.to_string_lossy().starts_with("COMPOSE_") {
+                command.env_remove(name);
+            }
+        }
+        command
+            .arg("compose")
+            .arg("--project-directory")
+            .arg(&self.platform)
+            .arg("--project-name")
+            .arg(&self.project)
+            .arg("--file")
+            .arg(self.platform.join("compose.yaml"));
+        if selection.build {
+            command
+                .arg("--file")
+                .arg(self.platform.join("compose.build.yaml"));
+        }
+        command
+            .arg("--env-file")
+            .arg(self.dir.join("compose.env"))
+            .envs(&selection.images)
+            .envs(sources.iter().copied());
+        for profile in &selection.profiles {
+            command.args(["--profile", profile]);
+        }
+        command
+    }
+}
+
+fn checkout(path: &Path, marker: &str, repository: &'static str) -> Result<PathBuf, StackError> {
+    let path = absolute(path)?;
+    if !path.join(marker).is_file() {
+        return Err(StackError::InvalidCheckout(
+            path.display().to_string(),
+            repository,
+        ));
+    }
+    Ok(path)
+}
+
+/// Run a Compose command with its output shown to the operator on standard error.
+fn run(mut command: Command, operation: &'static str, timeout: Duration) -> Result<(), StackError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(io::stderr()))
+        .stderr(Stdio::inherit())
+        .spawn()
+        .map_err(|error| match error.kind() {
+            io::ErrorKind::NotFound => StackError::DockerMissing,
+            kind => StackError::Io(kind),
+        })?;
+    let started = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return match status.success() {
+                true => Ok(()),
+                false => Err(StackError::Compose(operation)),
+            };
+        }
+        if started.elapsed() > timeout {
+            crate::compose::kill_process_group(&mut child)?;
+            child.wait()?;
+            return Err(StackError::Timeout(operation));
+        }
+        sleep(Duration::from_millis(100));
+    }
+}
+
+/// Start the core and the selected profiles, pulling pinned images (or building them
+/// from checkouts), and wait until every service with a health check is healthy.
+pub fn up(root: &Path, platform: &Path, options: &UpOptions) -> Result<UpReport, StackError> {
+    let stack = Stack::open(root, platform)?;
+    let lock = stack.lock()?;
+    let backend = options
+        .backend
+        .as_deref()
+        .map(|path| checkout(path, "services/master-data/Dockerfile", "erp4us"))
+        .transpose()?;
+    let ui = options
+        .ui
+        .as_deref()
+        .map(|path| checkout(path, "Dockerfile", "erp4us-ui"))
+        .transpose()?;
+    let mut profiles = options.profiles.clone();
+    if profiles.contains(&StackProfile::All) {
+        profiles = StackProfile::BUSINESS.to_vec();
+    }
+    profiles.sort();
+    profiles.dedup();
+
+    let mut images = BTreeMap::new();
+    let mut builds = Vec::new();
+    let mut missing = Vec::new();
+    for (name, profile, source) in IMAGES {
+        let selected = profile.is_none_or(|profile| profiles.contains(&profile));
+        let build = match source {
+            Source::Backend(service) if backend.is_some() => Some(service),
+            Source::Ui if ui.is_some() => Some("ui"),
+            _ => None,
+        };
+        let reference = match (build, &lock[name]) {
+            (Some(service), _) => {
+                if selected {
+                    builds.push(service);
+                }
+                local_tag(name)
+            }
+            (None, Some(reference)) => reference.clone(),
+            (None, None) => {
+                if selected {
+                    missing.push(name);
+                }
+                local_tag(name)
+            }
+        };
+        images.insert(variable(name), reference);
+    }
+    if !missing.is_empty() {
+        return Err(StackError::Unpublished(missing.join(", ")));
+    }
+    let selection = Selection {
+        images,
+        build: !builds.is_empty(),
+        profiles: profiles.iter().map(|p| p.name().to_owned()).collect(),
+    };
+    let mut sources = Vec::new();
+    if let Some(path) = &backend {
+        sources.push(("ERP4US_BACKEND_DIR", path.as_path()));
+    }
+    if let Some(path) = &ui {
+        sources.push(("ERP4US_UI_DIR", path.as_path()));
+    }
+    let data = serde_json::to_vec_pretty(&selection).map_err(|_| StackError::Encode)?;
+    let pending = tempfile::NamedTempFile::new_in(&stack.dir)?;
+    fs::write(pending.path(), data)?;
+    pending
+        .persist(stack.dir.join("selection.json"))
+        .map_err(|error| StackError::from(error.error))?;
+
+    if !builds.is_empty() {
+        let mut command = stack.compose(&selection, &sources);
+        command.arg("build").args(&builds);
+        run(command, "build", BUILD_TIMEOUT)?;
+    }
+    let mut command = stack.compose(&selection, &sources);
+    command.args(["pull", "--ignore-buildable", "--quiet"]);
+    run(command, "pull", PULL_TIMEOUT)?;
+    let wait = options.wait_timeout.to_string();
+    let mut command = stack.compose(&selection, &sources);
+    command.args([
+        "up",
+        "--detach",
+        "--no-build",
+        "--pull",
+        "never",
+        "--remove-orphans",
+        "--wait",
+        "--wait-timeout",
+        &wait,
+    ]);
+    run(
+        command,
+        "up",
+        Duration::from_secs(options.wait_timeout.saturating_add(300)),
+    )?;
+    Ok(UpReport {
+        url: origin(&stack.install.host, stack.install.port),
+        profiles,
+        built: builds,
+        admin_user: "admin",
+        admin_password_file: stack.dir.join("admin-password"),
+        ca_certificate: stack.dir.join("tls/ca.pem"),
+    })
+}
+
+/// Stop and remove the containers of every profile; data volumes stay unless `volumes`.
+pub fn down(root: &Path, platform: &Path, volumes: bool) -> Result<(), StackError> {
+    let stack = Stack::open(root, platform)?;
+    let mut selection = stack.selection()?;
+    selection.profiles = vec!["*".to_owned()];
+    let mut command = stack.compose(&selection, &[]);
+    command.args(["down", "--remove-orphans"]);
+    if volumes {
+        command.arg("--volumes");
+    }
+    run(command, "down", Duration::from_secs(600))
+}
+
+/// Run any `docker compose` subcommand against the stack (logs, ps, exec, ...).
+pub fn passthrough(
+    root: &Path,
+    platform: &Path,
+    args: &[OsString],
+) -> Result<ExitStatus, StackError> {
+    let stack = Stack::open(root, platform)?;
+    let selection = stack.selection()?;
+    let mut command = stack.compose(&selection, &[]);
+    command.args(args);
+    command.status().map_err(|error| match error.kind() {
+        io::ErrorKind::NotFound => StackError::DockerMissing,
+        kind => StackError::Io(kind),
+    })
+}
+
+#[cfg(test)]
+mod tests;

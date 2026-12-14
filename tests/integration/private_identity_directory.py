@@ -186,8 +186,9 @@ def rehearse(work, owner_checkout, binary):
         # The proof overlay supplies the pinned native runner instead.
         "ERP4US_MASTER_DATA_IMAGE=private-directory-owner-proof\n"
     )
-    base = ("docker", "compose", "--env-file", env_file, "-f", root / "compose.yaml",
-            "-f", root / "compose.private-identity-directory.yaml",
+    base = ("docker", "compose", "--env-file", env_file, "--project-directory", root,
+            "-f", root / "infrastructure/compose/legacy/compose.yaml",
+            "-f", root / "infrastructure/compose/legacy/compose.private-identity-directory.yaml",
             "-f", root / "tests/integration/compose.private-identity-directory.yaml")
     scripts = root / "infrastructure" / "compose"
     files = [

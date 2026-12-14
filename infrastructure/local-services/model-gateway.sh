@@ -2,7 +2,7 @@
 # Start the local LiteLLM gateway with TLS. Adapted from the infrastructure model-gateway.
 set -eu
 LITELLM_MASTER_KEY=$(cat /run/erp4us/model-gateway.key)
-: "${LITELLM_MASTER_KEY:?Run scripts/init-local-services.sh first}"
+: "${LITELLM_MASTER_KEY:?Run erpctl init first}"
 export LITELLM_MASTER_KEY
 # Only the provider overlay mounts an operator-supplied upstream key.
 if test -s /run/erp4us/model-provider.key; then

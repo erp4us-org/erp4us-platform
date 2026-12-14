@@ -15,16 +15,62 @@ production release yet). Formats: [release-manifest.md](release-manifest.md).
   resolved Compose snapshots private (mode `0700`/`0600`), out of Git and logs.
 - Never run `docker compose down --volumes` on a retained installation.
 
+## Self-hosted install
+
+The [README quickstart](../README.md#quickstart) runs `erpctl init` and `erpctl up` in
+the erp4us-platform directory. `init` writes everything into `.erp4us/` (git-ignored,
+`0700`): `deployment.json` and `stack/` with
+
+| File | Content |
+|---|---|
+| `compose.env` (`0600`) | Host, port, listen address and every database, NATS, Keycloak and S3 secret |
+| `admin-password` (`0600`) | First-login password of the Keycloak user `admin` (temporary) |
+| `secrets/` | Garage, model gateway and TLS keys, the Keycloak realm with `admin` |
+| `tls/ca.pem` | Local CA of the site and gateway certificates; its key is not kept |
+| `identity-policy.json` | Permissions of each Keycloak user (`admin`: all, company `ddcae139…`) |
+| `workspace-models.json`, `approval.json`, `demo-oidc.json` | Assistant, observer and Workspace sign-in settings |
+
+Files mounted into containers are `0644` inside the private directory because the
+containers run as other users. Back up `.erp4us/` with the volumes; it is the only copy
+of the secrets. `init --host erp.example.com [--port 443] [--listen 0.0.0.0]` sets the
+public name; the certificate comes from the local CA, so import `tls/ca.pem` in browsers
+or put a trusted TLS proxy in front. Re-running `init` changes nothing; other settings
+require a new directory.
+
+`up [--profile sales|purchasing|inventory|manufacturing|diagnostics|all]` pulls the
+images in `images.lock`, starts the core (MongoDB, NATS, Keycloak with PostgreSQL,
+Master Data, Registry with the model gateway, Documents with Garage, Workspace UI, Caddy)
+plus the profiles and waits until every health check passes. Only Caddy publishes a
+port. `down` stops everything and keeps the data; `down --volumes` deletes it.
+`compose -- ARGS` runs any Compose subcommand, e.g. `erpctl compose -- logs keycloak`.
+
+Users sign in through Keycloak at `https://HOST/`; the administration console is at
+`https://HOST/admin/` (user `admin`, password `KEYCLOAK_ADMIN_PASSWORD` in
+`compose.env`). A new Keycloak user also needs an entry in `identity-policy.json`
+(its Keycloak user ID as subject, with grants) before the owners accept it.
+
+The assistant uses a deterministic test model until a provider is configured: copy
+`infrastructure/local-services/models.provider.example.yaml` outside Git, then set
+`ERP4US_MODEL_GATEWAY_CONFIG` (the copy), `ERP4US_MODEL_PROVIDER_KEY_FILE` (a file with
+the provider key) and `ERP4US_MODEL_EGRESS_INTERNAL=false` in `compose.env`, set the
+prices in `workspace-models.json` and run `erpctl up` again.
+
+Development fallback: while `images.lock` lacks published images, `up --build-from
+BACKEND_CHECKOUT --ui-from UI_CHECKOUT` builds them with `compose.build.yaml` as
+`erp4us-local/*:dev`. Never use those images in production.
+
 ## erpctl
 
 Build: `cargo build --locked --release -p erpctl`. Global flags: `--root DIR`
-(default `/var/lib/erp4us`, private, operator-owned) and `--output text|json`.
+(default `.erp4us`, private, operator-owned), `--platform-dir DIR` (default `.`) and
+`--output text|json`.
 Errors go to stderr as `{code, message}`; check the exit code first.
 
 | Command | Purpose |
 |---|---|
 | `version`, `doctor` | CLI version; check config, Compose plugin and `/var/run/docker.sock`. |
-| `init --profile development\|demo\|production [--channel nightly\|preview\|stable] [--dry-run]` | Create `deployment.json` (ID, profile, channel; no secrets). `production` → `stable` only; others default to `nightly`. |
+| `init [--profile development\|demo\|production] [--channel nightly\|preview\|stable] [--host --port --listen] [--dry-run]` | Create `deployment.json` (ID, profile, channel) and the stack secrets in `stack/`. `production` (default) → `stable` only; others default to `nightly`. |
+| `up [--profile …] [--build-from DIR --ui-from DIR] [--wait-timeout 600]`, `down [--volumes]`, `compose -- ARGS` | Run the self-hosted stack (see above). |
 | `config validate`, `config show` | Inspect local metadata. |
 | `release validate <manifest> [--sha256] [--signature --public-key] [--channel] [--from]` | Format/digest check only; authorizes nothing. |
 | `release verify --manifest --signature --trust-policy --trust-sha256 --channel` | Verify a signed release offline. |
@@ -174,26 +220,27 @@ public demo: disable both Traefik routers, verify they are closed, then
 
 ## Container topology
 
-Development Compose (`compose.yaml` plus overlays, images built from the
-Backend) and the signed alpha model share these services. One MongoDB holds a
-logical database per owner (single-member replica set, no failover); one NATS
-with JetStream carries events.
+`compose.yaml` holds the self-hosted stack; services without a profile are the core.
+One MongoDB holds a logical database per owner (single-member replica set, no
+failover); one NATS with JetStream carries events.
 
-| Service | Role | Dev overlay / loopback port | Volume |
+| Service | Role | Profile | Volume |
 |---|---|---|---|
-| `mongo` (+ `mongo-init`, `*-db-init`) | Database, replica set and per-owner users | `compose.yaml` | `mongo-data` |
-| `nats` (+ `delivery-init`) | Broker, streams and durables | `compose.delivery.yaml` | `jetstream-data` |
-| `master-data` (+ seed) | Articles, partners | `compose.yaml` :8080 | — |
-| `manufacturing` (+ seed) | Products, BOMs | `compose.manufacturing.yaml` :8090 | — |
-| `diagnostics` | Health/runtime reads | `compose.diagnostics.yaml` :8091 | — |
-| `sales`, `sales-relay` | Orders; publishes confirmed orders | `compose.sales.yaml`, `compose.sales-events.yaml` :8092 | — |
-| `inventory`, `inventory-worker`, `inventory-plan-relay` | Stock, reservations, material plans | `compose.inventory.yaml` :8093 | — |
-| `procurement`, `procurement-worker` | Purchase proposals and orders | `compose.procurement.yaml` (+ `compose.procurement-approvals.yaml`) :8094 | — |
-| `article-relay`, `article-receipts` | Article outbox → NATS → receipts | `compose.delivery.yaml` | — |
-| `preview-identity` | Keycloak (synthetic realm) | `compose.preview-identity.yaml` :9443 | `preview-identity-data` |
-| `workspace-ui`, `domain-edge` | Workspace UI and TLS edge | alpha bundle only, `127.0.0.1:443` | — |
+| `mongo` (+ `mongo-init`, `mongo-users`) | Database, replica set and per-owner users | core | `mongo-data` |
+| `nats` (+ `delivery-init`), `article-relay`, `article-receipts` | Broker, streams; Article outbox → NATS → receipts | core | `jetstream-data` |
+| `keycloak` (+ `keycloak-db`, `identity-keys`) | Login; realm keys published to the owners | core | `keycloak-db`, `identity-keys` |
+| `master-data`, `documents` (+ `object-storage`) | Articles, partners, images; documents on Garage | core | `object-data` |
+| `registry` (+ `registry-peer`, `model-gateway`, `model-mock`) | Assistant behind the TLS LiteLLM gateway | core | `registry-ledger` |
+| `ui`, `proxy` | Workspace UI and Caddy, the only published port | core | — |
+| `sales`, `sales-relay` | Quotations, orders; publishes confirmed orders | `sales` | — |
+| `procurement`, `procurement-worker` | Purchase proposals and orders | `purchasing` | — |
+| `inventory`, `inventory-worker`, `inventory-plan-relay` | Stock, reservations, receipts, shipments | `inventory` | — |
+| `manufacturing` | Products, BOMs, production runs | `manufacturing` | — |
+| `diagnostics` | Health/runtime reads | `diagnostics` | — |
 
-Other overlays: `compose.diagnostics-observer.yaml`/`compose.runtime-observer.yaml`
-(read-only artifact from `scripts/observe-preview-runtime.py`) and
-`compose.private-identity-directory.yaml`. Validate without starting:
-`docker compose --env-file tests/quality/compose.env -f compose.yaml -f compose.delivery.yaml config --quiet`.
+The rehearsals in `scripts/rehearsal` still run the former per-service overlays from a
+Backend checkout; they live in `infrastructure/compose/legacy/` until the rehearsals move
+to `compose.yaml` ([#258](https://github.com/erp4us-org/erp4us-platform/issues/258),
+[#259](https://github.com/erp4us-org/erp4us-platform/issues/259)). `erpctl install`
+embeds the legacy base file. Validate without starting:
+`python3 -B tests/integration/self_host.py --erpctl target/debug/erpctl --check-config`.

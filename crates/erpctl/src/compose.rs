@@ -31,7 +31,7 @@ pub mod update;
 
 const LOCAL_HOST: &str = "unix:///var/run/docker.sock";
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
-const COMPOSE: &[u8] = include_bytes!("../../../compose.yaml");
+const COMPOSE: &[u8] = include_bytes!("../../../infrastructure/compose/legacy/compose.yaml");
 const OVERRIDE: &[u8] = include_bytes!("../../../infrastructure/compose/erpctl.override.yaml");
 const SCRIPTS: [(&str, &[u8]); 3] = [
     (
@@ -885,6 +885,10 @@ fn run_command_with_io(
             Err(error) => return Err(error),
         }
     }
+}
+
+pub(crate) fn kill_process_group(child: &mut std::process::Child) -> io::Result<()> {
+    kill_probe_group(child)
 }
 
 #[cfg(unix)]

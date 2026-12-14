@@ -1,0 +1,20 @@
+# erp4us images for `erpctl up`, pinned by digest: NAME=REGISTRY/REPOSITORY[:TAG]@sha256:DIGEST
+# Every entry must come from one tested set. An empty value means the image is not yet
+# published as part of such a set; `erpctl up` then refuses unless the development
+# fallback builds it (--build-from / --ui-from). Third-party images are pinned in
+# compose.yaml itself.
+#
+# Backend images: ghcr.io/erp4us-org/erp4us-runtime-NAME (erp4us-org/erp4us#655)
+master-data=
+registry=
+documents=
+article-delivery=
+sales=
+procurement=
+inventory=
+manufacturing=
+diagnostics=
+# Workspace UI: ghcr.io/erp4us-org/workspace-ui (erp4us-org/erp4us-ui#328)
+ui=
+# Keycloak 26.8.2 with the reviewed Guava patch, built by .github/workflows/preview-identity-image.yml.
+keycloak=ghcr.io/erp4us-org/erp4us-preview-keycloak:src-9957a6df26f0e9b9@sha256:830c857e6c8d15279d585575129ae73f922d4d1cacf6355c6fa1802fc95c4f1a

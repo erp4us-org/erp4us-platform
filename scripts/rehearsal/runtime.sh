@@ -108,7 +108,7 @@ printf 'Validated synthetic scenario inventory: scenario-v1.json\n'
 )
 
 cd "$model"
-cp -- "$platform"/compose{,.delivery,.manufacturing,.diagnostics,.sales,.sales-events,.inventory,.procurement,.procurement-approvals,.diagnostics-observer,.runtime-observer}.yaml .
+cp -- "$platform"/infrastructure/compose/legacy/compose{,.delivery,.manufacturing,.diagnostics,.sales,.sales-events,.inventory,.procurement,.procurement-approvals,.diagnostics-observer,.runtime-observer}.yaml .
 ln -s -- "$platform/infrastructure" infrastructure
 COMPOSE_PROJECT_NAME="erp4us-rehearsal-$(openssl rand -hex 8)"
 export COMPOSE_PROJECT_NAME
