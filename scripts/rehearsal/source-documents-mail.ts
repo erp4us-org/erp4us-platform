@@ -112,7 +112,10 @@ async function verifyMail(page: Page, actor: Awaited<ReturnType<typeof login>>, 
     });
   }
   const reopened = await request(path, 200);
-  expect(reopened).toMatchObject({ document_id: document, references: expect.arrayContaining(references) });
+  expect(reopened).toMatchObject({
+    document_id: document,
+    references: expect.arrayContaining(references.map((reference) => expect.objectContaining(reference))),
+  });
   expect(await request(version, 200)).toMatchObject({ version: 1, file_name: filename, media_type: media, sha256 });
 
   const { grant, redeem_path } = await request<{ grant: string; redeem_path: string }>(`${version}/download-grants`, 201, 'POST');
