@@ -26,6 +26,8 @@ import workspace_shortage
 OWNERS = ("master-data", "manufacturing", "procurement", "sales", "inventory")
 PARTIAL_BACKEND = "23f001dcd93d58f73486540f0842e2a88fd8648f"
 PARTIAL_UI = "c3c9b4a754ef67aee4f32b7b3a49f4ce2d3928e6"
+KANBAN_UI = "dc079c44b64431b0a62d62c1ac529181e3017d5e"
+KANBAN_WAREHOUSE = str(uuid5(UUID(LEGACY_ORGANIZATION), "novamotion-managed-kanban-v1"))
 PARTIAL_WAREHOUSES = ("PF-SHIPPING", "PF-SOURCE", "PF-SECOND")
 PARTIAL_READ = ("sales.order.read", "inventory.reservation.read", "inventory.warehouse-stock.journal.read")
 
@@ -60,11 +62,13 @@ def partial_warehouses():
 
 
 class SourceWorkspaceHttps:
-    def __init__(self, *, documents, model_routing, partial_fulfillment=False, shortage_inbox=False):
+    def __init__(self, *, documents, model_routing, partial_fulfillment=False, shortage_inbox=False,
+                 managed_kanban=False):
         self.documents = documents
         self.model_routing = model_routing
         self.partial_fulfillment = partial_fulfillment
         self.shortage_inbox = shortage_inbox
+        self.managed_kanban = managed_kanban
         self.shortage = None
         self.capabilities = tuple(module for enabled, module in (
             (documents, source_documents), (model_routing, source_model_routing),
@@ -72,10 +76,12 @@ class SourceWorkspaceHttps:
         pins = source_documents if documents else source_model_routing
         self.backend_revision = source_documents.JOINED_BACKEND if documents and model_routing else pins.BACKEND
         self.ui_revision = pins.UI
-        self.combined_sales_directory = partial_fulfillment or shortage_inbox
+        self.combined_sales_directory = partial_fulfillment or shortage_inbox or managed_kanban
         if self.combined_sales_directory:
             self.backend_revision = PARTIAL_BACKEND
             self.ui_revision = PARTIAL_UI
+        if managed_kanban:
+            self.ui_revision = KANBAN_UI
         self.store_overlays = tuple(module.STORE_OVERLAY for module in self.capabilities)
         if shortage_inbox:
             self.store_overlays += (workspace_shortage.STORE_OVERLAY,)
@@ -104,8 +110,17 @@ class SourceWorkspaceHttps:
                 grant["permissions"].extend(
                     ("inventory.warehouse-stock.transfer",) if role == "production" else PARTIAL_READ
                 )
+            if self.managed_kanban:
+                grant["permissions"].append("inventory.kanban.read")
+                if role == "production":
+                    grant["permissions"].extend((
+                        "inventory.kanban.setup", "inventory.kanban.signal", "inventory.kanban.fulfill",
+                        "inventory.warehouse-stock.reservation.read",
+                    ))
         if self.partial_fulfillment:
             write_json(work / "partial-scope.json", scope | {"warehouses": partial_warehouses()})
+        if self.managed_kanban:
+            write_json(work / "kanban-scope.json", scope | {"warehouse": KANBAN_WAREHOUSE})
         if self.shortage_inbox:
             # Production already has both reads in Automation. Give the
             # auditor only those same two reads there, for personal state.
@@ -191,8 +206,12 @@ class SourceWorkspaceHttps:
     def prepare_browser(self, ui):
         for module in self.capabilities:
             module.prepare_browser(ui)
+        if self.partial_fulfillment or self.managed_kanban:
+            shutil.copyfile(HERE / "joined-owner.ts", ui / "tests/platform-joined-owner.ts")
         if self.partial_fulfillment:
             shutil.copyfile(HERE / "source-partial-fulfillment.ts", ui / "tests/platform-source-partial-fulfillment.spec.ts")
+        if self.managed_kanban:
+            shutil.copyfile(HERE / "source-kanban.ts", ui / "tests/platform-source-kanban.spec.ts")
         if self.shortage_inbox:
             workspace_shortage.prepare_browser(ui)
 
@@ -207,6 +226,16 @@ class SourceWorkspaceHttps:
             cwd=ui, env=env | {
                 "ASSISTANT_TLS_SPKI": spki, "PARTIAL_SCOPE": str(work / "partial-scope.json"),
                 "PARTIAL_ARTIFACTS": str(artifacts), "PARTIAL_VERIFY_DISPATCH": "0" if serve else "1",
+            }, check=True, timeout=180,
+        )
+
+    def rehearse_kanban(self, work, ui, env, artifacts, spki, phase):
+        subprocess.run(
+            ["npm", "run", "test:e2e", "--", "--config", "playwright.workspace-assistant.ts",
+             "tests/platform-source-kanban.spec.ts"],
+            cwd=ui, env=env | {
+                "ASSISTANT_TLS_SPKI": spki, "KANBAN_SCOPE": str(work / "kanban-scope.json"),
+                "KANBAN_ARTIFACTS": str(artifacts), "KANBAN_PHASE": phase,
             }, check=True, timeout=180,
         )
 
@@ -291,6 +320,10 @@ class SourceWorkspaceHttps:
 
             if self.partial_fulfillment:
                 self.rehearse_partial(*browser_args, run, serve)
+            if self.managed_kanban:
+                run("run", "--rm", "-T", "--no-deps", "-e", f"INVENTORY_WAREHOUSE_ID={KANBAN_WAREHOUSE}",
+                    "inventory-seed")
+                self.rehearse_kanban(*browser_args, "seed" if serve else "refill")
             if self.documents:
                 source_documents.browser(*browser_args, "@publish")
             if self.model_routing:
@@ -316,6 +349,10 @@ class SourceWorkspaceHttps:
                 source_model_routing.browser(*browser_args, "@restart")
             if self.documents:
                 source_documents.browser(*browser_args, "@readback")
+            if self.managed_kanban and not serve:
+                run("restart", "inventory")
+                wait_https(identity, WORKSPACE_ORIGIN + "/v1/inventory/kanban/requests", status=401)
+                self.rehearse_kanban(*browser_args, "readback")
             if self.model_routing:
                 calls = capture("exec", "-T", "registry-peer", "cat", "/tmp/model-calls").splitlines()
                 if calls != [b"probe:local-assistant", b"probe:local-reasoning"]:

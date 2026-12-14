@@ -6,6 +6,7 @@ export default defineConfig({
     'platform-workspace-assistant.spec.ts',
     'platform-source-model-routing.spec.ts',
     'platform-source-partial-fulfillment.spec.ts',
+    'platform-source-kanban.spec.ts',
   ],
   workers: 1,
   timeout: 120_000,

@@ -1063,6 +1063,63 @@ workflow does not exercise these opt-ins. The [separate shortage profile](#works
 retains its own pins and manual entry point. The original signed source is
 preserved in [#216 at `87bc71d`][shortage-original].
 
+###### Managed Kanban in the joined Workspace (#237)
+
+```sh
+python3 -B scripts/rehearsal/material_allocation.py --qualified-identity \
+  --source-workspace "$PWD/.sortie/novamotion-kanban" --company-history quick \
+  --article-documents --model-routing --managed-kanban --serve
+```
+
+`--managed-kanban` uses the existing joined Backend pin
+`23f001dcd93d58f73486540f0842e2a88fd8648f` (includes [Inventory #582])
+and selects Workspace `dc079c44b64431b0a62d62c1ac529181e3017d5e` ([UI #279])
+for this opt-in only. It can be combined with `--partial-fulfillment` and
+`--shortage-inbox`. Model routing stays on the loopback mock; the fixture
+uses the existing disposable Inventory store and warehouse provisioning.
+
+Sign in as `production` and select the legacy NovaMotion scope (organization
+prefix `3e793fb5`). Open **Warehouses → Kanban replenishment** and open the
+outstanding `NM-2000 · A` request, or use the scoped bookmark printed by the
+launcher. The fixture names this point **NovaMotion assembly line
+replenishment** in its receipt. Inventory #582 identifies points by UUID and
+frozen terms; it has no point-name field. The owner records the named warehouse
+`KB-REPLENISH` (*Kanban replenishment*) and its named `BULK` (*Central stock*)
+and `LINE` (*Assembly line*) bins. Warehouse, point, signal, putaway and hold
+keys are stable. Bin IDs are allocated by Inventory and reused by code within
+the fixture's warehouse.
+
+On a fresh run, the source contains **6 EA physical / 2 EA held / 4 EA free**.
+The line bin has no recorded balance. The empty-container request freezes a
+**4 EA** refill and moves no stock. Choose **Review current bin snapshots**,
+select both snapshots, choose **Review refill**, then **Post reviewed refill**.
+The line now has **4 EA physical / 0 EA held / 4 EA free** and the source has
+**2 EA physical / 2 EA held / 0 EA free**. Inventory records one location
+transfer with zero warehouse-wide delta and `kanban:<request-id>` as its
+business reference. The auditor can read the request; only `production` can
+post the refill in this scope. Ctrl-C tears down the disposable volumes.
+
+Omit `--serve` to run the explicit browser post, scope and stale-stock
+denials, exact replay, journal/balance reconciliation and Inventory restart
+readback. `kanban-evidence.json` records the owner facts and bookmark alongside
+the exact source/image receipt. Replace `--qualified-identity` with
+`--check-config` to validate the models only. A maintainer can run the
+live proof on the reviewed ref using the existing optional workflow:
+
+```sh
+gh workflow run runtime-rehearsal.yml --ref REVIEWED_BRANCH \
+  -f source_article_documents=true -f source_model_routing=true \
+  -f source_managed_kanban=true -f source_history=quick
+```
+
+The standard PR run does not exercise this option. Joined HTTPS/OIDC
+acceptance remains tracked in [#225]. To revert the fixture locally, stop the
+stack and omit `--managed-kanban`.
+
+[Inventory #582]: https://github.com/erp4us-org/erp4us/pull/582
+[UI #279]: https://github.com/erp4us-org/erp4us-ui/pull/279
+[#225]: https://github.com/erp4us-org/erp4us-platform/issues/225
+
 ###### Preflight on a restricted runner (#235)
 
 Use the same joined launcher to validate the pinned Compose models before
