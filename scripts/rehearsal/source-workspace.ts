@@ -82,22 +82,26 @@ export async function openSourceSearch(page: Page) {
   // profiles still use the inline input.
   const trigger = page.locator('erp-workspace-goal .search-trigger:visible, .search-home-input:visible').first();
   const inline = page.getByRole('banner').getByRole('textbox');
+  const dialog = page.locator('dialog.search-center');
+  const goal = dialog.getByRole('combobox', { name: 'What do you want to do?' });
+  if (await goal.isVisible()) return goal;
   await expect(trigger.or(inline).first()).toBeVisible();
   if (await trigger.isVisible()) {
     await trigger.click();
-    return page.locator('dialog.search-center').getByRole('combobox', { name: 'What do you want to do?' });
+    await expect(goal).toBeVisible();
+    return goal;
   }
   return inline;
 }
 
 export async function openExtendedArticles(page: Page, searchPreview = true) {
   const search = await openSourceSearch(page);
-  await expect(search).toHaveCount(1);
-  const usesPreview = searchPreview && await search.getAttribute('role') !== 'combobox';
+  const leavePage = page.locator('dialog.search-center').getByRole('button', { name: 'Search everywhere instead' });
+  if (await leavePage.isVisible()) await leavePage.click();
   await search.fill('motor');
   await search.press('Enter');
-  // The older loopback preview shows a result preview first.
-  if (usesPreview) {
+  // The loopback profile enables the literal result preview.
+  if (searchPreview) {
     await page.getByRole('link', { name: 'Show all results', exact: true }).click();
   }
   const main = page.getByRole('main');

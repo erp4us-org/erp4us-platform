@@ -218,6 +218,7 @@ test('@readback a fresh reader reopens the linked Article and downloads both ver
     ]);
     expect(filtered.status()).toBe(200);
     await expect(page).toHaveURL(/\/documents\?(?:.*&)?q=motor-B(?:&|$)/);
+    await expect(article).toBeVisible();
     await expect(mail).toHaveCount(0);
     await expect(pdf).toHaveCount(0);
     await article.click();
