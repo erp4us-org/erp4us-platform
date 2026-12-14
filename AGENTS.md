@@ -1,15 +1,15 @@
-# Engineering in ERP4US Platform
+# Working in erp4us-platform
 
-Build the public integration, installation and lifecycle tooling for ERP4US. The canonical product requirements, architecture decisions and threat model remain in [erp4us](https://github.com/erp4us-org/erp4us). Follow its [engineering standards](https://github.com/erp4us-org/erp4us/blob/main/docs/engineering/README.md), [RFC process](https://github.com/erp4us-org/erp4us/blob/main/GOVERNANCE.md) and [agent workflow](https://github.com/erp4us-org/erp4us/blob/main/docs/engineering/agent-workflow.md). This is a staged migration under [#190](https://github.com/erp4us-org/erp4us/issues/190); original paths remain authoritative until coordinated cutover.
+Installation and operations for erp4us. Business logic belongs to the services in
+[erp4us](https://github.com/erp4us-org/erp4us), shared technical libraries to
+[erp4us-sdk](https://github.com/erp4us-org/erp4us-sdk). Follow the
+[project rules](https://github.com/erp4us-org/erp4us/blob/main/AGENTS.md).
 
-- Own public Compose, integration tests, installation and erpctl lifecycle; do not move domain logic or technical SDK crates into this repository.
-- Keep tenant scope and verified actor identity explicit; deny by default, do not log secrets or sensitive payloads. Use disposable synthetic fixtures, isolated stacks and cleanup. Never read or modify private infrastructure.
-- Pin dependencies and source/artifact identities; distinguish source rehearsal from artifact-only installation. Preserve existing tests, license notices and original provenance. Do not publish releases or deploy during migration.
-- Check active issues and PRs before editing. Work on a separate branch, use focused PRs and retain protection gates; never claim an unexecuted test passed.
-- Apply the canonical [engineering and release stages](https://github.com/erp4us-org/erp4us/blob/main/docs/engineering/release-stages.md). Open a DCO-signed-off draft before costly local integration. Run focused local checks and use existing hosted CI for expensive suites it covers. Reuse CI and digest-bound evidence when revisions, inputs, artifact digests/platforms, tested scope, trust context and freshness match. For each proposed new gate, environment, approval or evidence requirement, record the concrete material risk and smallest effective control in the existing PR or runbook.
-- Preserve existing required CI, branch protection, applicable security controls and explicit public exposure approval. An approved dedicated restricted Alpha VPS can provide acceptance evidence within the canonical isolation, access and recovery controls; add a KVM rehearsal only for a concrete risk left open by the VPS and existing evidence. Merge, publication, installation and public exposure require their own applicable evidence and approvals.
-- Prefer the [verified Platform GHCR development image](docs/development/sortie-images.md#platform-checkout) for static and offline checks from the assigned checkout. Use the digest-pinned, non-root launch with no Docker socket. If Docker or the image is unavailable, follow the [native fallback](docs/development/sortie-images.md#native-platform-fallback) and report which checks ran in each environment.
-- Read the local [engineering](.agents/skills/erp4us-engineering/SKILL.md) and [code review](.agents/skills/erp4us-code-review/SKILL.md) skills. Use the local [Rust](.agents/skills/erp4us-rust/SKILL.md), [security](.agents/skills/erp4us-security/SKILL.md) and [testing](.agents/skills/erp4us-testing/SKILL.md) skills when applicable; their canonical standards remain upstream. Select applicable checks from the candidate CI workflow, including Compose config, Rust format, Clippy, locked tests/build and lockfile consistency as relevant to the change. Use focused disposable live checks for relevant gaps in CI coverage where feasible. Report exact commands, pending checks, skips and failures.
-- Use English, follow [CONTRIBUTING.md](CONTRIBUTING.md), and record evidence, remaining blockers and links in the task or PR. Follow the [dependency maintenance policy](https://github.com/erp4us-org/.github/blob/main/docs/dependency-maintenance.md). No change to licensing, trust, architecture or release policy without approval.
+- Target user: a small business that wants to self-host with as few steps as possible.
+  Prefer fewer files, fewer secrets and clear error messages over more options.
+- Pin third-party images by digest; generate secrets, never commit them; bind to loopback
+  unless TLS is in front.
+- `erpctl`: typed errors, no panics, no `unsafe`; test in Rust where possible.
 
-For changes to Docker, Compose, CI or lifecycle shell tooling, also use the local [infrastructure skill](.agents/skills/erp4us-infrastructure/SKILL.md) and [infrastructure instructions](infrastructure/AGENTS.md).
+Run the checks in the [README](README.md#develop). Do not add process documents, evidence files,
+per-issue docs or run logs to the repository; put that in the PR description.
