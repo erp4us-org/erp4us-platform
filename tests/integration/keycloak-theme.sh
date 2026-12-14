@@ -41,7 +41,18 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-docker build --platform linux/amd64 --tag "$image" "$root/infrastructure/preview-identity"
+# Use the published build of this exact Dockerfile and patch when one exists;
+# building Keycloak from source with Maven takes long and depends on Maven Central.
+context="$root/infrastructure/preview-identity"
+source_tag=$(cat "$context/Dockerfile" "$context/guava-dependency.patch" | sha256sum | cut -c1-16)
+prebuilt="${ERP4US_PREVIEW_IDENTITY_REPOSITORY:-ghcr.io/erp4us-org/erp4us-preview-keycloak}:src-$source_tag"
+if docker pull --platform linux/amd64 "$prebuilt" >/dev/null 2>&1; then
+    docker tag "$prebuilt" "$image"
+    docker image rm "$prebuilt" >/dev/null
+else
+    echo "No published $prebuilt; building from source." >&2
+    docker build --platform linux/amd64 --tag "$image" "$context"
+fi
 image_id=$(docker image inspect --format '{{.Id}}' "$image")
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=127.0.0.1' \
     -addext 'subjectAltName=IP:127.0.0.1' -keyout "$fixture/tls.key" -out "$fixture/tls.crt" 2>/dev/null
