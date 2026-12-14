@@ -816,13 +816,13 @@ python3 -B scripts/rehearsal/material_allocation.py --qualified-identity \
 
 This opt-in retains the quick catalog, search, BOM and linked history, then
 reuses the seeded stores behind the static Workspace over local HTTPS. It
-selects Backend [`167fd072d1d9a66a45126f02c9aa65ccb6281b2d`][source-documents-backend]
-([Article image transport][source-documents-s3], including the
-[Article attach decision][source-documents-attach]) and Workspace
+selects Backend [`284061c5342b078d7cccb7bc47519f52f8af9bb0`][source-documents-backend]
+(including the [Article attach decision][source-documents-attach], commercial
+references and supplier mail review) and Workspace
 [`bb333663d0e280d786908181f21d963aaac91754`][source-documents-ui] for
-this run only. The Backend's Docker context allowlist is extended to
-include its Documents crate in the disposable checkout. Default source
-and frozen release pins stay in place. Model routing and assistance are off.
+this run only. The ordinary Backend root Docker context includes Documents
+via [Backend #595][source-documents-build-fix]. Default source and frozen
+release pins stay in place. Model routing and assistance are off.
 
 The HTTPS phase adds loopback port `14201` and uses the existing Keycloak
 port `9443`. Open `https://workspace.novamotion.localhost:14201/local-access`
@@ -838,8 +838,8 @@ sample before `--serve` begins. Ctrl-C removes the project and volumes.
 The HTTPS edge routes only the [Workspace Documents methods and paths][source-documents-routes],
 including scoped list queries and same-origin download redemption. It passes
 the owner's checksum header and bytes. The raw PUT is capped at 10 MiB at the
-edge, matching the owner's upload and download byte limit. The internal Article
-attach decision is reachable only from the private owner network. Documents
+edge, matching the owner's upload and download byte limit. All internal owner
+attach decisions are reachable only from the private owner network. Documents
 uses a database-local `readWrite` account on its own `documents` database in
 the disposable replica set; only Documents and Garage join the internal object
 network. The scoped Garage key has read/write on one private bucket, with no
@@ -868,8 +868,7 @@ To roll back the source opt-in, end the disposable session and omit
 and object bytes are retained together until teardown. Restart readback
 does not qualify backup/restore or a released or deployed runtime.
 
-[source-documents-backend]: https://github.com/erp4us-org/erp4us/commit/167fd072d1d9a66a45126f02c9aa65ccb6281b2d
-[source-documents-s3]: https://github.com/erp4us-org/erp4us/pull/593
+[source-documents-backend]: https://github.com/erp4us-org/erp4us/commit/284061c5342b078d7cccb7bc47519f52f8af9bb0
 [source-documents-attach]: https://github.com/erp4us-org/erp4us/pull/591
 [source-documents-ui]: https://github.com/erp4us-org/erp4us-ui/pull/271
 [source-documents-routes]: https://github.com/erp4us-org/erp4us-ui/blob/bb333663d0e280d786908181f21d963aaac91754/README.md#article-documents
@@ -884,9 +883,9 @@ python3 -B scripts/rehearsal/material_allocation.py --qualified-identity \
 ```
 
 Use the isolated daemon, free ports and local dependencies above (Node
-`24.22.3` for this UI pin). Both flags select one source pair: Backend
-[`ad59fc40809bc57d6115631c7697542213710997`][source-joined-backend]
-and UI [`bb333663d0e280d786908181f21d963aaac91754`][source-documents-ui].
+`24.22.3` for this UI pin). Both flags select one source pair: the
+[Documents Backend pin][source-documents-backend] and UI
+[`bb333663d0e280d786908181f21d963aaac91754`][source-documents-ui].
 Both are descendants of the standalone editable-routing pins. The launcher
 seeds the quick catalog and linked history once, then reuses those volumes
 with one scoped Keycloak realm and one Workspace build. The initial seed and
@@ -935,10 +934,9 @@ browser screenshots. Ctrl-C (or omitting `--serve` for proof only) tears down
 the project and volumes. Omit either flag for its standalone counterpart, or
 both for the standard source Workspace.
 
-The joined profile builds the ordinary `services/documents/Dockerfile` using
-the Backend root context as checked out, including the merged
-[context allowlist fix][source-documents-build-fix]. The older standalone
-Documents pin still needs its disposable `.dockerignore` append.
+Every Documents profile uses the ordinary `services/documents/Dockerfile`
+and the root context from the [reviewed Backend pin][source-documents-backend],
+including the [context allowlist fix][source-documents-build-fix].
 
 For static validation, replace `--qualified-identity` with `--check-config`
 and omit `--serve`. For cross-owner live evidence on the reviewed ref, select
@@ -953,6 +951,88 @@ Download `novamotion-source-workspace-<attempt>` and match the image receipt
 to the tested SHA. The regular PR workflow does not run this optional joined
 browser proof.
 
+###### Commercial Documents and supplier mail review (#248)
+
+From the reviewed Platform checkout, run on the disposable local daemon:
+
+```sh
+python3 -B scripts/rehearsal/material_allocation.py --qualified-identity \
+  --source-workspace "$PWD/.sortie/novamotion-mail" --company-history quick \
+  --article-documents --model-routing --bounded-build --serve
+```
+
+In the printed HTTPS Workspace, sign in as `auditor`, select legacy
+NovaMotion (organization prefix `3e793fb5`), open **Purchase orders**, and
+search for **PO-00000001**. The first order in the disposable series is a real
+local Procurement issuance for 2 EA of `MOTOR` from `SUP-VECTORDRIVE`.
+The fixture preloads one synthetic material-plan input; Procurement writes
+the terms, approves with the separate fixture approver and issues with
+the separate fixture issuer. No dispatch or email service is involved.
+Omit `--serve` to run the same checks and tear down automatically.
+
+The proof uses the real Documents API over Workspace HTTPS to upload and
+publish `supplier-confirmation.eml`, linked to the saved purchase order and
+its saved supplier. It reopens version 1 and compares the authorized
+download byte-for-byte. The read-only MIME extraction and typed preview
+compare requested `2027-03-12`, previous confirmation absent, and proposed
+`2027-03-17`. Only the explicit, revision-checked Procurement v1 API command
+records the date and source. After restarting Procurement, Documents, MongoDB
+and Garage, the reader reopens the original and the confirmed date. See
+`supplier-mail/purchase-mail.json`, the synthetic original and the reader
+screenshots in the output directory from a completed run.
+
+**Workspace contract and capabilities.** `--article-documents` activates this
+API along with Article PDFs. The current Workspace pins already show Article
+**Linked documents**, the scoped numbered purchase detail, and
+`/supplier-confirmations` for paste/direct review. Paste the five lines from
+the extracted excerpt into **Source excerpt**, enter the receipt's plan ID,
+and choose **Preview evidence**. As `auditor` this shows the persisted dates
+with no apply action. There is no commercial document panel, EML attachment
+picker or source-backed apply action in these UI pins, and no mail flag in
+`demo-oidc.json`. The existing `workspaceAssistant` flag is for standalone
+model routing only; `workspaceNotifications` is set only by `--shortage-inbox`.
+The joined model remains a credential-free mock with routing disabled at
+handoff.
+
+For the local UI checkout, use the [Backend owner table and mail
+contract][source-documents-mail-contract]. Resolve `{kind,id}` from the open
+owner record and always send its verified scope:
+
+| Same-origin API | Capability |
+| --- | --- |
+| `GET /v1/documents?entity_kind=…&entity_id=…`, document and immutable version GETs | `documents.document.read` and current owner read for every link |
+| Stage, PUT bytes, finalize, or create/redeem an original download grant | `documents.upload` and the owner's attach grant for publication; `documents.version.read` and owner read for download |
+| `GET /v1/documents/{id}/versions/{n}/purchase-orders/{order}/mail-evidence` | Pinned original linked to that order, `documents.version.read` and current owner reads |
+| `POST /v2/procurement/proposals/by-plan/{plan}/purchase-orders/confirmation-preview` and v2 line confirmation GET | `procurement.purchase-order.read`; preview is read-only |
+| `POST /v1/procurement/proposals/by-plan/{plan}/purchase-orders/{order}/lines/{line}/supplier-confirmation` | `procurement.purchase-order.confirmation.write`; explicit action with revision, command ID and exact mail provenance |
+
+Render extraction as plain text; keep the version, SHA-256 and MIME part from
+the same response. Require matched order, supplier, line and quantity before
+offering confirmation. If the owner reports unsupported/ambiguous evidence,
+offer the existing manual review without `mail_source`. An access denial or
+owner outage is a distinct outcome. Native MSG can be retained as original
+bytes for the supported `IPM.Note` subset (up to 4 MiB); mail extraction is
+for supported EML only (up to 256 KiB).
+
+The private owner mapping covers Article, partner, v1 Sales quotation/order,
+standard and configured supplier quotation drafts separately, v1 issued
+purchase orders, and standalone stock-run completions. No v2 exact purchase
+or partial Sales IDs are used as fallback references. The legacy fixture
+`production` receives the exact owner attach actions and confirmation write;
+`auditor` receives only reads for the configured kinds. No Documents grant is
+added to other scopes. The Procurement authority is the private
+`documents:8100` listener. Only same-origin Documents and reviewed Procurement
+routes are extended; attach decisions are blocked at the edge, with the
+8 KiB preview/command and existing 10 MiB upload bounds. No store ports are
+published.
+
+The existing optional hosted inputs `source_article_documents=true`,
+`source_model_routing=true`, and `source_history=quick` select this flow.
+Normal PR CI does not run the joined proof. Omit `--article-documents` (and
+its dependent joined options) at the next launch to turn off Documents.
+
+[source-documents-mail-contract]: https://github.com/erp4us-org/erp4us/blob/284061c5342b078d7cccb7bc47519f52f8af9bb0/docs/development/documents.md#business-references-and-ui-handoff
+
 ###### Find seeded orders by number in the joined Workspace (#229, #233)
 
 ```sh
@@ -961,9 +1041,8 @@ python3 -B scripts/rehearsal/material_allocation.py --qualified-identity \
   --article-documents --model-routing --partial-fulfillment --serve
 ```
 
-The extra option selects source-only [Backend
-`23f001dcd93d58f73486540f0842e2a88fd8648f`](https://github.com/erp4us-org/erp4us/commit/23f001dcd93d58f73486540f0842e2a88fd8648f)
-and [Workspace
+The extra option retains the [Documents Backend pin][source-documents-backend]
+and selects [Workspace
 `c3c9b4a754ef67aee4f32b7b3a49f4ce2d3928e6`](https://github.com/erp4us-org/erp4us-ui/commit/c3c9b4a754ef67aee4f32b7b3a49f4ce2d3928e6)
 ([UI #277](https://github.com/erp4us-org/erp4us-ui/pull/277)). It uses the same
 private owner stores and HTTPS edge. The order and opening stock commands
@@ -1071,8 +1150,8 @@ python3 -B scripts/rehearsal/material_allocation.py --qualified-identity \
   --article-documents --model-routing --managed-kanban --serve
 ```
 
-`--managed-kanban` uses the existing joined Backend pin
-`23f001dcd93d58f73486540f0842e2a88fd8648f` (includes [Inventory #582])
+`--managed-kanban` uses the [Documents Backend pin][source-documents-backend]
+(includes [Inventory #582])
 and selects Workspace `dc079c44b64431b0a62d62c1ac529181e3017d5e` ([UI #279])
 for this opt-in only. It can be combined with `--partial-fulfillment` and
 `--shortage-inbox`. Model routing stays on the loopback mock; the fixture
@@ -1124,7 +1203,7 @@ stack and omit `--managed-kanban`.
 
 With all three extensions (`--partial-fulfillment --shortage-inbox
 --managed-kanban`), the full joined profile selects the
-[Backend #611 merge](https://github.com/erp4us-org/erp4us/commit/52ddcc108ca29ddd1142d1aa7464d870d36015e0)
+[Documents Backend pin][source-documents-backend]
 and [Workspace #283 merge](https://github.com/erp4us-org/erp4us-ui/commit/22dd1d3c0ccfff792e8fcb43c007813f4189043a).
 The narrower profiles above retain their documented pins.
 
@@ -1260,7 +1339,6 @@ on their own establish a pass.
 [order-runner-proof]: https://github.com/erp4us-org/erp4us-platform/pull/234
 [shortage-original]: https://github.com/erp4us-org/erp4us-platform/tree/87bc71d7865eab7b00b86eaeb6fb8b784df387c7
 [source-documents-build-fix]: https://github.com/erp4us-org/erp4us/pull/595
-[source-joined-backend]: https://github.com/erp4us-org/erp4us/commit/ad59fc40809bc57d6115631c7697542213710997
 
 ##### Company selection and located history
 

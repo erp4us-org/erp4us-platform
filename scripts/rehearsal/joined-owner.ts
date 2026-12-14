@@ -45,7 +45,7 @@ export async function login(page: Page, scope: Scope, user: 'production' | 'audi
   const authorization = await session.request().headerValue('authorization');
   if (!authorization?.startsWith('Bearer ')) throw new Error('Missing fixture bearer');
   await selectCompanyScope(page.getByLabel('Company and organization'), scope.tenant, scope.organization);
-  return { request: owner(page, scope, authorization), permissions: grant.permissions };
+  return { request: owner(page, scope, authorization), permissions: grant.permissions, authorization };
 }
 
 export type Owner = ReturnType<typeof owner>;

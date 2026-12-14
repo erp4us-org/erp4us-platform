@@ -3,6 +3,7 @@
 import secrets
 import shutil
 import subprocess
+import sys
 from time import monotonic, sleep
 
 from article_pim import garage_setup
@@ -14,10 +15,18 @@ BACKEND = "284061c5342b078d7cccb7bc47519f52f8af9bb0"
 UI = "bb333663d0e280d786908181f21d963aaac91754"
 STORE_OVERLAY = HERE / "compose.source-documents-store.yaml"
 BUCKET = "article-documents"
+COMMERCIAL_READ = [
+    "master-data.partner.read", "sales.quotation.read", "sales.order.read",
+    "procurement.supplier-quote-draft.read", "procurement.purchase-order.read", "manufacturing.stock-run.read",
+]
 GRANTS = {
-    "production": ["documents.document.read", "documents.version.read", "master-data.article.rename",
-                   "documents.upload"],
-    "auditor": ["documents.document.read", "documents.version.read"],
+    "production": [
+        "documents.document.read", "documents.version.read", "documents.upload", *COMMERCIAL_READ,
+        "master-data.article.rename", "master-data.partner.details.write", "sales.quotation.draft.write",
+        "sales.order.draft.create", "procurement.supplier-quote-draft.write", "procurement.purchase-order.issue",
+        "manufacturing.stock-run.complete", "procurement.purchase-order.confirmation.write",
+    ],
+    "auditor": ["documents.document.read", "documents.version.read", *COMMERCIAL_READ],
 }
 ENTITY_OWNERS = {
     "article": ("master-data", 8080, "/v1/articles/{id}"),
@@ -33,7 +42,7 @@ ENTITY_OWNERS = {
 }
 
 
-def prepare(work, ui, scope, *, ui_revision):
+def prepare(work, backend, ui, scope, *, ui_revision):
     from fixture_s3 import CONFIG, IMAGE, REGION
     from identity_fixture import OTHER_TENANT
 
@@ -51,6 +60,7 @@ def prepare(work, ui, scope, *, ui_revision):
     return {
         "DOCUMENTS_WORK": str(work), "DOCUMENTS_UI_SOURCE": str(ui),
         "DOCUMENTS_BACKEND_REVISION": BACKEND, "DOCUMENTS_UI_REVISION": ui_revision,
+        "ERP4US_PROCUREMENT_BUDGET_POLICY_FILE": str(backend / "contracts/examples/procurement/budget-policy-v1.json"),
         "DOCUMENTS_INIT_SCRIPT": str(HERE / "init-source-documents-db.sh"),
         "DOCUMENTS_HTTPS_CONFIG": str(HERE / "source-documents-nginx.conf"),
         "DOCUMENTS_ROUTES_CONFIG": str(HERE / "source-documents-routes-nginx.conf"),
@@ -65,12 +75,23 @@ def check_networks(model):
                    if "document-objects" in service.get("networks", {})}
     if (attachments != {"documents", "document-objects"}
             or set(services["document-objects"]["networks"]) != {"document-objects"}
-            or not model["networks"]["document-objects"].get("internal")):
-        raise RuntimeError("The Documents profile must keep Garage on the private object network")
+            or not model["networks"]["document-objects"].get("internal")
+            or any(set(services[name]["networks"]) != {"default"}
+                   for name in ("mongo", "procurement", "sales", "master-data", "manufacturing"))
+            or services["procurement"]["environment"].get("ERP4US_PROCUREMENT_DOCUMENTS_AUTHORITY") != "documents:8100"):
+        raise RuntimeError("Documents requires private owner and object networks and an internal Procurement authority")
+
+
+def seed_purchase(work, backend, compose, env):
+    subprocess.run(
+        [sys.executable, "-B", str(HERE / "source_documents_purchase.py"), str(work), *compose],
+        cwd=backend, env=env, check=True, timeout=90,
+    )
 
 
 def prepare_browser(ui):
     shutil.copyfile(HERE / "source-documents.ts", ui / "tests/platform-source-documents.spec.ts")
+    shutil.copyfile(HERE / "source-documents-mail.ts", ui / "tests/platform-source-documents-mail.spec.ts")
     shutil.copyfile(HERE / "source-documents.playwright.ts", ui / "playwright.source-documents.ts")
 
 
@@ -104,14 +125,15 @@ def wait_ready(compose, env, backend):
 
 
 def browser(work, ui, env, artifacts, spki, phase):
-    artifacts = artifacts / "article-documents"
+    artifacts = artifacts / ("supplier-mail" if phase.startswith("@mail") else "article-documents")
     artifacts.mkdir(parents=True, exist_ok=True)
     subprocess.run(
         ["npm", "run", "test:e2e", "--", "--config", "playwright.source-documents.ts", "--grep", phase],
         cwd=ui, env=env | {
             "DOCUMENTS_TLS_SPKI": spki,
             "DOCUMENTS_SCOPE": str(work / "documents-scope.json"),
-            "DOCUMENTS_BOOKMARK": str(work / "documents-bookmark"),
+             "DOCUMENTS_BOOKMARK": str(work / "documents-bookmark"),
+             "DOCUMENTS_PURCHASE": str(work / "documents-purchase.json"),
             "DOCUMENTS_ARTIFACTS": str(artifacts),
         }, check=True, timeout=180,
     )

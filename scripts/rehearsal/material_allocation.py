@@ -675,6 +675,8 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
     if source_extension:
         for overlay in source_extension.store_overlays:
             compose += ["-f", str(overlay)]
+        if source_extension.documents:
+            compose += ["-f", "compose.procurement-approvals.yaml"]
     reference = None
     if company_reference:
         compose += ["-f", "compose.sales.yaml"]
@@ -805,6 +807,12 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
         )
         if workspace_artifacts is not None:
             novamotion_v2.seed_bom_explorer(backend, seed_env)
+        if source_extension and source_extension.documents:
+            import source_documents
+
+            execution.run([*seed_compose, "run", "--rm", "-T", "--no-deps", "master-data-seed"],
+                          seed_env, timeout=60)
+            source_documents.seed_purchase(work, backend, seed_compose, seed_env)
         # Replace the write-capable synthetic issuer, retaining the same Mongo
         # volume. Reference commands, when requested, use only real Keycloak.
         if sandbox:
@@ -833,8 +841,9 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
             }
             run_seed = [*compose, "run", "--rm", "-T", "--no-deps"]
             started = monotonic()
+            if not (source_extension and source_extension.documents):
+                execution.run([*run_seed, "master-data-seed"], env, timeout=60)
             for command in (
-                ["master-data-seed"],
                 ["-e", "ERP4US_NOVAMOTION_PROFILE=v1", "master-data-catalog-seed"],
                 ["manufacturing-seed"],
                 ["inventory-seed", "provision-warehouse"],
