@@ -4,49 +4,44 @@ Installation and operation of [erp4us](https://github.com/erp4us-org/erp4us): Do
 files, the `erpctl` command-line tool, signed release manifests and cross-repository
 integration tests.
 
-> **Status: early development.** There is no production release. The services are still built from
-> the backend source; a simple self-hosting install from published images is on the
-> [roadmap](https://github.com/erp4us-org/erp4us/blob/main/ROADMAP.md).
+> **Status: early development.** There is no production release yet, and the Backend and
+> UI images are not published as a pinned set yet (see [`images.lock`](images.lock)).
+
+## Quickstart
+
+On a Linux host with Docker Engine and the Compose plugin, and Rust to build `erpctl`:
+
+```sh
+git clone https://github.com/erp4us-org/erp4us-platform && cd erp4us-platform
+cargo install --locked --path crates/erpctl
+erpctl init     # all secrets, certificates and the first Keycloak user, in .erp4us/
+erpctl up       # core stack: pulls the pinned images, waits until healthy
+```
+
+Open <https://erp4us.localhost> and sign in through Keycloak as `admin` with the
+password in `.erp4us/stack/admin-password`; Keycloak then asks for a new one. Import
+`.erp4us/stack/tls/ca.pem` into the browser to trust the local certificate.
+`erpctl up --profile all` adds sales, purchasing, inventory, manufacturing and
+diagnostics; `erpctl down` stops the stack and keeps the data.
+
+Until `images.lock` lists published images, `erpctl up` names the missing ones. For
+development, build them from checkouts of
+[erp4us](https://github.com/erp4us-org/erp4us) and
+[erp4us-ui](https://github.com/erp4us-org/erp4us-ui):
+`erpctl up --build-from ../erp4us --ui-from ../erp4us-ui`.
+Settings, a real model provider and users: [docs/operations.md](docs/operations.md#self-hosted-install).
 
 ## Contents
 
 | Path | Purpose |
 |---|---|
-| `compose*.yaml` | Base stack and one overlay per service |
-| `crates/erpctl` | Install, upgrade, back up and verify signed releases |
-| `scripts/rehearsal` | Start the full stack from pinned backend and UI revisions and run end-to-end checks |
+| `compose.yaml` | The stack: core services plus the profiles `sales`, `purchasing`, `inventory`, `manufacturing`, `diagnostics` |
+| `images.lock` | erp4us image digests that `erpctl up` uses; `compose.build.yaml` is the development fallback |
+| `crates/erpctl` | Initialize, start and stop the stack; install, upgrade, back up and verify signed releases |
+| `infrastructure` | MongoDB, NATS, Keycloak, Caddy and model gateway configuration |
+| `scripts/rehearsal` | Start the full stack from pinned Backend and UI revisions and run end-to-end checks |
 | `tests/integration` | Integration tests for `erpctl` and the stack |
-| `infrastructure` | MongoDB, NATS and Keycloak configuration |
 | `docs/operations.md` | Operator guide |
-
-## Run the full stack locally
-
-On a disposable Docker host:
-
-```sh
-bash scripts/rehearsal/runtime.sh
-```
-
-See [scripts/rehearsal/README.md](scripts/rehearsal/README.md) for options.
-
-## Local assistant and object storage
-
-Opt-in overlays for development on a Backend checkout, with synthetic data only:
-`compose.assistant.yaml` (Registry assistant behind a TLS LiteLLM gateway with a mock
-model) and `compose.documents.yaml` (Documents and Master Data article images on Garage).
-Copy them into the Backend checkout, then:
-
-```sh
-sh scripts/init-dev.sh && python3 tests/integration/identity_fixture.py
-sh "$PLATFORM/scripts/init-local-services.sh"   # dev CA, keys, configs in .dev-local
-docker compose -f compose.yaml -f compose.assistant.yaml -f compose.documents.yaml up --build -d
-```
-
-Registry listens on `127.0.0.1:8095`, Documents on `127.0.0.1:8100`. For a real provider,
-copy `infrastructure/local-services/models.provider.example.yaml` outside Git, set
-`ERP4US_MODEL_GATEWAY_CONFIG` to it and `ERP4US_MODEL_PROVIDER_KEY_FILE` to a key file, set
-the prices in `.dev-local/workspace-models.json`, and add `-f compose.assistant-provider.yaml`.
-`docker compose ... down -v` and `rm -r .dev-local` reset everything.
 
 ## Develop
 
@@ -56,8 +51,7 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 cargo build --locked -p erpctl
 python3 tests/integration/erpctl_signing.py --erpctl target/debug/erpctl
-docker compose --env-file tests/quality/compose.env -f compose.yaml -f compose.delivery.yaml config --quiet
-python3 -B tests/integration/local_services.py --check-config
+python3 -B tests/integration/self_host.py --erpctl target/debug/erpctl --check-config
 ```
 
 Licensed under [Apache-2.0](LICENSE). See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).

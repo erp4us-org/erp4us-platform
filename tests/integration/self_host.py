@@ -1,0 +1,299 @@
+#!/usr/bin/env python3
+"""Install erp4us with `erpctl init` and `erpctl up` and prove it end to end.
+
+Usage:
+  self_host.py --erpctl PATH --check-config
+      Generate a stack and check the Compose model (no containers).
+  self_host.py --erpctl PATH --backend DIR --ui DIR
+      On a disposable Docker host: start the core, building the Backend and UI images
+      from the checkouts (the development fallback until images.lock is filled), then
+        (a) sign in through the real Keycloak login form with the generated administrator
+            (authorization code + PKCE, as the Workspace does) and call the owners with
+            that access token through the TLS proxy,
+        (b) ask the Registry assistant, answered through LiteLLM and the test model,
+        (c) upload a document to Documents (Garage) and download it unchanged.
+"""
+
+import argparse
+import base64
+from hashlib import sha256
+from html import unescape
+from http.client import HTTPSConnection
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import socket
+import ssl
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from time import monotonic
+from urllib.parse import parse_qs, urlencode, urlsplit
+from uuid import uuid4
+
+PLATFORM = Path(__file__).resolve().parents[2]
+HOST = "erp4us.localhost"
+TENANT = "ddcae139-c1e8-47d2-8b48-349cb6f30ce5"
+ORGANIZATION = "3e793fb5-75a7-45f6-8f66-45a58fcec674"
+CLIENT = "erp4us-workspace"
+# Counts objects per bucket with the Garage admin API from inside the private network.
+COUNT = """
+import json, urllib.request
+token = open("/run/erp4us/garage-admin-token").read().strip()
+counts = {}
+for bucket in ("documents", "article-images"):
+    request = urllib.request.Request(f"http://object-storage:3903/v1/bucket?globalAlias={bucket}",
+                                     headers={"Authorization": "Bearer " + token})
+    counts[bucket] = json.load(urllib.request.urlopen(request, timeout=10))["objects"]
+print(json.dumps(counts))
+"""
+
+
+class Site:
+    """HTTPS to the proxy on loopback, verified against the installation's own CA."""
+
+    def __init__(self, ca_file, port=443):
+        self.context = ssl.create_default_context(cafile=str(ca_file))
+        self.port = port
+        self.cookies = {}
+
+    def request(self, method, path, body=None, headers=None):
+        raw = socket.create_connection(("127.0.0.1", self.port), timeout=60)
+        connection = HTTPSConnection(HOST, self.port, context=self.context, timeout=60)
+        connection.sock = self.context.wrap_socket(raw, server_hostname=HOST)
+        headers = dict(headers or {})
+        if self.cookies:
+            headers["Cookie"] = "; ".join(f"{k}={v}" for k, v in self.cookies.items())
+        try:
+            connection.request(method, path, body, headers)
+            response = connection.getresponse()
+            data = response.read()
+            for header, value in response.getheaders():
+                if header.lower() == "set-cookie":
+                    name, _, rest = value.partition("=")
+                    self.cookies[name.strip()] = rest.split(";", 1)[0]
+            return response.status, dict((k.lower(), v) for k, v in response.getheaders()), data
+        finally:
+            connection.close()
+
+
+def relative(url):
+    parts = urlsplit(url)
+    if parts.hostname != HOST:
+        raise RuntimeError(f"Unexpected redirect host in {url}")
+    return parts.path + ("?" + parts.query if parts.query else "")
+
+
+def form(html):
+    match = re.search(r'<form[^>]*action="([^"]+)"', html)
+    if not match:
+        raise RuntimeError(f"No form on the Keycloak page: {html[:400]!r}")
+    return relative(unescape(match.group(1)))
+
+
+def sign_in(site, username, password):
+    """Authorization code flow with PKCE through Keycloak's own pages, as a browser does."""
+    verifier = secrets.token_urlsafe(48)
+    challenge = base64.urlsafe_b64encode(sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    state = secrets.token_urlsafe(16)
+    redirect = f"https://{HOST}/auth/callback"
+    query = urlencode({"client_id": CLIENT, "redirect_uri": redirect, "response_type": "code",
+                       "scope": "openid", "state": state, "code_challenge": challenge,
+                       "code_challenge_method": "S256"})
+    status, _, page = site.request("GET", f"/realms/erp4us/protocol/openid-connect/auth?{query}")
+    if status != 200 or b"kc-form-login" not in page:
+        raise RuntimeError(f"Keycloak login page: HTTP {status}")
+    if b"erp4us" not in page:
+        raise RuntimeError("The login page does not use the erp4us theme")
+    form_headers = {"Content-Type": "application/x-www-form-urlencoded"}
+    status, headers, page = site.request("POST", form(page.decode()),
+                                         urlencode({"username": username, "password": password}),
+                                         form_headers)
+    changed = None
+    if status == 200 and b"password-new" in page:
+        # The generated first-login password is temporary: Keycloak requires a new one.
+        changed = secrets.token_urlsafe(18)
+        status, headers, page = site.request(
+            "POST", form(page.decode()),
+            urlencode({"password-new": changed, "password-confirm": changed}), form_headers)
+    if status != 302:
+        raise RuntimeError(f"Keycloak did not accept the administrator: HTTP {status} {page[:300]!r}")
+    callback = urlsplit(headers["location"])
+    params = parse_qs(callback.query)
+    if callback.path != "/auth/callback" or params.get("state") != [state]:
+        raise RuntimeError("Keycloak redirected to an unexpected callback")
+    status, _, data = site.request(
+        "POST", "/realms/erp4us/protocol/openid-connect/token",
+        urlencode({"grant_type": "authorization_code", "client_id": CLIENT, "code": params["code"][0],
+                   "redirect_uri": redirect, "code_verifier": verifier}), form_headers)
+    if status != 200:
+        raise RuntimeError(f"Token exchange failed: HTTP {status} {data[:300]!r}")
+    return json.loads(data)["access_token"], changed
+
+
+class Api:
+    def __init__(self, site, token):
+        self.site, self.token = site, token
+
+    def __call__(self, method, path, body=None, *, content_type=None, token=True):
+        headers = {"Accept": "application/json", "X-Erp4us-Tenant": TENANT,
+                   "X-Erp4us-Organization": ORGANIZATION}
+        if token:
+            headers["Authorization"] = "Bearer " + self.token
+        if isinstance(body, (dict, list)):
+            body, content_type = json.dumps(body).encode(), "application/json"
+        if content_type:
+            headers["Content-Type"] = content_type
+        status, response_headers, data = self.site.request(method, path, body, headers)
+        parsed = json.loads(data) if data and "json" in response_headers.get("content-type", "") else data
+        return status, parsed
+
+    def ok(self, expected, method, path, body=None, **kwargs):
+        status, body = self(method, path, body, **kwargs)
+        if status != expected:
+            raise RuntimeError(f"{method} {path.split('?')[0]}: HTTP {status} {body!r:.300}")
+        return body
+
+
+def pdf(label):
+    body = f"%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Title ({label}) >>\nendobj\n".encode()
+    return body + (f"xref\n0 1\n0000000000 65535 f \ntrailer\n<< /Size 1 >>\n"
+                   f"startxref\n{len(body)}\n%%EOF\n").encode()
+
+
+def prove(erpctl, stack):
+    site = Site(stack / "tls/ca.pem")
+    status, _, index = site.request("GET", "/")
+    if status != 200 or b"<html" not in index.lower():
+        raise RuntimeError(f"The Workspace UI did not answer: HTTP {status}")
+    status, _, oidc = site.request("GET", "/demo-oidc.json")
+    if status != 200 or json.loads(oidc)["issuer"] != f"https://{HOST}/realms/erp4us":
+        raise RuntimeError("The Workspace does not offer the Keycloak sign-in")
+
+    password = (stack / "admin-password").read_text().strip()
+    token, changed = sign_in(site, "admin", password)
+    print(f"(a) Signed in as admin through Keycloak's login form"
+          f"{' (first-login password replaced)' if changed else ''}", flush=True)
+    call = Api(site, token)
+    status, _ = call("POST", "/v1/articles:register", {"sku": "X", "name": "x"}, token=False)
+    if status != 401:
+        raise RuntimeError(f"Master Data accepted a request without a token: HTTP {status}")
+    article = call.ok(201, "POST", "/v1/articles:register", {"sku": "NM-MOTOR", "name": "Servo motor"})
+    print(f"    Master Data accepted the Keycloak token: Article {article['id']}", flush=True)
+
+    answer = call.ok(200, "POST", "/v1/workspace/goals",
+                     {"text": "Which parts mention Servo motor?", "mode": "assistant_v1", "allow_model": True})
+    if (answer.get("kind") != "assistant_answer" or answer.get("grounding") != "verified"
+            or "NM-MOTOR" not in answer.get("answer", "") or answer["usage"]["model_calls"] < 1):
+        raise RuntimeError(f"Unexpected assistant result: {json.dumps(answer)[:600]}")
+    print(f"(b) Assistant answered via Registry -> LiteLLM -> test model: {answer['answer']!r}", flush=True)
+
+    counts = lambda: json.loads(subprocess.check_output(
+        [erpctl, "--root", stack.parent, "--platform-dir", PLATFORM, "compose", "--", "run", "--rm",
+         "--no-deps", "-T", "--entrypoint", "python", "object-storage-init", "-c", COUNT], timeout=300))
+    before = counts()
+    data = pdf("Servo motor datasheet")
+    staged = call.ok(201, "POST", "/v1/documents/uploads", {
+        "command_id": uuid4().hex, "file_name": "datasheet.pdf", "media_type": "application/pdf",
+        "size_bytes": len(data), "sha256": sha256(data).hexdigest(),
+        "document": {"title": "Servo motor datasheet", "references": [{"kind": "article", "id": article["id"]}]},
+    })
+    upload = f"/v1/documents/uploads/{staged['upload_id']}"
+    call.ok(200, "PUT", upload + "/content", data, content_type="application/pdf")
+    finalized = call.ok(201, "POST", upload + "/finalize")
+    document_id = finalized["document"]["document_id"]
+    grant = call.ok(201, "POST", f"/v1/documents/{document_id}/versions/1/download-grants")
+    downloaded = call.ok(200, "POST", grant["redeem_path"], {"grant": grant["grant"]})
+    if downloaded != data:
+        raise RuntimeError("The downloaded document differs from the upload")
+    after = counts()
+    if after["documents"] <= before["documents"]:
+        raise RuntimeError(f"The document did not land in Garage: {before} -> {after}")
+    print(f"(c) Document of {len(data)} bytes stored in Garage and downloaded unchanged", flush=True)
+
+
+def check_config(erpctl, root):
+    stack = root / "stack"
+    compose = [erpctl, "--root", root, "--platform-dir", PLATFORM, "compose", "--"]
+    model = json.loads(subprocess.check_output([*compose, "--profile", "*", "config", "--format", "json"],
+                                               timeout=120))
+    services, networks = model["services"], model["networks"]
+    published = sorted((name, port.get("host_ip"), port.get("published"))
+                       for name, service in services.items() for port in service.get("ports", []))
+    if published != [("proxy", "127.0.0.1", "443")]:
+        raise SystemExit(f"Only the TLS proxy may publish a port, on loopback by default: {published}")
+    for name in ("model", "objects", "identity-db", "model-egress"):
+        if not networks[name].get("internal"):
+            raise SystemExit(f"Network {name} must be internal by default")
+    erp4us = {"master-data", "registry", "documents", "delivery-init", "article-relay", "article-receipts",
+              "article-replay", "article-config-reader", "registry-ledger", "ui", "sales", "sales-relay",
+              "procurement", "procurement-consumer-init", "procurement-worker", "inventory",
+              "inventory-consumer-init", "inventory-worker", "inventory-plan-relay", "manufacturing",
+              "diagnostics"}
+    for name, service in services.items():
+        image = service["image"]
+        if name in erp4us:
+            if not image.startswith("erp4us-local/") and "@sha256:" not in image:
+                raise SystemExit(f"{name} must use images.lock or the development build: {image}")
+        elif "@sha256:" not in image:
+            raise SystemExit(f"{name} must pin its image by digest: {image}")
+    for name in erp4us | {"proxy", "registry-peer", "object-storage", "model-mock", "identity-keys"}:
+        service = services[name]
+        if service.get("cap_drop") != ["ALL"] or not service.get("read_only"):
+            raise SystemExit(f"{name} must run read-only without capabilities")
+    for name in ("keycloak", "model-gateway"):
+        if services[name].get("cap_drop") != ["ALL"]:
+            raise SystemExit(f"{name} must drop all capabilities")
+    if services["registry"].get("network_mode") != "service:registry-peer":
+        raise SystemExit("Registry must stay in the bridge's loopback namespace")
+    for path in ("compose.env", "admin-password"):
+        if (stack / path).stat().st_mode & 0o077:
+            raise SystemExit(f"{path} must be private")
+    denied = subprocess.run([erpctl, "--root", root, "--platform-dir", PLATFORM, "--output", "json", "up"],
+                            capture_output=True, timeout=60)
+    if denied.returncode != 5 or json.loads(denied.stderr)["code"] != "images_unpublished":
+        raise SystemExit(f"up must refuse unpublished images without a build: {denied.stderr!r}")
+    print("Generated stack: one TLS port on loopback, private networks, pinned or locked images, "
+          "hardened services, private secrets; up refuses unpublished images")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--erpctl", type=Path, required=True)
+    parser.add_argument("--check-config", action="store_true")
+    parser.add_argument("--backend", type=Path)
+    parser.add_argument("--ui", type=Path)
+    args = parser.parse_args()
+    erpctl = args.erpctl.resolve()
+    with TemporaryDirectory(prefix="erp4us-self-host-") as directory:
+        root = Path(directory) / "deployment"
+        subprocess.run([erpctl, "--root", root, "init"], check=True, timeout=120)
+        if args.check_config:
+            check_config(erpctl, root)
+            return
+        if not args.backend or not args.ui:
+            parser.error("--backend and --ui are required without --check-config")
+        base = [erpctl, "--root", root, "--platform-dir", PLATFORM]
+        started = monotonic()
+        try:
+            subprocess.run([*base, "up", "--build-from", args.backend.resolve(),
+                            "--ui-from", args.ui.resolve()], check=True, timeout=5400)
+            print(f"erpctl up finished in {monotonic() - started:.0f} s", flush=True)
+            prove(erpctl, root / "stack")
+        except (KeyError, RuntimeError, ValueError, OSError, subprocess.CalledProcessError,
+                subprocess.TimeoutExpired):
+            subprocess.run([*base, "compose", "--", "ps", "-a"], timeout=120)
+            subprocess.run([*base, "compose", "--", "logs", "--no-color", "--tail", "80"], timeout=300)
+            raise
+        finally:
+            subprocess.run([*base, "down", "--volumes"], timeout=600)
+        print(f"Self-hosted install proven in {monotonic() - started:.0f} s", flush=True)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except subprocess.CalledProcessError as error:
+        sys.exit(f"Self-host check failed: {' '.join(map(str, error.cmd[:6]))}")

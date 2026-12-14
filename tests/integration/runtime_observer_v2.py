@@ -69,7 +69,7 @@ def rehearse(work, project, bind_reader):
     }}))
     env = dict(os.environ, ERP4US_RUNTIME_OBSERVATION_DIR=str(directory))
     dc = ["docker", "compose", "--env-file", "/dev/null", "-p", project, "-f", model]
-    with_reader = [*dc, "-f", ROOT / "compose.runtime-observer.yaml"]
+    with_reader = [*dc, "-f", ROOT / "infrastructure/compose/legacy/compose.runtime-observer.yaml"]
     observer = [sys.executable, "-B", ROOT / "scripts/observe-preview-runtime.py", "--project", project,
                 "--compose-file", model, "--event-catalog", catalog, "--writable-layer-size"]
     run(*with_reader, "config", "--quiet", env=env)

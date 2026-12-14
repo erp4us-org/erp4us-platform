@@ -9,6 +9,14 @@ Documentation-only changes do not require a bump. Existing compatibility and
 release approvals still apply; a version bump does not create a tag or publish
 an artifact. See the [component versioning decision][policy].
 
+## 0.3.0
+
+- Add the self-hosted install: `erpctl init` now also generates the Compose
+  stack state (secrets, local CA and certificates, Keycloak realm with the first
+  administrator, identity policy) under `.erp4us/stack`, and `erpctl up`,
+  `erpctl down` and `erpctl compose` run the single `compose.yaml` with
+  profiles. The default `--root` is now `.erp4us`.
+
 ## 0.2.0
 
 - Extend the read-only runtime identity report with component provenance and

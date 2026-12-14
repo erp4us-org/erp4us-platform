@@ -521,7 +521,7 @@ def component_plan_checks(work, cli):
     assert payload["overrides"]["ui"]["source_revision"] == "2" * 40
     assert payload["changed_images"] == payload["missing_images"] == [next_ref]
     assert payload["recreate_services"] == payload["affected_services"] == ["ui"]
-    assert [file.name for file in root.iterdir()] == ["deployment.json"]
+    assert sorted(file.name for file in root.iterdir()) == ["deployment.json", "stack"]
     assert plan(extra=("--expected-plan-sha256", result["plan_sha256"])) == result
     plan(denied="stale_component_plan", baseline="0" * 64)
     plan(denied="incompatible_component", digest_value=refs["api"].split("@")[1])

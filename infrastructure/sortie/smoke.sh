@@ -35,12 +35,14 @@ case "$variant" in
             docker --version
             docker compose version
             docker buildx version
-            docker compose --env-file tests/quality/compose.env -f compose.yaml -f compose.delivery.yaml config --quiet
+            legacy=infrastructure/compose/legacy
+            docker compose --project-directory . --env-file tests/quality/compose.env -f "$legacy/compose.yaml" -f "$legacy/compose.delivery.yaml" config --quiet
             COMPOSE_PROJECT_NAME=erp4us-diagnostics-syntax \
             ERP4US_DIAGNOSTICS_ARTIFACT_DIR=/tmp/erp4us-diagnostics-syntax \
             DEV_MANUFACTURING_MONGO_PASSWORD=syntax-fixture \
-                docker compose --env-file tests/quality/compose.env -f compose.yaml -f compose.delivery.yaml \
-                    -f compose.manufacturing.yaml -f compose.diagnostics.yaml -f compose.diagnostics-observer.yaml config --quiet
+                docker compose --project-directory . --env-file tests/quality/compose.env -f "$legacy/compose.yaml" \
+                    -f "$legacy/compose.delivery.yaml" -f "$legacy/compose.manufacturing.yaml" \
+                    -f "$legacy/compose.diagnostics.yaml" -f "$legacy/compose.diagnostics-observer.yaml" config --quiet
             python3 -m unittest discover -s tests/integration -p test_preview_observer.py
             python3 -m unittest discover -s tests/integration -p test_rehearsal_scenario.py
         fi
