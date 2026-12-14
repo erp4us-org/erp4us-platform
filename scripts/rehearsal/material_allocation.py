@@ -682,11 +682,19 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
     extension_compose = None
     if source_extension:
         extension_compose = source_extension.https_model(compose, ui)
-        source_extension.check_networks(extension_compose, https_env, cwd=backend)
+        https_model = source_extension.check_networks(extension_compose, https_env, cwd=backend)
     if check_config:
-        execution.run([*compose, "config", "--quiet"], seed_env, timeout=30)
-        if workspace_artifacts is None:
-            execution.run([*compose, *https_overlay, "config", "--quiet"], https_env, timeout=30)
+        if source_extension and source_extension.documents and source_extension.model_routing:
+            from source_workspace_https import compose_model, report_runner_requirements
+
+            report_runner_requirements("synthetic seed", compose_model(compose, seed_env, backend))
+            report_runner_requirements("Keycloak catalog/history", compose_model(compose, env, backend))
+            report_runner_requirements("joined HTTPS", https_model)
+            print("Compose models validated; Docker daemon capabilities and live rehearsal not tested.")
+        else:
+            execution.run([*compose, "config", "--quiet"], seed_env, timeout=30)
+            if workspace_artifacts is None:
+                execution.run([*compose, *https_overlay, "config", "--quiet"], https_env, timeout=30)
         return
     if source_extension and env["COMPOSE_PROJECT_NAME"] in ("erp4us", "erp4us-preview"):
         raise RuntimeError("Use a disposable Compose project for the source Workspace HTTPS rehearsal")
