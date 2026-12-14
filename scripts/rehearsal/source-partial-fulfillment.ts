@@ -2,11 +2,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { historyId } from './platform-company-history';
-import { fillKeycloakLogin } from './support/preview-browser';
-import { selectCompanyScope } from './support/workspace-preferences';
+import { fixture, login, origin, type Owner, type Scope as JoinedScope } from './platform-joined-owner';
 
-const origin = 'https://workspace.novamotion.localhost:14201';
-const issuer = 'https://login.novamotion.localhost:9443/realms/erp4us-preview';
 const sales = '/v1/sales/partial-orders';
 const directory = '/v1/sales/order-directory';
 const combinedDirectory = `${directory}/combined`;
@@ -16,10 +13,7 @@ const warehouses = `${inventory}/warehouses`;
 const sku = 'NM-2000';
 const revision = 'A';
 
-type Scope = {
-  tenant: string;
-  organization: string;
-  otherOrganization: string;
+type Scope = JoinedScope & {
   warehouses: Record<string, string>;
 };
 type Order = {
@@ -35,73 +29,17 @@ type Position = {
   admission: { requested: string };
   position: { revision: number; held: string; shipped: string; backordered: string };
 };
-type Owner = ReturnType<typeof owner>;
-
-function fixture(name: string) {
-  const path = process.env[name];
-  if (!path) throw new Error(`Missing ${name}`);
-  return path;
-}
-
-async function login(page: Page, scope: Scope, user: 'production' | 'auditor') {
-  await page.context().route('**/*', (route) => {
-    const target = new URL(route.request().url()).origin;
-    return target === origin || target === new URL(issuer).origin ? route.continue() : route.abort();
-  });
-  let session;
-  try {
-    const passwords = JSON.parse(readFileSync(join(fixture('ERP4US_IDENTITY_DIR'), 'credentials.json'), 'utf8'));
-    await page.goto(`${origin}/local-access`);
-    const [auth, exchange, verified] = await Promise.all([
-      page.waitForRequest((request) => request.url().startsWith(`${issuer}/protocol/openid-connect/auth?`)),
-      page.waitForResponse(`${issuer}/protocol/openid-connect/token`),
-      page.waitForResponse(`${origin}/v1/session`),
-      fillKeycloakLogin(page, issuer, user, passwords[user]),
-    ]);
-    expect(new URL(auth.url()).searchParams.get('code_challenge_method')).toBe('S256');
-    expect(exchange.status()).toBe(200);
-    session = verified;
-  } catch {
-    throw new Error(`Disposable HTTPS Keycloak login failed for ${user}`);
-  }
-  expect(session.status()).toBe(200);
-  const { grants } = await session.json() as {
-    grants: { tenant_id: string; organization_id: string; permissions: string[] }[];
-  };
-  const grant = grants.find((entry) => entry.tenant_id === scope.tenant && entry.organization_id === scope.organization);
-  expect(grant?.permissions).toEqual(expect.arrayContaining([
+async function loginPartial(page: Page, scope: Scope, user: 'production' | 'auditor') {
+  const { permissions, request } = await login(page, scope, user);
+  expect(permissions).toEqual(expect.arrayContaining([
     'sales.order.read', 'inventory.reservation.read', 'inventory.warehouse-stock.journal.read',
   ]));
   if (user === 'auditor') {
-    expect(grant?.permissions.filter((permission) => /^(inventory|sales)\./.test(permission)).sort()).toEqual([
+    expect(permissions.filter((permission) => /^(inventory|sales)\./.test(permission)).sort()).toEqual([
       'inventory.reservation.read', 'inventory.warehouse-stock.journal.read', 'sales.order.read',
     ]);
   }
-  const authorization = await session.request().headerValue('authorization');
-  if (!authorization?.startsWith('Bearer ')) throw new Error('Missing fixture bearer');
-  await selectCompanyScope(page.getByLabel('Company and organization'), scope.tenant, scope.organization);
-  return owner(page, scope, authorization);
-}
-
-function owner(page: Page, scope: Scope, authorization: string) {
-  return async <T>(path: string, expected: number, method = 'GET', body?: object,
-                   organization = scope.organization, tenant = scope.tenant) => {
-    const result = await page.evaluate(async ({ path, method, headers, body }) => {
-      const response = await fetch(path, {
-        method, headers, body: body && JSON.stringify(body), redirect: 'error',
-        signal: AbortSignal.timeout(10_000),
-      });
-      return { status: response.status, data: response.ok ? await response.json() : null };
-    }, {
-      path, method, body,
-      headers: {
-        authorization, 'X-Erp4us-Tenant': tenant, 'X-Erp4us-Organization': organization,
-        ...(body && { 'Content-Type': 'application/json' }),
-      },
-    });
-    expect(result.status, `${method} ${path}`).toBe(expected);
-    return result.data as T;
-  };
+  return request;
 }
 
 const quantities = (physical: number, held: number) => ({
@@ -200,7 +138,7 @@ async function showPositions(page: Page, first: number[]) {
 test('joined source Workspace finds real Sales numbers and reconciles a partial delivery', async ({ page, browser }) => {
   const scope = JSON.parse(readFileSync(fixture('PARTIAL_SCOPE'), 'utf8')) as Scope;
   const artifacts = fixture('PARTIAL_ARTIFACTS');
-  const request = await login(page, scope, 'production');
+  const request = await loginPartial(page, scope, 'production');
   const ordinaryId = historyId(scope.organization, 'located-order', 1);
   const ordinaryRead = await request<{ items: { order_number: string; order: { id: string } }[] }>(
     `${directory}?order_id=${ordinaryId}`, 200,
@@ -283,7 +221,7 @@ test('joined source Workspace finds real Sales numbers and reconciles a partial 
   };
   const auditPage = await browser.newPage({ locale: 'en-US' });
   try {
-    const read = await login(auditPage, scope, 'auditor');
+    const read = await loginPartial(auditPage, scope, 'auditor');
     expect(await read(orderPath, 200)).toEqual(order);
     expect(await read(`${combinedDirectory}?order_number=${order.order_number}`, 200)).toEqual({
       items: [{ kind: 'partial-delivery', order_number: order.order_number, order }], next_after: null,
