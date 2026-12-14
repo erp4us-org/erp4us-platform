@@ -20,11 +20,18 @@ from tempfile import TemporaryDirectory
 PLATFORM = Path(__file__).resolve().parents[2]
 FILES = ["compose.yaml", "compose.assistant.yaml", "compose.documents.yaml"]
 PROBE = r"""
-import http.client, json, socket, ssl
+import http.client, json, socket, ssl, time
 ca = %r
 context = ssl.create_default_context(cadata=ca)
+def connect():
+    for _ in range(60):  # the bridge starts listening shortly after the container
+        try:
+            return socket.create_connection(("127.0.0.1", 4000), 10)
+        except ConnectionRefusedError:
+            time.sleep(0.5)
+    raise SystemExit("The Registry bridge did not listen")
 def call(path, body=None, key=None):
-    raw = socket.create_connection(("127.0.0.1", 4000), 10)
+    raw = connect()
     connection = http.client.HTTPSConnection("model-gateway.erp4us.internal", 4000, context=context, timeout=30)
     connection.sock = context.wrap_socket(raw, server_hostname="model-gateway.erp4us.internal")
     headers = {"Content-Type": "application/json"}
