@@ -77,13 +77,33 @@ export async function verifyCompanySelector(
   return new Map(grants.map((grant, index) => [grant.organization_id, values[index]]));
 }
 
+export async function openSourceSearch(page: Page) {
+  // The merged overview UI moved the same goal into a dialog. Older source
+  // profiles still use the inline input.
+  const trigger = page.locator('erp-workspace-goal .search-trigger:visible, .search-home-input:visible').first();
+  const inline = page.getByRole('banner').getByRole('textbox');
+  const dialog = page.locator('dialog.search-center');
+  const goal = dialog.getByRole('combobox', { name: 'What do you want to do?' });
+  if (await goal.isVisible()) return goal;
+  await expect(trigger.or(inline).first()).toBeVisible();
+  if (await trigger.isVisible()) {
+    await trigger.click();
+    await expect(goal).toBeVisible();
+    return goal;
+  }
+  return inline;
+}
+
 export async function openExtendedArticles(page: Page, searchPreview = true) {
-  const search = page.getByRole('banner').getByRole('textbox');
-  await expect(search).toHaveCount(1);
+  const search = await openSourceSearch(page);
+  const leavePage = page.locator('dialog.search-center').getByRole('button', { name: 'Search everywhere instead' });
+  if (await leavePage.isVisible()) await leavePage.click();
   await search.fill('motor');
   await search.press('Enter');
-  // HTTPS goes directly to Extended Search; the loopback preview shows a result preview first.
-  if (searchPreview) await page.getByRole('link', { name: 'Show all results', exact: true }).click();
+  // The loopback profile enables the literal result preview.
+  if (searchPreview) {
+    await page.getByRole('link', { name: 'Show all results', exact: true }).click();
+  }
   const main = page.getByRole('main');
   await expect(main.getByRole('heading', { name: 'Extended Search', exact: true })).toBeVisible();
   const articles = main.getByRole('link', { name: 'Articles', exact: true });
@@ -434,9 +454,15 @@ export async function verifySourceWorkspace(page: Page, fixture: {
       const target = partners.filter(partner => partner.roles.includes(role)).at(-1)!;
       await page.getByRole('link', { name: 'Master data', exact: true }).click();
       await page.getByRole('link', { name: 'Business partners', exact: true }).click();
-      await main.getByLabel('Role', { exact: true }).selectOption(role);
-      await main.getByLabel('Partner code or name').fill(target.code);
-      await main.getByRole('button', { name: 'Search partners' }).click();
+      if (await page.locator('erp-workspace-goal .search-trigger:visible').count()) {
+        const search = await openSourceSearch(page);
+        await search.fill(`Find ${role} ${target.code}`);
+        await search.press('Enter');
+      } else {
+        await main.getByLabel('Role', { exact: true }).selectOption(role);
+        await main.getByLabel('Partner code or name').fill(target.code);
+        await main.getByRole('button', { name: 'Search partners' }).click();
+      }
       const link = main.getByRole('table').getByRole('link', { name: target.code, exact: true });
       await expect(link).toBeVisible();
       await link.click();

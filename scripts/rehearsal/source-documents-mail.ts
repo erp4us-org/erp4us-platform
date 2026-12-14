@@ -264,6 +264,16 @@ test('@mail-readback reopens the order, original version and persisted date as a
   await page.goto(`/purchase-orders/${purchase.number}?${query}`);
   await expect(page.getByRole('heading', { name: purchase.number, exact: true })).toBeVisible();
   await page.screenshot({ path: join(fixture('DOCUMENTS_ARTIFACTS'), 'numbered-purchase.png') });
+  if (process.env.DOCUMENTS_OVERVIEW === '1') {
+    await page.getByRole('link', { name: `Original supplier confirmation — ${purchase.number}`, exact: true }).click();
+    await expect(page.getByText('E-mail file: download it to open it in your mail program.')).toBeVisible();
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: `Download · Version 1 · ${filename}`, exact: true }).click(),
+    ]);
+    expect(download.suggestedFilename()).toBe(filename);
+    expect(readFileSync(await download.path())).toEqual(Buffer.from(data.original));
+  }
 
   // The pinned Workspace has the paste review only. Use it as a reader;
   // the source-backed confirmation above is deliberately an API action.
