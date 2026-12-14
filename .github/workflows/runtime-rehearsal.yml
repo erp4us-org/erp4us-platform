@@ -2,11 +2,16 @@ name: Pinned runtime rehearsal
 
 on:
   pull_request:
-    branches: [migration/platform-snapshot, main]
   push:
     branches: [main]
+  schedule:
+    - cron: '35 2 * * *'
   workflow_dispatch:
     inputs:
+      full_rehearsal:
+        description: Run the complete nightly suite instead of the focused dispatch lanes
+        type: boolean
+        default: false
       source_workspace:
         description: Rehearse search, BOM Explorer and history in the NovaMotion source Workspace
         type: boolean
@@ -57,12 +62,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: runtime-rehearsal-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.workspace_shortage && 'workspace-shortage' || inputs.workspace_assistant && 'workspace-assistant' || inputs.article_pim && 'article-pim' || inputs.source_managed_kanban && 'source-managed-kanban' || inputs.source_shortage_inbox && 'source-shortage-inbox' || inputs.source_partial_fulfillment && 'source-partial-fulfillment' || inputs.source_article_documents && inputs.source_model_routing && 'source-joined' || inputs.source_article_documents && 'source-article-documents' || inputs.source_model_routing && 'source-model-routing' || inputs.source_workspace && 'source-workspace' || inputs.numbered_purchase && 'numbered-purchase' || 'standard' }}
+  group: runtime-rehearsal-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.full_rehearsal && 'full' || inputs.workspace_shortage && 'workspace-shortage' || inputs.workspace_assistant && 'workspace-assistant' || inputs.article_pim && 'article-pim' || inputs.source_managed_kanban && 'source-managed-kanban' || inputs.source_shortage_inbox && 'source-shortage-inbox' || inputs.source_partial_fulfillment && 'source-partial-fulfillment' || inputs.source_article_documents && inputs.source_model_routing && 'source-joined' || inputs.source_article_documents && 'source-article-documents' || inputs.source_model_routing && 'source-model-routing' || inputs.source_workspace && 'source-workspace' || inputs.numbered_purchase && 'numbered-purchase' || 'standard' }}
   cancel-in-progress: true
 
 jobs:
   erpctl-build:
-    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    if: &full-rehearsal github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_rehearsal)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -77,6 +82,7 @@ jobs:
           git diff --exit-code -- Cargo.lock
           mkdir "$RUNNER_TEMP/rehearsal-erpctl"
           git rev-parse HEAD > "$RUNNER_TEMP/rehearsal-erpctl/source-commit"
+          printf '%s/%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$RUNNER_TEMP/rehearsal-erpctl/run-attempt"
           cp target/debug/erpctl "$RUNNER_TEMP/rehearsal-erpctl/"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         id: upload
@@ -85,10 +91,9 @@ jobs:
           path: ${{ runner.temp }}/rehearsal-erpctl/
           if-no-files-found: error
           retention-days: 7
-  rehearsal:
+  pinned-runtime:
     needs: erpctl-build
-    # A failed producer must fail this required check, not skip it.
-    if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'push') }}
+    if: *full-rehearsal
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -110,11 +115,15 @@ jobs:
           path: ${{ runner.temp }}/rehearsal-erpctl
           merge-multiple: true
       - &verify-erpctl
-        name: Bind the same-run executable to the tested commit
+        name: Bind the executable to the tested commit and run attempt
         run: |
           cd "$RUNNER_TEMP/rehearsal-erpctl"
           test "$(cat source-commit)" = "$GITHUB_SHA"
           test "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" = "$GITHUB_SHA"
+          if [ "$(cat run-attempt)" != "$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT" ]; then
+            echo "::error::The erpctl executable is from another attempt. Select 'Re-run all jobs'."
+            exit 1
+          fi
           chmod +x erpctl
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -128,7 +137,7 @@ jobs:
           COMPOSE_PROJECT_NAME: classified-catalog-${{ github.run_id }}-${{ github.run_attempt }}
         run: python3 -B scripts/rehearsal/classified_catalog.py
   exact-plan-grants:
-    if: github.event_name == 'pull_request'
+    # Keep a small live check for authorization, tenant scope and durable redelivery.
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -142,13 +151,13 @@ jobs:
         run: python3 -B scripts/rehearsal/exact_plan_grants.py
   material-allocation-lane:
     name: material-allocation (${{ matrix.lane }})
-    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.workspace_assistant && !inputs.workspace_shortage)
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.full_rehearsal || (!inputs.workspace_assistant && !inputs.workspace_shortage)))
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     strategy:
       fail-fast: false
       matrix:
-        lane: ${{ fromJSON(github.event_name == 'workflow_dispatch' && (inputs.article_pim && '["article-pim"]' || (inputs.source_workspace || inputs.source_model_routing || inputs.source_article_documents || inputs.source_partial_fulfillment || inputs.source_shortage_inbox || inputs.source_managed_kanban) && '["v2-catalogs-reference"]' || inputs.numbered_purchase && '["v1-automation-receiving"]' || '["v2-catalogs-reference","v1-automation-receiving"]') || '["execution-quotes-search","v2-catalogs-reference","v1-automation-receiving"]') }}
+        lane: ${{ fromJSON((github.event_name == 'schedule' || inputs.full_rehearsal) && '["execution-quotes-search","v2-catalogs-reference","v1-automation-receiving"]' || (inputs.article_pim && '["article-pim"]' || (inputs.source_workspace || inputs.source_model_routing || inputs.source_article_documents || inputs.source_partial_fulfillment || inputs.source_shortage_inbox || inputs.source_managed_kanban) && '["v2-catalogs-reference"]' || inputs.numbered_purchase && '["v1-automation-receiving"]' || '["v2-catalogs-reference","v1-automation-receiving"]')) }}
     env:
       COMPOSE_PROJECT_NAME: allocation-${{ matrix.lane }}-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
@@ -168,24 +177,24 @@ jobs:
           --supplier-quote --configured-units --saved-offers
           --seed-profile scripts/rehearsal/seed-profile-v1.json --article-search
       - name: Rehearse the rich NovaMotion development catalog and quick linked history with real OIDC
-        if: matrix.lane == 'v2-catalogs-reference' && github.event_name == 'pull_request'
+         if: matrix.lane == 'v2-catalogs-reference' && (github.event_name == 'schedule' || inputs.full_rehearsal)
         env:
           TMPDIR: ${{ runner.temp }}
         run: >-
           python3 scripts/rehearsal/material_allocation.py --qualified-identity
           --company-profile rich --company-history quick
       - name: Rehearse the same Automation v1 order through receiving, production, dispatch and saved Workspace review with real OIDC
-        if: matrix.lane == 'v1-automation-receiving' && github.event_name == 'pull_request'
+         if: matrix.lane == 'v1-automation-receiving' && (github.event_name == 'schedule' || inputs.full_rehearsal)
         env:
           TMPDIR: ${{ runner.temp }}
         run: python3 -B scripts/rehearsal/automation_receiving.py --qualified-identity
       - name: Measure the rich linked history with real OIDC
-        if: matrix.lane == 'v2-catalogs-reference' && github.event_name == 'workflow_dispatch' && !inputs.source_workspace && !inputs.source_model_routing && !inputs.source_article_documents && !inputs.source_partial_fulfillment && !inputs.source_shortage_inbox && !inputs.source_managed_kanban
+         if: matrix.lane == 'v2-catalogs-reference' && github.event_name == 'workflow_dispatch' && !inputs.full_rehearsal && !inputs.source_workspace && !inputs.source_model_routing && !inputs.source_article_documents && !inputs.source_partial_fulfillment && !inputs.source_shortage_inbox && !inputs.source_managed_kanban
         env:
           TMPDIR: ${{ runner.temp }}
         run: python3 -B scripts/rehearsal/material_allocation.py --qualified-identity --company-history rich
       - name: Rehearse search, BOM Explorer and history in the source Workspace with real OIDC
-        if: matrix.lane == 'v2-catalogs-reference' && github.event_name == 'workflow_dispatch' && (inputs.source_workspace || inputs.source_model_routing || inputs.source_article_documents || inputs.source_partial_fulfillment || inputs.source_shortage_inbox || inputs.source_managed_kanban)
+         if: matrix.lane == 'v2-catalogs-reference' && github.event_name == 'workflow_dispatch' && !inputs.full_rehearsal && (inputs.source_workspace || inputs.source_model_routing || inputs.source_article_documents || inputs.source_partial_fulfillment || inputs.source_shortage_inbox || inputs.source_managed_kanban)
         env:
           TMPDIR: ${{ runner.temp }}
           SOURCE_HISTORY: ${{ inputs.source_history }}
@@ -198,7 +207,7 @@ jobs:
           ${{ inputs.source_shortage_inbox && '--shortage-inbox' || '' }}
           ${{ inputs.source_managed_kanban && '--managed-kanban' || '' }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: ${{ !cancelled() && matrix.lane == 'v2-catalogs-reference' && github.event_name == 'workflow_dispatch' && (inputs.source_workspace || inputs.source_model_routing || inputs.source_article_documents || inputs.source_partial_fulfillment || inputs.source_shortage_inbox || inputs.source_managed_kanban) }}
+         if: ${{ !cancelled() && matrix.lane == 'v2-catalogs-reference' && github.event_name == 'workflow_dispatch' && !inputs.full_rehearsal && (inputs.source_workspace || inputs.source_model_routing || inputs.source_article_documents || inputs.source_partial_fulfillment || inputs.source_shortage_inbox || inputs.source_managed_kanban) }}
         with:
           name: novamotion-source-workspace-${{ github.run_attempt }}
           path: |
@@ -211,7 +220,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
       - name: Verify the Automation journal and legacy transfer after scoped execution
-        if: matrix.lane == 'v1-automation-receiving' && github.event_name == 'workflow_dispatch'
+         if: matrix.lane == 'v1-automation-receiving' && github.event_name == 'workflow_dispatch' && !inputs.full_rehearsal
         env:
           TMPDIR: ${{ runner.temp }}
         run: >-
@@ -233,16 +242,23 @@ jobs:
           retention-days: 7
   material-allocation:
     needs: material-allocation-lane
-    if: ${{ always() && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.workspace_assistant && !inputs.workspace_shortage)) }}
+    if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Require all material-allocation rehearsals to pass
+      - name: Verify the selected material-allocation matrix result
         env:
+          SELECTED: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.full_rehearsal || (!inputs.workspace_assistant && !inputs.workspace_shortage))) }}
           LANE_RESULT: ${{ needs.material-allocation-lane.result }}
-        run: test "$LANE_RESULT" = success
+        run: |
+          expected=skipped
+          if [ "$SELECTED" = true ]; then expected=success; fi
+          if [ "$LANE_RESULT" != "$expected" ]; then
+            echo "::error::material-allocation-lane: expected $expected, got $LANE_RESULT"
+            exit 1
+          fi
   workspace-assistant:
-    if: github.event_name == 'workflow_dispatch' && inputs.workspace_assistant && !inputs.workspace_shortage
+    if: github.event_name == 'workflow_dispatch' && !inputs.full_rehearsal && inputs.workspace_assistant && !inputs.workspace_shortage
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     env:
@@ -271,7 +287,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
   workspace-shortage:
-    if: github.event_name == 'workflow_dispatch' && inputs.workspace_shortage
+    if: github.event_name == 'workflow_dispatch' && !inputs.full_rehearsal && inputs.workspace_shortage
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     env:
@@ -297,7 +313,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   reset-reseed:
-    if: github.event_name == 'pull_request'
+    if: *full-rehearsal
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     steps:
@@ -307,25 +323,22 @@ jobs:
       - name: Qualify reset and reseed of the pinned default Preview project
         run: python3 scripts/rehearsal/reset_reseed_ci.py
   operator-entry:
-    if: github.event_name == 'pull_request'
+    if: *full-rehearsal
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ github.event.pull_request.head.sha }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24.22.3'
           package-manager-cache: false
       - name: Measure and smoke the pinned default Preview operator journey
-        env:
-          PLATFORM_OPERATOR_PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: python3 scripts/rehearsal/operator_smoke_ci.py
   alpha-bundle:
     needs: erpctl-build
-    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    if: *full-rehearsal
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
@@ -349,3 +362,34 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
         run: bash tests/integration/alpha_model_fixture.sh --source
+  rehearsal:
+    # Required on PRs. Full runs also require all nightly lanes to pass.
+    needs: [exact-plan-grants, material-allocation, erpctl-build, pinned-runtime, reset-reseed, operator-entry, alpha-bundle, workspace-assistant, workspace-shortage]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify required rehearsal results and expected skips
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          FULL: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_rehearsal) }}
+          ASSISTANT: ${{ github.event_name == 'workflow_dispatch' && inputs.workspace_assistant && !inputs.workspace_shortage }}
+          SHORTAGE: ${{ github.event_name == 'workflow_dispatch' && inputs.workspace_shortage }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+
+          expected = dict.fromkeys(("erpctl-build", "pinned-runtime", "reset-reseed",
+                                    "operator-entry", "alpha-bundle"), "skipped")
+          full = os.environ["FULL"] == "true"
+          if full:
+              expected = dict.fromkeys(expected, "success")
+          expected["exact-plan-grants"] = expected["material-allocation"] = "success"
+          for job, flag in (("workspace-assistant", "ASSISTANT"), ("workspace-shortage", "SHORTAGE")):
+              expected[job] = "success" if not full and os.environ[flag] == "true" else "skipped"
+          actual = {name: job["result"] for name, job in json.loads(os.environ["RESULTS"]).items()}
+          if actual != expected:
+              raise SystemExit(f"Expected {expected}; got {actual}")
+          print(f"Verified rehearsal results: {actual}")
+          PY
