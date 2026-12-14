@@ -33,6 +33,25 @@ JOINED_UI = "22dd1d3c0ccfff792e8fcb43c007813f4189043a"
 KANBAN_WAREHOUSE = str(uuid5(UUID(LEGACY_ORGANIZATION), "novamotion-managed-kanban-v1"))
 PARTIAL_WAREHOUSES = ("PF-SHIPPING", "PF-SOURCE", "PF-SECOND")
 PARTIAL_READ = ("sales.order.read", "inventory.reservation.read", "inventory.warehouse-stock.journal.read")
+ANGULAR_BUILD_ENV = {"NG_BUILD_MAX_WORKERS": "1", "UV_THREADPOOL_SIZE": "1", "NODE_OPTIONS": "--v8-pool-size=1"}
+
+
+def bound_source_builds(backend, ui, *, shortage_inbox):
+    """Keep the pinned recipes, with bounded compiler parallelism in temporary checkouts."""
+    for service in (*OWNERS, "registry", "documents"):
+        recipe = backend / "services" / service / "Dockerfile"
+        limit_build_stage(recipe, " AS chef", {"CARGO_BUILD_JOBS": "1"})
+    # Shortage copies the Inventory recipe during prepare().
+    if shortage_inbox:
+        limit_build_stage(backend / "Dockerfile.workspace-shortage-fixture", " AS chef", {"CARGO_BUILD_JOBS": "1"})
+    limit_build_stage(ui / "Dockerfile", " AS build", ANGULAR_BUILD_ENV)
+
+
+def limit_build_stage(recipe, stage, settings):
+    lines = recipe.read_text(encoding="utf-8").splitlines(keepends=True)
+    [index] = [index for index, line in enumerate(lines) if line.startswith("FROM ") and line.rstrip().endswith(stage)]
+    lines.insert(index + 1, "ENV " + " ".join(f"{name}={value}" for name, value in settings.items()) + "\n")
+    recipe.write_text("".join(lines), encoding="utf-8")
 
 
 def compose_model(compose, env, cwd, *, include_profiles=False):
@@ -86,7 +105,8 @@ class SourceWorkspaceHttps:
             self.ui_revision = PARTIAL_UI
         if managed_kanban:
             self.ui_revision = KANBAN_UI
-        if partial_fulfillment and shortage_inbox and managed_kanban:
+        self.full_joined = partial_fulfillment and shortage_inbox and managed_kanban
+        if self.full_joined:
             self.backend_revision = JOINED_BACKEND
             self.ui_revision = JOINED_UI
         self.store_overlays = tuple(module.STORE_OVERLAY for module in self.capabilities)
@@ -106,6 +126,12 @@ class SourceWorkspaceHttps:
         users = preview["USERS"]
         policy_path = identity / "identity-policy.json"
         policy = json.loads(policy_path.read_text())
+        if self.full_joined:
+            scope["actorNames"] = {"production": "Demo Production", "auditor": "Demo Auditor"}
+            write_json(work / "session-display-names.json", {
+                policy["principals"][users[role]]["actor_id"]: name
+                for role, name in scope["actorNames"].items()
+            })
         for role in ("production", "auditor"):
             [grant] = [grant for grant in policy["principals"][users[role]]["grants"]
                        if (grant["tenant_id"], grant["organization_id"]) == (tenant, LEGACY_ORGANIZATION)]
@@ -179,6 +205,8 @@ class SourceWorkspaceHttps:
             overlays.extend((HERE / "compose.workspace-assistant.yaml", HERE / "compose.source-model-routing.yaml"))
         if self.shortage_inbox:
             overlays.append(workspace_shortage.RUNTIME_OVERLAY)
+        if self.full_joined:
+            overlays.append(HERE / "compose.source-joined-names.yaml")
         return [*compose, *(arg for overlay in overlays for arg in ("-f", str(overlay)))]
 
     def check_networks(self, compose, env, cwd):
@@ -339,6 +367,8 @@ class SourceWorkspaceHttps:
             if self.documents:
                 source_documents.browser(*browser_args, "@publish")
             if self.model_routing:
+                if self.full_joined:
+                    source_model_routing.browser(*browser_args, "@handoff")
                 source_model_routing.browser(*browser_args, "@edit")
 
             if self.documents:

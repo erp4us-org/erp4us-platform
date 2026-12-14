@@ -1166,6 +1166,90 @@ The standalone assistant still loads that seed; the joined model already has
 it. A maintainer can use the existing optional **Pinned runtime rehearsal** on
 the reviewed ref. Standard PR CI does not run the joined flags or sandbox mode.
 
+###### Full joined local developer handoff (#241)
+
+Use the reviewed Platform checkout and a disposable local Linux amd64 Docker
+daemon. The launcher fetches the two exact owner revisions named above and uses
+the qualified Preview identity image
+`ghcr.io/erp4us-org/preview-keycloak@sha256:0c3228b94be8606029b13584b1ac0c1d860b2fc6118ffb7eea6bafb601430370`.
+Use the UI's pinned Node `24.22.3`, Git, Python 3, OpenSSL, Docker Compose v2 with
+the Compose tags used by this checkout, and Playwright's Chromium libraries and
+fonts. Use `$TMPDIR` on a disk with room for source, npm and browser downloads.
+The host ports listed in [the quick start](#source-development-workspace-quick-start-and-rich-rehearsal)
+and HTTPS Workspace port `14201` must be free on loopback.
+
+```sh
+python3 -B scripts/rehearsal/material_allocation.py --qualified-identity \
+  --source-workspace "$PWD/.sortie/novamotion-joined" --company-history quick \
+  --article-documents --model-routing --partial-fulfillment --shortage-inbox \
+  --managed-kanban --bounded-build --serve
+```
+
+Keep the assigned `COMPOSE_PROJECT_NAME` if provided; otherwise the launcher
+chooses one. Add `--isolated-sandbox` on the assigned Sortie daemon. In that mode
+the runner must already have the browser libraries and fonts. `--bounded-build`
+limits Cargo, Angular and the Node worker pools to one worker in the build
+recipes copied into the temporary checkouts. It builds each early owner before
+starting the stores and Keycloak. Both modes use the ordinary pinned source,
+build features and browser checks, and can reuse layers in the same disposable
+Docker build cache. A cold build may still exceed a runner's available memory
+or time; `quick` limits fixture size, not Rust or Angular build size. Leave
+`--bounded-build` out on an adequately provisioned host if faster parallel
+compilation within a service is preferred.
+
+To update, stop the old session with Ctrl-C, switch to the next reviewed
+Platform commit, and rerun the same command against the same disposable daemon.
+Each run recreates the fixture stores and picks up the new checkout's exact
+pins; screenshots and receipts are kept under the supplied output directory.
+Use a new output directory to keep the previous evidence. This updates a local
+development fixture; there is no data migration or supported upgrade of an
+installed environment.
+
+When the launcher prints the URL, open
+`https://workspace.novamotion.localhost:14201/local-access` and trust the printed
+fixture certificate in the disposable browser only. Use the generated Preview
+login file printed by the launcher.
+
+1. Sign in as `production`. The header should show **Demo Production** from
+   the verified session. Select **NovaMotion / NovaMotion Automation** and
+   enter `motor` in the global field. Open **Extended Search → Articles** and
+   follow `NM2-AUT-00003` to its scoped Article. For the legacy design proof,
+   select the legacy scope (organization prefix `3e793fb5`, the last option
+   for this fixture), search `motor` and open **MOTOR → Servo motor →
+   Where used → MACHINE-A/A**. The calculated gross quantities and the
+   document flow are described [above](#source-development-workspace-quick-start-and-rich-rehearsal).
+2. Switch back to **NovaMotion / NovaMotion Automation**. In **Sales orders**,
+   enter the `SO-…` for a converted quotation printed by the launcher. Open the
+   result and confirm it is the existing confirmed order with its quotation
+   reference. In the legacy scope, use `partial-order.json` in the output
+   directory to find the separate partial-delivery order by number. Its first
+   10 EA line has 6 EA held and 4 EA backordered in `--serve` mode.
+3. Use a fresh browser session as `auditor`; the header should show **Demo
+   Auditor**. Select the legacy scope (first option for this actor), then
+   **Administration → AI & Models**. The status shows disabled routing and
+   the fixture budget with zero spend; the auditor can read but cannot save
+   routing. **NovaMotion / NovaMotion Automation** has the separate scoped
+   shortage inbox. The [Keycloak presentation proposal in UI #283](https://github.com/erp4us-org/erp4us-ui/blob/22dd1d3c0ccfff792e8fcb43c007813f4189043a/docs/design/keycloak-sign-in.md)
+   can be reviewed alongside the [opt-in Platform #41 candidate](../../infrastructure/keycloak/README.md).
+   This walkthrough uses the unchanged qualified provider and realm; adopting
+   the optional theme in the provider remains with the Backend owner.
+
+Omit `--serve` for an automated run with teardown. The smallest hosted
+follow-up is one dispatch of the existing **Pinned runtime rehearsal** from
+the reviewed Platform branch, with all five source options together:
+
+```sh
+gh workflow run runtime-rehearsal.yml --ref REVIEWED_BRANCH \
+  -f source_article_documents=true -f source_model_routing=true \
+  -f source_partial_fulfillment=true -f source_shortage_inbox=true \
+  -f source_managed_kanban=true -f source_history=quick
+```
+
+Read `source-workspace-images.json` and the signed-in screenshots from
+`novamotion-source-workspace-<attempt>` alongside the run result. Image receipts
+are written before browser assertions; they identify the candidate and do not
+on their own establish a pass.
+
 [order-runner-proof]: https://github.com/erp4us-org/erp4us-platform/pull/234
 [shortage-original]: https://github.com/erp4us-org/erp4us-platform/tree/87bc71d7865eab7b00b86eaeb6fb8b784df387c7
 [source-documents-build-fix]: https://github.com/erp4us-org/erp4us/pull/595

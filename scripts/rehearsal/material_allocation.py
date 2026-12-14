@@ -618,7 +618,7 @@ def install_browser(ui, env, *, install_system_deps=True):
 def rehearse_company_catalogs(work, backend, check_config, use_qualified_identity, counts,
                               company_reference, development, company_history=None,
                               workspace_artifacts=None, serve=False, quotations=0, source_extension=None,
-                              isolated_sandbox=False):
+                              isolated_sandbox=False, bounded_build=False):
     total, customers, suppliers = counts
     history_profiles = (novamotion_v2.SOURCE_HISTORY_PROFILES if workspace_artifacts
                         else novamotion_v2.HISTORY_PROFILES)
@@ -639,6 +639,11 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
     if source_extension:
         ui = checkout(work, "erp4us-ui", source_extension.ui_revision)
         env = source_extension.prepare(work, backend, ui, https_identity, manifest, env)
+    if bounded_build:
+        from source_workspace_https import ANGULAR_BUILD_ENV, bound_source_builds
+
+        bound_source_builds(backend, ui, shortage_inbox=source_extension.shortage_inbox)
+        env.update(ANGULAR_BUILD_ENV)
     https_env = env | {"ERP4US_IDENTITY_DIR": str(https_identity)}
     if workspace_artifacts is None:
         novamotion_v2.prepare_https_identity(backend, https_identity)
@@ -773,14 +778,21 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
         if not use_qualified_identity:
             execution.run([*compose, "build", "preview-identity"], env, timeout=900)
         execution.run(["python3", "tests/integration/identity_fixture.py"], seed_env, timeout=30)
+        catalog_services = ["master-data", "procurement"]
+        if workspace_artifacts is not None:
+            catalog_services.append("manufacturing")
+        reference_services = ["sales", "inventory"] if workspace_artifacts else ["manufacturing", "sales"]
+        build = "--build"
+        if bounded_build:
+            # One build at a time, before starting Keycloak, Mongo or Chromium.
+            for service in (*catalog_services, *reference_services):
+                execution.run([*seed_compose, "build", service], seed_env, timeout=2400)
+            build = "--no-build"
         if sandbox:
             sandbox.stage(seed_fixtures, seed_env, pending=(preview_jwks,))
             transports.enter_context(forward_loopback(seed_compose, seed_ports, seed_env))
         # Use the owners' synthetic writers before switching to real OIDC.
-        catalog_services = ["master-data", "procurement"]
-        if workspace_artifacts is not None:
-            catalog_services.append("manufacturing")
-        execution.run([*seed_compose, "up", "--build", "--wait", "--wait-timeout", "90",
+        execution.run([*seed_compose, "up", build, "--wait", "--wait-timeout", "90",
                        *catalog_services], seed_env, timeout=1500 if workspace_artifacts else 1200)
         seed = novamotion_v2.seed_command(seed_compose, total, customers, suppliers)
         started = monotonic()
@@ -805,8 +817,7 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
         execution.run([*compose, "up", "--no-build", "--wait", "--wait-timeout", "90",
                        *catalog_services], env, timeout=180)
         if reference:
-            reference_services = ["sales", "inventory"] if workspace_artifacts else ["manufacturing", "sales"]
-            execution.run([*compose, "up", "--build", "--wait", "--wait-timeout", "90",
+            execution.run([*compose, "up", build, "--wait", "--wait-timeout", "90",
                            *reference_services],
                           env, timeout=1500 if workspace_artifacts else 1200)
         located = None
@@ -1104,6 +1115,8 @@ def main():
                         help="include managed Kanban replenishment in the quick joined HTTPS Workspace")
     parser.add_argument("--isolated-sandbox", action="store_true",
                         help="stage joined fixtures in volumes and forward loopback without Docker port publication")
+    parser.add_argument("--bounded-build", action="store_true",
+                        help="build joined owners serially and limit Rust and Angular build workers")
     parser.add_argument("--serve", action="store_true",
                         help="keep the source Workspace running on loopback after readback")
     parser.add_argument("--quotation-history", choices=("quick", "rich"),
@@ -1123,6 +1136,8 @@ def main():
         parser.error("--managed-kanban requires both --article-documents and --model-routing")
     if args.isolated_sandbox and not (args.article_documents and args.model_routing):
         parser.error("--isolated-sandbox requires both --article-documents and --model-routing")
+    if args.bounded_build and not (args.article_documents and args.model_routing):
+        parser.error("--bounded-build requires both --article-documents and --model-routing")
     if args.model_routing or args.article_documents:
         if args.source_workspace is None or "rich" in (
             args.company_history, args.quotation_history, args.company_profile,
@@ -1196,7 +1211,8 @@ def main():
             rehearse_company_catalogs(work, backend, args.check_config, args.qualified_identity,
                                        counts, args.company_reference, args.company_profile,
                                        args.company_history, workspace_artifacts, args.serve, quotations,
-                                        source_extension, isolated_sandbox=args.isolated_sandbox)
+                                       source_extension, isolated_sandbox=args.isolated_sandbox,
+                                       bounded_build=args.bounded_build)
             return
         backend_pin, ui_pin = BACKEND, UI
         if args.article_search:
