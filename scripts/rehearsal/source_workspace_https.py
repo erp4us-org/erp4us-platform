@@ -25,7 +25,7 @@ import workspace_shortage
 
 OWNERS = ("master-data", "manufacturing", "procurement", "sales", "inventory")
 PARTIAL_BACKEND = "23f001dcd93d58f73486540f0842e2a88fd8648f"
-PARTIAL_UI = "677067b06da2b7984c6ad3e9a887f6c45e81a316"
+PARTIAL_UI = "c3c9b4a754ef67aee4f32b7b3a49f4ce2d3928e6"
 PARTIAL_WAREHOUSES = ("PF-SHIPPING", "PF-SOURCE", "PF-SECOND")
 PARTIAL_READ = ("sales.order.read", "inventory.reservation.read", "inventory.warehouse-stock.journal.read")
 
