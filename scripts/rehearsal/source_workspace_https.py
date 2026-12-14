@@ -28,6 +28,8 @@ OWNERS = ("master-data", "manufacturing", "procurement", "sales", "inventory")
 PARTIAL_BACKEND = "23f001dcd93d58f73486540f0842e2a88fd8648f"
 PARTIAL_UI = "c3c9b4a754ef67aee4f32b7b3a49f4ce2d3928e6"
 KANBAN_UI = "dc079c44b64431b0a62d62c1ac529181e3017d5e"
+JOINED_BACKEND = "52ddcc108ca29ddd1142d1aa7464d870d36015e0"
+JOINED_UI = "22dd1d3c0ccfff792e8fcb43c007813f4189043a"
 KANBAN_WAREHOUSE = str(uuid5(UUID(LEGACY_ORGANIZATION), "novamotion-managed-kanban-v1"))
 PARTIAL_WAREHOUSES = ("PF-SHIPPING", "PF-SOURCE", "PF-SECOND")
 PARTIAL_READ = ("sales.order.read", "inventory.reservation.read", "inventory.warehouse-stock.journal.read")
@@ -84,6 +86,9 @@ class SourceWorkspaceHttps:
             self.ui_revision = PARTIAL_UI
         if managed_kanban:
             self.ui_revision = KANBAN_UI
+        if partial_fulfillment and shortage_inbox and managed_kanban:
+            self.backend_revision = JOINED_BACKEND
+            self.ui_revision = JOINED_UI
         self.store_overlays = tuple(module.STORE_OVERLAY for module in self.capabilities)
         if shortage_inbox:
             self.store_overlays += (workspace_shortage.STORE_OVERLAY,)

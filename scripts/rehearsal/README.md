@@ -1122,6 +1122,12 @@ stack and omit `--managed-kanban`.
 
 ###### Joined rehearsal in the isolated Sortie sandbox (#239)
 
+With all three extensions (`--partial-fulfillment --shortage-inbox
+--managed-kanban`), the full joined profile selects the
+[Backend #611 merge](https://github.com/erp4us-org/erp4us/commit/52ddcc108ca29ddd1142d1aa7464d870d36015e0)
+and [Workspace #283 merge](https://github.com/erp4us-org/erp4us-ui/commit/22dd1d3c0ccfff792e8fcb43c007813f4189043a).
+The narrower profiles above retain their documented pins.
+
 On the assigned checkout's per-agent Docker daemon, use the preset disposable
 `COMPOSE_PROJECT_NAME` and a runner with Chromium's system libraries already
 installed. The sandbox mode installs the pinned Playwright browser without
