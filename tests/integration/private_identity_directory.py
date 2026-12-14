@@ -100,8 +100,8 @@ def probe(action):
                 if time.monotonic() >= deadline:
                     raise RuntimeError("Master Data did not become ready") from None
                 time.sleep(1)
-        owner.verify(FIXTURE)
         verify_client(owner)
+        owner.verify(FIXTURE)
     elif action == "outage":
         bearer = (FIXTURE / "admin-bearer").read_text()
         assert owner.owner_http("/v1/admin/identity/users", bearer)[0] == 503
@@ -157,11 +157,24 @@ def rehearse(work, owner_checkout, binary):
     })
     realm_path.write_text(json.dumps(realm))
 
-    # Disposable trust anchor for this network name only. The key never
-    # enters the owner or probe volumes.
+    # Keep the trust anchor distinct from the server leaf. Only Keycloak
+    # receives the leaf key, and the fixture CA key stays on the host.
     run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-        "-subj", "/CN=keycloak", "-addext", "subjectAltName=DNS:keycloak",
-        "-keyout", inputs / "server.key", "-out", inputs / "server.crt", stderr=subprocess.DEVNULL)
+        "-subj", "/CN=Directory proof CA", "-addext", "basicConstraints=critical,CA:TRUE",
+        "-addext", "keyUsage=critical,keyCertSign,cRLSign",
+        "-keyout", inputs / "ca.key", "-out", inputs / "ca.crt", stderr=subprocess.DEVNULL)
+    run("openssl", "req", "-new", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=keycloak",
+        "-keyout", inputs / "server.key", "-out", inputs / "server.csr", stderr=subprocess.DEVNULL)
+    extensions = inputs / "leaf-extensions"
+    extensions.write_text(
+        "basicConstraints=critical,CA:FALSE\n"
+        "keyUsage=critical,digitalSignature,keyEncipherment\n"
+        "extendedKeyUsage=serverAuth\n"
+        "subjectAltName=DNS:keycloak\n"
+    )
+    run("openssl", "x509", "-req", "-in", inputs / "server.csr", "-days", "1",
+        "-CA", inputs / "ca.crt", "-CAkey", inputs / "ca.key", "-CAcreateserial",
+        "-extfile", extensions, "-out", inputs / "server.crt", stderr=subprocess.DEVNULL)
     env_file = work / "compose.env"
     env_file.write_text(
         f"DEV_MONGO_ROOT_PASSWORD={secrets.token_hex(24)}\n"
@@ -178,8 +191,8 @@ def rehearse(work, owner_checkout, binary):
         (realm_path, f"keycloak/{realm['realm']}-realm.json", 1000, 0o400),
         (inputs / "server.key", "keycloak/server.key", 1000, 0o400),
         (inputs / "server.crt", "keycloak/server.crt", 1000, 0o400),
-        (inputs / "server.crt", "owner/ca.pem", 10001, 0o400),
-        (inputs / "server.crt", "probe/ca.crt", 10001, 0o400),
+        (inputs / "ca.crt", "owner/ca.pem", 10001, 0o400),
+        (inputs / "ca.crt", "probe/ca.crt", 10001, 0o400),
         (inputs / "policy.json", "owner/identity-policy.json", 10001, 0o400),
         (inputs / "directory-secret", "owner/client-secret", 10001, 0o400),
         (inputs / "directory-secret", "probe/directory-secret", 10001, 0o400),
