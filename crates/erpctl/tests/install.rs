@@ -116,6 +116,7 @@ fn install_stages_only_fixed_assets_and_retries_the_same_release() {
     let write_release = |version, changes: bool, migration: Option<&str>| {
         let mut release: Value = serde_json::from_str(MANIFEST).unwrap();
         release["schema_version"] = json!(3);
+        release["min_erpctl_version"] = json!("0.2.0");
         release["platform_version"] = json!(version);
         release["images"][0]["builds"] = json!({"amd64": {
             "manifest_digest": format!("sha256:{}", "b".repeat(64)),
@@ -386,6 +387,21 @@ fn install_stages_only_fixed_assets_and_retries_the_same_release() {
         result(versions(project, true))["candidate"]["compatibility"],
         "compatible"
     );
+    let mut changed_contract: Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    changed_contract["protocol_versions"][0]["version"] = json!("99.0.0");
+    let changed_contract = serde_json::to_vec(&changed_contract).unwrap();
+    fs::write(&manifest, &changed_contract).unwrap();
+    fs::write(
+        &signature,
+        statement(&changed_contract, "release", WORKFLOW, "nightly", &signing).to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        result(versions(project, true))["candidate"]["compatibility"],
+        "unknown"
+    );
+    write_release("0.2.0-nightly.2", false, Some("none"));
     let mut legacy: Value = serde_json::from_slice(&snapshot).unwrap();
     legacy.as_object_mut().unwrap().remove("provenance");
     fs::write(root.join("installed.release"), legacy.to_string()).unwrap();

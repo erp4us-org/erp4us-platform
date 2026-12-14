@@ -154,7 +154,8 @@ for the JSON contract and stale-plan checks.
 ## Schema 3: development component build identity
 
 Schema 3 retains the schema 1 development install model and signature/trust
-policy. Each image can additionally supply `builds`, keyed by declared Linux
+policy and requires `min_erpctl_version` of at least `0.2.0`. Each image can
+additionally supply `builds`, keyed by declared Linux
 architecture (`amd64`, `arm64`). Omit the object when no producer evidence is
 available. Each supplied entry contains:
 

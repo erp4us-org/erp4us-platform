@@ -562,6 +562,14 @@ impl Manifest {
             (2, Some(binding)) => binding.validate(self)?,
             _ => return Err(ReleaseError::UnsupportedSchema),
         }
+        if self.schema_version == 3
+            && self
+                .min_erpctl_version
+                .cmp_precedence(&Version::new(0, 2, 0))
+                .is_lt()
+        {
+            return Err(ReleaseError::InvalidField("min_erpctl_version"));
+        }
         if !self.platform_version.build.is_empty()
             || (self.channel == Channel::Stable) != self.platform_version.pre.is_empty()
         {

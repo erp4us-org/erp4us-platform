@@ -82,6 +82,11 @@ fn component_build_evidence_is_scoped_to_schema_and_declared_platform() {
         |document: &Value| Manifest::read(document.to_string().as_bytes(), None, None).is_ok();
     assert!(!valid(&fixture), "schema 1 does not carry build evidence");
     fixture["schema_version"] = json!(3);
+    assert!(
+        !valid(&fixture),
+        "the previous reader does not support schema 3"
+    );
+    fixture["min_erpctl_version"] = json!("0.2.0");
     assert!(valid(&fixture));
     for (field, invalid) in [
         ("manifest_digest", json!("latest")),

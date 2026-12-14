@@ -13,6 +13,9 @@ an artifact. See the [component versioning decision][policy].
 
 - Extend the read-only runtime identity report with component provenance and
   explicit candidate compatibility.
+- Read signed manifest schema 3 for per-platform build identity. Use
+  `erpctl` 0.2.0 or later for lifecycle operations after an install or update
+  records component provenance.
 
 ## 0.1.0 — existing baseline
 
