@@ -20,16 +20,14 @@ from uuid import uuid4
 
 from article_pim import wait_https
 from exact_plan_grants import Client, SECOND
-from material_allocation import (
-    HERE, clean_project, disposable_environment, install_browser, require_unused_project,
-)
 from novamotion_v2 import (
-    DEVELOPMENT_PROFILES, HTTPS_ISSUER, MANIFEST, WORKSPACE_HTTPS_PORT, WORKSPACE_ORIGIN,
+    DEVELOPMENT_PROFILES, HERE, HTTPS_ISSUER, MANIFEST, WORKSPACE_HTTPS_PORT, WORKSPACE_ORIGIN,
     prepare_https_identity, seed_command,
 )
 from qualified_identity import write_qualified_identity_override
 from source_checkout import checkout
-from workspace_assistant import OBSERVER_BUNDLE, report_images, write_json
+from workspace_assistant import report_images
+from workspace_model_fixture import OBSERVER_BUNDLE, prepare_registry_store, write_json
 
 
 BACKEND = "ef5ea2acb43925ca3f4ca595749cb5cd1b4c6aa5"
@@ -45,6 +43,8 @@ PUBLISHER = "inventory_shortage_relay"
 RECEIVER = "registry_shortage_inbox"
 EVIDENCE_READ = ["inventory.material-plan.read", "manufacturing.plan.read"]
 SALE = Path("contracts/examples/nats/sales-order-confirmed-v1.json")
+STORE_OVERLAY = HERE / "compose.workspace-shortage-store.yaml"
+RUNTIME_OVERLAY = HERE / "compose.workspace-shortage-runtime.yaml"
 
 
 def prepare_fixture(work, backend, identity, foreign_tenant):
@@ -52,12 +52,6 @@ def prepare_fixture(work, backend, identity, foreign_tenant):
     catalog = json.loads((backend / MANIFEST).read_text())
     companies = {company["prefix"]: company["organization"] for company in catalog["companies"]}
     tenant, automation, timber = catalog["tenant"], companies["NM2-AUT"], companies["NM2-TIM"]
-    names = json.loads((backend / "contracts/examples/identity/novamotion-session-scope-names.json").read_text())
-    labels = {(row["tenant_id"], row["organization_id"]): row for row in names}
-    companies = [
-        {"id": organization, "name": labels[tenant, organization]["organization_name"]}
-        for organization in (automation, timber)
-    ]
     policy_path = identity / "identity-policy.json"
     policy = json.loads(policy_path.read_text())
     if policy["issuer"] != HTTPS_ISSUER:
@@ -89,7 +83,14 @@ def prepare_fixture(work, backend, identity, foreign_tenant):
     })
     public = {"workspaceOrigin": WORKSPACE_ORIGIN, "issuer": HTTPS_ISSUER, "clientId": "erp4us-workspace"}
     write_json(work / "demo-oidc.json", public | {"workspaceNotifications": True})
+    return prepare_evidence(backend, tenant, automation, timber, users, foreign_tenant), public
 
+
+def prepare_evidence(backend, tenant, automation, timber, users, foreign_tenant, *, joined=False):
+    if not __debug__:
+        raise RuntimeError("Run the shortage proof with Python assertions enabled")
+    names = json.loads((backend / "contracts/examples/identity/novamotion-session-scope-names.json").read_text())
+    labels = {(row["tenant_id"], row["organization_id"]): row for row in names}
     sale = json.loads((backend / SALE).read_text())
     if sale["tenantId"] != tenant:
         raise RuntimeError("The Inventory fixture does not match the NovaMotion tenant")
@@ -102,10 +103,59 @@ def prepare_fixture(work, backend, identity, foreign_tenant):
         (backend / ".dockerignore").read_text() + "\n!contracts/\n!contracts/**\n!workspace-shortage-sale.json\n"
     )
     return {
-        "tenant": tenant, "companies": companies, "foreignTenant": foreign_tenant,
+        "tenant": tenant,
+        "companies": [{"id": organization, "name": labels[tenant, organization]["organization_name"]}
+                      for organization in (automation, timber)],
+        "foreignTenant": foreign_tenant, "joined": joined,
         "tenantName": labels[tenant, automation]["tenant_name"], "actors": users,
         "order": sale["payload"]["orderId"], "line": sale["payload"]["lineId"],
-    }, public
+    }
+
+
+class ShortageFixture:
+    def __init__(self, work, scope):
+        self.scope = scope
+        self.subject = f"v1.business.{scope['tenant']}.inventory.event.notification.raised.v1"
+        self.passwords = {user: secrets.token_hex(24) for user in ("provisioner", PUBLISHER, RECEIVER)}
+        self.producer = str(uuid4())
+        self.seed_password = secrets.token_hex(24)
+        configure_broker(work, self.subject, self.passwords)
+
+    def environment(self, work, backend, revision):
+        return {
+            "WORKSPACE_SHORTAGE_WORK": str(work), "WORKSPACE_SHORTAGE_CONFIG": str(HERE),
+            "WORKSPACE_SHORTAGE_BACKEND": str(backend), "WORKSPACE_SHORTAGE_BACKEND_REVISION": revision,
+            "WORKSPACE_SHORTAGE_TENANT": self.scope["tenant"],
+            "WORKSPACE_SHORTAGE_ORGANIZATION": self.scope["companies"][0]["id"],
+            "WORKSPACE_SHORTAGE_PRODUCER": self.producer,
+            "WORKSPACE_SHORTAGE_SEED_PASSWORD": self.seed_password,
+            "WORKSPACE_SHORTAGE_RELAY_PASSWORD": self.passwords[PUBLISHER],
+            "WORKSPACE_SHORTAGE_RECEIVER_PASSWORD": self.passwords[RECEIVER],
+        }
+
+    def start_broker(self, compose, env, run):
+        run("up", "--wait", "--wait-timeout", "90", "--no-build", "shortage-nats")
+        provision(compose, env, self.subject, self.passwords, self.scope["foreignTenant"])
+
+    def seed(self, compose, env, run):
+        run("run", "--rm", "-T", "--no-deps", "shortage-seed")
+        run("up", "-d", "--no-build", "inventory-shortage-relay")
+        wait_ack(compose, env, self.passwords, 1)
+        message = read_message(compose, env, self.passwords)
+        alert = json.loads(b64decode(message["data"]))
+        assert alert["tenantId"] == self.scope["tenant"]
+        assert alert["organizationId"] == self.scope["companies"][0]["id"]
+        assert alert["actor"]["id"] == self.producer
+        assert alert["payload"]["entity"]["ids"][:2] == [self.scope["order"], self.scope["line"]]
+        self.scope.update(notification=alert["messageId"], plan=alert["payload"]["entity"]["ids"][2])
+        return message
+
+    def restart_and_replay(self, compose, env, run, message):
+        run("stop", "registry")
+        run("restart", "--timeout", "5", "shortage-nats")
+        run("up", "--wait", "--wait-timeout", "30", "--no-build", "--no-recreate", "shortage-nats")
+        assert read_message(compose, env, self.passwords) == message
+        replay(compose, env, self.subject, self.passwords, message)
 
 
 def configure_broker(work, subject, passwords):
@@ -214,28 +264,24 @@ def check_networks(compose, env):
         raise RuntimeError("Only Workspace HTTPS and Keycloak may use loopback ingress")
 
 
-def browser_runner(work, ui, identity, scope, env):
+def prepare_browser(ui):
     shutil.copyfile(HERE / "workspace-shortage.ts", ui / "tests/platform-workspace-shortage.spec.ts")
     shutil.copyfile(HERE / "workspace-shortage.playwright.ts", ui / "playwright.workspace-shortage.ts")
-    install_browser(ui, env)
-    write_json(work / "scope.json", scope)
-    pem = subprocess.check_output(
-        ["openssl", "x509", "-in", identity / "provider/localhost.crt", "-pubkey", "-noout"], timeout=15,
+
+
+def browser(work, ui, env, scope, spki, phase):
+    scope_file = work / "shortage-scope.json"
+    write_json(scope_file, scope)
+    subprocess.run(
+        ["npm", "run", "test:e2e", "--", "--config", "playwright.workspace-shortage.ts", "--grep", "@" + phase],
+        cwd=ui, env=env | {"SHORTAGE_SCOPE": str(scope_file), "SHORTAGE_TLS_SPKI": spki},
+        check=True, timeout=210,
     )
-    spki = subprocess.check_output(["openssl", "pkey", "-pubin", "-outform", "DER"], input=pem, timeout=15)
-    browser_env = env | {
-        "SHORTAGE_SCOPE": str(work / "scope.json"),
-        "SHORTAGE_TLS_SPKI": b64encode(sha256(spki).digest()).decode(),
-    }
-
-    def browser(phase):
-        subprocess.run(["npm", "run", "test:e2e", "--", "--config", "playwright.workspace-shortage.ts",
-                        "--grep", "@" + phase], cwd=ui, env=browser_env, check=True, timeout=210)
-
-    return browser
 
 
 def rehearse(work, args, artifacts):
+    from material_allocation import clean_project, disposable_environment, install_browser, require_unused_project
+
     backend = checkout(work, "erp4us", BACKEND)
     ui = checkout(work, "erp4us-ui", UI)
     sys.path.insert(0, str(backend / "tests/integration"))
@@ -244,22 +290,13 @@ def rehearse(work, args, artifacts):
 
     identity = backend / ".erp4us-preview"
     scope, public = prepare_fixture(work, backend, identity, identity_fixture.OTHER_TENANT)
-    tenant, organization = scope["tenant"], scope["companies"][0]["id"]
-    subject = f"v1.business.{tenant}.inventory.event.notification.raised.v1"
-    passwords = {user: secrets.token_hex(24) for user in ("provisioner", PUBLISHER, RECEIVER)}
-    configure_broker(work, subject, passwords)
-    env = disposable_environment(work) | {
+    fixture = ShortageFixture(work, scope)
+    prepare_registry_store(work)
+    env = disposable_environment(work) | fixture.environment(work, backend, BACKEND) | {
         "ERP4US_IDENTITY_DIR": str(identity),
         "ERP4US_UI_PUBLIC_OIDC_FILE": str(work / "demo-oidc.json"),
-        "WORKSPACE_SHORTAGE_WORK": str(work), "WORKSPACE_SHORTAGE_CONFIG": str(HERE),
-        "WORKSPACE_SHORTAGE_BACKEND": str(backend), "WORKSPACE_SHORTAGE_UI": str(ui),
-        "WORKSPACE_SHORTAGE_BACKEND_REVISION": BACKEND, "WORKSPACE_SHORTAGE_UI_REVISION": UI,
-        "WORKSPACE_SHORTAGE_TENANT": tenant, "WORKSPACE_SHORTAGE_ORGANIZATION": organization,
-        "WORKSPACE_SHORTAGE_PRODUCER": str(uuid4()),
-        "WORKSPACE_SHORTAGE_MONGO_PASSWORD": secrets.token_hex(24),
-        "WORKSPACE_SHORTAGE_SEED_PASSWORD": secrets.token_hex(24),
-        "WORKSPACE_SHORTAGE_RELAY_PASSWORD": passwords[PUBLISHER],
-        "WORKSPACE_SHORTAGE_RECEIVER_PASSWORD": passwords[RECEIVER],
+        "WORKSPACE_SHORTAGE_UI": str(ui), "WORKSPACE_SHORTAGE_UI_REVISION": UI,
+        "ASSISTANT_WORK": str(work), "ASSISTANT_MONGO_PASSWORD": secrets.token_hex(24),
         "DOCKER_DEFAULT_PLATFORM": "linux/amd64",
     }
     project = env["COMPOSE_PROJECT_NAME"]
@@ -269,7 +306,8 @@ def rehearse(work, args, artifacts):
                "--env-file", env["ERP4US_ENV_FILE"], "-f", str(backend / "compose.yaml"),
                "-f", str(backend / "compose.preview-identity.yaml"),
                "-f", str(ui / "runtime/compose.yaml"), "-f", str(ui / "runtime/compose.oidc.yaml"),
-               "-f", str(HERE / "compose.workspace-shortage.yaml")]
+               "-f", str(HERE / "compose.workspace-model-store.yaml"), "-f", str(STORE_OVERLAY),
+               "-f", str(HERE / "compose.workspace-shortage.yaml"), "-f", str(RUNTIME_OVERLAY)]
     check_networks(compose, env)
     if args.check_config:
         print("Source Compose config: exact loopback ingress, isolated MongoDB, Inventory, Registry and JetStream.")
@@ -298,22 +336,20 @@ def rehearse(work, args, artifacts):
             builds.append("preview-identity")
         for service in builds:
             run("build", service, timeout=2400)
+        fixture.start_broker(compose, env, run)
         run("up", "--wait", "--wait-timeout", "90", "--no-build",
-            "preview-identity", "shortage-nats", "registry-peer")
+            "preview-identity", "registry-peer")
         keys = json.loads(wait_https(identity, HTTPS_ISSUER + "/protocol/openid-connect/certs"))
         if not any(key.get("alg") == "RS256" and key.get("use") == "sig" for key in keys["keys"]):
             raise RuntimeError("The isolated Keycloak issuer returned no RS256 signing key")
         write_json(identity / "issuer-jwks.json", keys)
         run("up", "--no-build", "--wait", "--wait-timeout", "90", "master-data", "inventory", "workspace-ui")
         execution.run(seed_command(compose, *DEVELOPMENT_PROFILES["quick"]), env, timeout=120)
-        provision(compose, env, subject, passwords, scope["foreignTenant"])
         run("up", "-d", "--no-build", "registry", "workspace-https")
         if b"<app-root" not in wait_https(identity, WORKSPACE_ORIGIN + "/"):
             raise RuntimeError("The HTTPS endpoint did not serve the built Workspace")
         wait_https(identity, WORKSPACE_ORIGIN + INBOX, status=401)
-        run("run", "--rm", "-T", "--no-deps", "shortage-seed")
-        run("up", "-d", "--no-build", "inventory-shortage-relay")
-        wait_ack(compose, env, passwords, 1)
+        message = fixture.seed(compose, env, run)
         if args.serve:
             print(f"Workspace: {WORKSPACE_ORIGIN}/local-access (Ctrl-C to tear down).\n"
                   f"Disposable Preview login file: {identity}/credentials.json\n"
@@ -321,22 +357,21 @@ def rehearse(work, args, artifacts):
             signal.pause()
             return
 
-        message = read_message(compose, env, passwords)
-        alert = json.loads(b64decode(message["data"]))
-        assert alert["payload"]["entity"]["ids"][:2] == [scope["order"], scope["line"]]
-        scope |= {"notification": alert["messageId"], "plan": alert["payload"]["entity"]["ids"][2]}
-        browser = browser_runner(work, ui, identity, scope, env)
-        browser("joined")
-        run("stop", "registry")
-        run("restart", "--timeout", "5", "shortage-nats")
-        run("up", "--wait", "--wait-timeout", "30", "--no-build", "--no-recreate", "shortage-nats")
-        assert read_message(compose, env, passwords) == message
-        replay(compose, env, subject, passwords, message)
+        prepare_browser(ui)
+        install_browser(ui, env)
+        pem = subprocess.check_output(
+            ["openssl", "x509", "-in", identity / "provider/localhost.crt", "-pubkey", "-noout"], timeout=15,
+        )
+        key = subprocess.check_output(["openssl", "pkey", "-pubin", "-outform", "DER"], input=pem, timeout=15)
+        browser_args = (work, ui, disposable_environment(work) | {"ERP4US_IDENTITY_DIR": str(identity)},
+                        scope, b64encode(sha256(key).digest()).decode())
+        browser(*browser_args, "joined")
+        fixture.restart_and_replay(compose, env, run, message)
         run("up", "-d", "--no-build", "--no-deps", "--force-recreate", "registry")
-        wait_ack(compose, env, passwords, 2)
-        browser("readback")
+        wait_ack(compose, env, fixture.passwords, 2)
+        browser(*browser_args, "readback")
         write_json(work / "demo-oidc.json", public)
-        browser("disabled")
+        browser(*browser_args, "disabled")
         artifacts.mkdir(parents=True)
         write_json(artifacts / "workspace-shortage.json", {
             "platform_checkout": subprocess.check_output(
@@ -345,7 +380,7 @@ def rehearse(work, args, artifacts):
             "backend": BACKEND, "ui": UI, "fixture_scope": scope["companies"],
             "frozen_evidence": {key: scope[key] for key in ("order", "line", "plan")},
             "jetstream_acknowledged_sequences": [1, 2],
-            "images": report_images(compose, env, (
+            "images": report_images(compose, env, services=(
                 "master-data", "inventory", "inventory-shortage-relay", "shortage-nats", "preview-identity",
                 "mongo", "registry", "registry-peer", "workspace-ui", "workspace-https",
             )),

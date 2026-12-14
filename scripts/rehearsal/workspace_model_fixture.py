@@ -28,6 +28,10 @@ def prepare_registry(work, *, publisher, tenant, organization, operator, model):
     # the container, which need not match the invoking user's UID.
     (work / "ledger").mkdir()
     (work / "ledger").chmod(0o777)
+    prepare_registry_store(work)
+
+
+def prepare_registry_store(work):
     init_registry = work / "init-registry.sh"
     init_registry.write_text("""#!/bin/sh
 mongosh --quiet --norc --eval '

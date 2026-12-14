@@ -1030,6 +1030,8 @@ def main():
                         help="also rehearse Article PDFs; combine with --model-routing for one HTTPS Workspace")
     parser.add_argument("--partial-fulfillment", action="store_true",
                         help="include the partial-delivery reference in the quick joined HTTPS Workspace")
+    parser.add_argument("--shortage-inbox", action="store_true",
+                        help="include verified company names and the shortage inbox in the quick joined HTTPS Workspace")
     parser.add_argument("--serve", action="store_true",
                         help="keep the source Workspace running on loopback after readback")
     parser.add_argument("--quotation-history", choices=("quick", "rich"),
@@ -1043,6 +1045,8 @@ def main():
     source_extension = None
     if args.partial_fulfillment and not (args.article_documents and args.model_routing):
         parser.error("--partial-fulfillment requires both --article-documents and --model-routing")
+    if args.shortage_inbox and not (args.article_documents and args.model_routing):
+        parser.error("--shortage-inbox requires both --article-documents and --model-routing")
     if args.model_routing or args.article_documents:
         if args.source_workspace is None or "rich" in (
             args.company_history, args.quotation_history, args.company_profile,
@@ -1052,7 +1056,8 @@ def main():
         from source_workspace_https import SourceWorkspaceHttps
 
         source_extension = SourceWorkspaceHttps(documents=args.article_documents, model_routing=args.model_routing,
-                                                partial_fulfillment=args.partial_fulfillment)
+                                                partial_fulfillment=args.partial_fulfillment,
+                                                shortage_inbox=args.shortage_inbox)
     if args.serve and (args.source_workspace is None or args.check_config):
         parser.error("--serve requires a live --source-workspace rehearsal")
     workspace_artifacts = None

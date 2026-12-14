@@ -1006,6 +1006,51 @@ gh workflow run runtime-rehearsal.yml --ref sortie/issue-229 \
 The standard PR run does not exercise this opt-in. The original joined proof
 at #227 uses its original flags without `source_partial_fulfillment`.
 
+###### Verified company names and shortage inbox in the joined Workspace (#231)
+
+```sh
+python3 -B scripts/rehearsal/material_allocation.py --qualified-identity \
+  --source-workspace "$PWD/.sortie/novamotion-joined-inbox" --company-history quick \
+  --article-documents --model-routing --partial-fulfillment --shortage-inbox --serve
+```
+
+`--shortage-inbox` requires the quick joined Documents and mock model-routing
+profile. It uses the same Backend and Workspace source pins as partial delivery
+above; omit `--partial-fulfillment` to leave the numbered partial order disabled.
+Master Data labels the six v2 companies in verified sessions using its pinned
+read-only mapping. The legacy scope used by the partial order keeps its numbered
+label. The inbox is served by the same private Registry as model routing. Its
+separate JetStream broker has a dedicated publisher and pull durable; the
+one-shot Inventory seed uses a database-scoped fixture principal.
+
+Sign in as `production` or `auditor`, select **NovaMotion / NovaMotion
+Automation**, and open **Notifications**. The pinned Inventory fixture freezes
+one plan with 12 EA of `NM-ENDPLATE` uncovered. It uses a scoped sample input;
+it creates no Sales or Manufacturing transaction for the alert. The auditor
+gets only the two evidence read permissions in Automation. Both users can
+change their own inbox state. For `production`, switching to **NovaMotion /
+NovaMotion Timber** shows a denied inbox. The alert stays unread in `--serve`
+until the operator changes it. Ctrl-C tears down the disposable project and its
+volumes.
+
+For static validation, replace `--qualified-identity` with `--check-config`
+and omit `--serve`. For live proof, omit `--serve` to verify the two OIDC
+actors, exact frozen Inventory evidence, company and tenant denials, and
+personal state across broker restart, replay and Registry recreation:
+
+```sh
+gh workflow run runtime-rehearsal.yml --ref REVIEWED_BRANCH \
+  -f source_article_documents=true -f source_model_routing=true \
+  -f source_partial_fulfillment=true -f source_shortage_inbox=true -f source_history=quick
+```
+
+Match `source-workspace-images.json` and `shortage-evidence.json` from
+`novamotion-source-workspace-<attempt>` to the tested checkout. The normal PR
+workflow does not exercise these opt-ins. The [separate shortage profile](#workspace-company-names-and-shortage-inbox-over-https-215)
+retains its own pins and manual entry point. The original signed source is
+preserved in [#216 at `87bc71d`][shortage-original].
+
+[shortage-original]: https://github.com/erp4us-org/erp4us-platform/tree/87bc71d7865eab7b00b86eaeb6fb8b784df387c7
 [source-documents-build-fix]: https://github.com/erp4us-org/erp4us/pull/595
 [source-joined-backend]: https://github.com/erp4us-org/erp4us/commit/ad59fc40809bc57d6115631c7697542213710997
 
@@ -1013,10 +1058,10 @@ at #227 uses its original flags without `source_partial_fulfillment`.
 
 **Company selection:** the browser test compares authenticated `GET /v1/session`
 grants against the exact fixture scopes and checks the corresponding selector
-values and scope IDs independently of display labels. When verified grants
-supply names, the test expects the UI to show them. At these pins the Backend
-does not supply company names; the source UI shows numbered scopes. The
-test selects by verified scope ID and reports the visible option label.
+values and scope IDs independently of display labels. The initial local
+catalog/history phase shows numbered scopes. The optional joined HTTPS
+`--shortage-inbox` phase additionally verifies the mapped names and selects
+the company by its verified label.
 
 **Located admission and stock.** The source-only Compose model runs standard
 Inventory `serve` with the pinned `sales:8092` peer for [Backend #533][located-admission].
@@ -1165,7 +1210,7 @@ proof. The existing quick, rich and located history commands retain their pins.
 
 Use this explicit source profile from a disposable Linux amd64 host with
 Docker Compose (including `!reset` support), OpenSSL and Node `24.22.3`.
-Use an empty `COMPOSE_PROJECT_NAME`, writable `$TMPDIR`, and unused loopback
+Use a fresh disposable `COMPOSE_PROJECT_NAME`, writable `$TMPDIR`, and unused loopback
 ports `14201` and `9443`. The browser mode also needs Playwright Chromium
 dependencies. The launcher fetches the exact public [Backend source][shortage-backend]
 and [Workspace source][shortage-ui], and generates the disposable realm,

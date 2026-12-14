@@ -23,6 +23,7 @@ const scope = JSON.parse(
   tenantName: string;
   companies: { id: string; name: string }[];
   foreignTenant: string;
+  joined: boolean;
   actors: Record<User, string>;
   order: string;
   line: string;
@@ -83,24 +84,56 @@ async function signIn(page: Page, user: User) {
       permissions: ['master-data.article.read', ...allowed].sort(),
     };
   }
-  expect(
-    verified.grants.map((item: { permissions: string[] }) => ({
-      ...item,
-      permissions: [...item.permissions].sort(),
-    })),
-  ).toEqual([
-    grant(
-      automation,
-      user === 'platform-monitor' ? permissions.slice(0, 1) : permissions,
-    ),
-    grant(timber, user === 'production' ? permissions : []),
-  ]);
   const selector = page.getByLabel('Company and organization');
   const label = (company: typeof automation) =>
     `${scope.tenantName} / ${company.name}`;
-  await expect(selector.getByRole('option')).toHaveText(
-    scope.companies.map(label),
+  const automationGrant = verified.grants.find(
+    (item: { organization_id: string }) =>
+      item.organization_id === automation.id,
   );
+  if (scope.joined) {
+    expect(automationGrant).toMatchObject({
+      tenant_id: scope.tenant,
+      tenant_name: scope.tenantName,
+      organization_name: automation.name,
+    });
+    expect([...automationGrant.permissions].sort()).toEqual(
+      user === 'auditor'
+        ? [...permissions].sort()
+        : expect.arrayContaining(permissions),
+    );
+    if (user === 'production') {
+      expect(verified.grants).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            tenant_id: scope.tenant,
+            organization_id: timber.id,
+            tenant_name: scope.tenantName,
+            organization_name: timber.name,
+          }),
+        ]),
+      );
+      await expect(
+        selector.getByRole('option', { name: label(timber), exact: true }),
+      ).toHaveCount(1);
+    }
+  } else {
+    expect(
+      verified.grants.map((item: { permissions: string[] }) => ({
+        ...item,
+        permissions: [...item.permissions].sort(),
+      })),
+    ).toEqual([
+      grant(
+        automation,
+        user === 'platform-monitor' ? permissions.slice(0, 1) : permissions,
+      ),
+      grant(timber, user === 'production' ? permissions : []),
+    ]);
+    await expect(selector.getByRole('option')).toHaveText(
+      scope.companies.map(label),
+    );
+  }
   async function selectCompany(company: typeof automation) {
     await selector.selectOption({ label: label(company) });
     await expect(selector).toHaveAttribute('title', label(company));
@@ -233,7 +266,10 @@ test('named companies, exact frozen Inventory evidence and personal state @joine
     shortages: [{ sku: 'NM-ENDPLATE', uncovered: '12' }],
   });
   await expect(
-    page.getByRole('heading', { name: 'NM-ENDPLATE', exact: true }),
+    page
+      .getByRole('region')
+      .filter({ has: page.locator('#historical-heading') })
+      .getByRole('heading', { name: 'NM-ENDPLATE', exact: true }),
   ).toBeVisible();
   await inboxState(page, authorization, 'unread');
   const wrongPlan = evidence.replace(
@@ -257,6 +293,9 @@ test('named companies, exact frozen Inventory evidence and personal state @joine
   ).toBeVisible();
   await inboxState(page, authorization, 'acknowledged');
 
+  await drawer(page)
+    .getByRole('button', { name: 'Close', exact: true })
+    .press('Enter');
   await selectCompany(timber);
   await expect(badge(page)).toHaveText('Inbox access denied');
   await expect(
@@ -268,7 +307,7 @@ test('named companies, exact frozen Inventory evidence and personal state @joine
     tenant: scope.tenant,
     organization: timber.id,
   });
-  expect(foreignEvidence.status).toBe(404);
+  expect(foreignEvidence.status).toBe(scope.joined ? 403 : 404);
   expect(
     (await owner(page, `${inbox}/count?unexpected=1`, authorization)).status,
   ).toBe(404);
@@ -276,6 +315,7 @@ test('named companies, exact frozen Inventory evidence and personal state @joine
   await expect(badge(page)).toHaveText('0 unread');
 
   for (const user of ['auditor', 'platform-monitor'] as const) {
+    if (scope.joined && user === 'platform-monitor') continue;
     const context = await browser.newContext({ baseURL, locale: 'en-US' });
     try {
       const other = await context.newPage();
