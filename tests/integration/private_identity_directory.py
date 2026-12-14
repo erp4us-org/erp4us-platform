@@ -175,7 +175,7 @@ def rehearse(work, owner_checkout, binary):
             "-f", root / "tests/integration/compose.private-identity-directory.yaml")
     scripts = root / "infrastructure" / "compose"
     files = [
-        (realm_path, "keycloak/directory-realm.json", 1000, 0o400),
+        (realm_path, f"keycloak/{realm['realm']}-realm.json", 1000, 0o400),
         (inputs / "server.key", "keycloak/server.key", 1000, 0o400),
         (inputs / "server.crt", "keycloak/server.crt", 1000, 0o400),
         (inputs / "server.crt", "owner/ca.pem", 10001, 0o400),

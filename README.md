@@ -32,8 +32,9 @@ The [public synthetic demo preparation](docs/development/public-synthetic-demo.m
 
 The [Platform #11 runtime rehearsal](https://github.com/erp4us-org/erp4us-platform/actions/runs/47418376464) passed at `d12c726eaa52a227258f5f5d4cefbfff2a7a656e`, against backend `1c05ca999d63525412cbae7235f829e21c14c5ac` and UI `ca21e197a13809173344dc2e898d57275990e5b6`. It exercises the opt-in observer, scoped diagnostic API and live browser grant/redaction checks with synthetic data. Platform main [CI](https://github.com/erp4us-org/erp4us-platform/actions/runs/47428135135) passed after the merge; the runtime rehearsal remains PR-only. See the [cutover checklist](docs/migration/cutover-checklist.md) for the owner handoff and retained paths.
 
-For the opt-in v2 host inventory, resource samples and sanitized event feed,
-see the [runtime observer runbook and artifact contract](docs/development/runtime-observer.md).
+For the opt-in host inventory, resource samples, sanitized event feed and
+component provenance, see the [runtime observer runbook and artifact contract](docs/development/runtime-observer.md).
+
 The [private identity directory recipe](docs/development/private-identity-directory.md)
 configures the optional read-only Keycloak adapter for Master Data.
 
