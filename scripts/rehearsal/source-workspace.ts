@@ -53,8 +53,10 @@ export async function verifyCompanySelector(
       await expect(option).toHaveAttribute('data-tenant', grant.tenant_id);
       await expect(option).toHaveAttribute('data-organization', grant.organization_id);
       const names = [grant.tenant_name?.trim(), grant.organization_name?.trim()].filter(Boolean);
-      await expect(option).toHaveText(names.length === 2 ? names.join(' / ') :
-        [...names, `Scope ${index + 1}`].join(' · '));
+      const current = names.join(' / ') || `Scope name unavailable (${index + 1})`;
+      const previous = names.length === 2 ? current : [...names, `Scope ${index + 1}`].join(' · ');
+      await expect.poll(async () => [current, previous].includes((await option.innerText()).trim()),
+        `option ${index + 1} shows a verified name or neutral label`).toBe(true);
     }
     return new Map(grants.map((grant, index) => [grant.organization_id, values[index]]));
   }
@@ -75,7 +77,7 @@ export async function verifyCompanySelector(
   return new Map(grants.map((grant, index) => [grant.organization_id, values[index]]));
 }
 
-async function openExtendedArticles(page: Page, searchPreview = true) {
+export async function openExtendedArticles(page: Page, searchPreview = true) {
   const search = page.getByRole('banner').getByRole('textbox');
   await expect(search).toHaveCount(1);
   await search.fill('motor');

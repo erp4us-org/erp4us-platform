@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { fillKeycloakLogin } from './support/preview-browser';
-import { verifyClassicMotorBom } from './platform-source-workspace';
+import { openExtendedArticles, verifyClassicMotorBom } from './platform-source-workspace';
 
 const origin = 'https://workspace.novamotion.localhost:14201';
 const issuer = 'https://login.novamotion.localhost:9443/realms/erp4us-preview';
@@ -23,11 +23,12 @@ function scope() {
     tenant: string;
     organization: string;
     otherOrganization: string;
+    actorNames?: Record<'production' | 'auditor', string>;
   };
 }
 
 async function login(page: Page, user: 'production' | 'auditor' = 'production') {
-  const { tenant, organization } = scope();
+  const { tenant, organization, actorNames } = scope();
   await page.context().route('**/*', (route) => {
     const target = new URL(route.request().url()).origin;
     return target === origin || target === new URL(issuer).origin
@@ -53,7 +54,8 @@ async function login(page: Page, user: 'production' | 'auditor' = 'production') 
     throw new Error(`Disposable HTTPS Keycloak login failed for ${user}`);
   }
   expect(session.status()).toBe(200);
-  const { grants } = await session.json() as {
+  const { grants, display_name } = await session.json() as {
+    display_name?: string;
     grants: { tenant_id: string; organization_id: string; permissions: string[] }[];
   };
   const index = grants.findIndex((grant) => grant.tenant_id === tenant && grant.organization_id === organization);
@@ -62,6 +64,11 @@ async function login(page: Page, user: 'production' | 'auditor' = 'production') 
   expect(grants[index].permissions.includes(editor)).toBe(user === 'production');
   const authorization = await session.request().headerValue('authorization');
   if (!authorization?.startsWith('Bearer ')) throw new Error('Missing fixture bearer');
+  if (actorNames) {
+    expect(display_name).toBe(actorNames[user]);
+    await expect(page.getByRole('banner').getByRole('button', { name: `Personal settings · ${actorNames[user]}` }))
+      .toBeVisible();
+  }
   await page.getByLabel('Company and organization').selectOption(String(index));
   return authorization;
 }
@@ -86,7 +93,7 @@ async function openModels(page: Page) {
     expect(await response.request().headerValue('x-erp4us-organization')).toBe(scope().organization);
   }
   const budget = main.locator('erp-section').filter({
-    has: main.getByRole('heading', { name: 'Shared monthly budget', exact: true }),
+    has: page.getByRole('heading', { name: 'Shared monthly budget', exact: true }),
   });
   await expect(budget.getByText('€20.000000', { exact: true })).toHaveCount(3);
   await expect(budget.getByText('€0.000000', { exact: true })).toHaveCount(2);
@@ -146,6 +153,22 @@ async function probe(page: Page, role: 'assistant' | 'reasoning', label: string)
   expect(response.status()).toBe(200);
   await expect(profile.getByRole('status')).toHaveText('The loopback mock responded.');
 }
+
+test('real HTTPS named auditor opens a seeded motor and reads disabled model status @handoff', async ({ page }) => {
+  await login(page, 'auditor');
+  await expect(page.getByLabel('Company and organization')
+    .getByRole('option', { name: 'NovaMotion / NovaMotion Automation', exact: true })).toHaveCount(1);
+  const articles = await openExtendedArticles(page, false);
+  await articles.getByRole('link', { name: 'NM-MOTOR', exact: true }).click();
+  await expect(page.getByRole('main').getByRole('heading', { name: 'Servo motor', exact: true })).toBeVisible();
+  await capture(page, 'handoff-motor');
+
+  const { main, routing } = await openModels(page);
+  expect(routing).toMatchObject({ saved: null, active: {}, state: 'disabled' });
+  await expect(main.getByText(/Read only: you can inspect routing/)).toBeVisible();
+  await expect(main.getByRole('button', { name: 'Save routing' })).toHaveCount(0);
+  await capture(page, 'handoff-read-only');
+});
 
 test('real HTTPS scoped edits, stale revision, read-only and foreign scope @edit', async ({ page, browser }) => {
   const authorization = await login(page);
