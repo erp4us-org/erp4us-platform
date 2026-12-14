@@ -259,6 +259,12 @@ fn install_stages_only_fixed_assets_and_retries_the_same_release() {
     }
     assert!(!root.join("installed.release").exists());
     assert_eq!(phase(), "install_incomplete");
+    // Model an interrupted install staged by an older reader of this record.
+    let mut legacy_intent: Value =
+        serde_json::from_slice(&fs::read(root.join("install.intent")).unwrap()).unwrap();
+    legacy_intent.as_object_mut().unwrap().remove("provenance");
+    let legacy_intent = legacy_intent.to_string();
+    fs::write(root.join("install.intent"), &legacy_intent).unwrap();
     let credentials = fs::read(root.join("erpctl.env")).unwrap();
     let server = thread::spawn(move || {
         let limit = Instant::now() + Duration::from_secs(5);
@@ -434,7 +440,10 @@ fn install_stages_only_fixed_assets_and_retries_the_same_release() {
         format!("pull\npull\nup\n{refs}{refs}")
     );
     assert_eq!(fs::read(root.join("installed.release")).unwrap(), snapshot);
-    assert_eq!(fs::read(root.join("install.intent")).unwrap(), snapshot);
+    assert_eq!(
+        fs::read_to_string(root.join("install.intent")).unwrap(),
+        legacy_intent
+    );
 
     let update_status = || local(&["--output", "json", "update", "status", "--recovery"]);
     assert!(result(update_status()).is_null());

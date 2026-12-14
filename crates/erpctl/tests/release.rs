@@ -68,6 +68,36 @@ fn rejects_unknown_or_ambiguous_release_data() {
 }
 
 #[test]
+fn component_build_evidence_is_scoped_to_schema_and_declared_platform() {
+    let mut fixture: Value = serde_json::from_slice(FIXTURE).unwrap();
+    fixture["compatible_architectures"] = json!(["amd64"]);
+    let build = json!({
+        "manifest_digest": format!("sha256:{}", "a".repeat(64)),
+        "config_digest": format!("sha256:{}", "b".repeat(64)),
+        "source_revision": "c".repeat(40),
+        "built_at": "2026-03-01T10:01:02.345+00:00",
+    });
+    fixture["images"][0]["builds"] = json!({"amd64": build});
+    let valid =
+        |document: &Value| Manifest::read(document.to_string().as_bytes(), None, None).is_ok();
+    assert!(!valid(&fixture), "schema 1 does not carry build evidence");
+    fixture["schema_version"] = json!(3);
+    assert!(valid(&fixture));
+    for (field, invalid) in [
+        ("manifest_digest", json!("latest")),
+        ("config_digest", json!("sha256:short")),
+        ("source_revision", json!("main")),
+        ("built_at", json!("2026-03-01T10:01:02-00:00")),
+    ] {
+        let mut bad = fixture.clone();
+        bad["images"][0]["builds"]["amd64"][field] = invalid;
+        assert!(!valid(&bad), "{field}");
+    }
+    fixture["images"][0]["builds"] = json!({"arm64": build});
+    assert!(!valid(&fixture), "arm64 is not declared");
+}
+
+#[test]
 fn rejects_substitution_and_bounds_manifest_reads() {
     let mut changed = FIXTURE.to_vec();
     changed.push(b'\n');

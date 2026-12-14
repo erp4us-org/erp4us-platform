@@ -885,12 +885,17 @@ fn run(command: Command, output: Output, root: &std::path::Path) -> Result<(), C
                 output,
                 &serde_json::json!({"project": project, "installed": &installed, "candidate": candidate}),
                 format_args!(
-                    "Recorded release {}; candidate {}",
+                    "Recorded release {}; candidate {}{}",
                     installed.platform_version,
                     candidate["relation"]
                         .as_str()
                         .or_else(|| candidate["state"].as_str())
-                        .unwrap_or("unavailable")
+                        .unwrap_or("unavailable"),
+                    match candidate["compatibility"].as_str() {
+                        Some("compatible") => " (compatible)",
+                        Some(_) => " (compatibility unknown)",
+                        None => "",
+                    },
                 ),
             )
         }

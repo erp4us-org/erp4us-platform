@@ -335,7 +335,7 @@ pub fn install(
     ensure_operable(&root)?;
     check_intent(&root, &intent)?;
     let record = serde_json::to_vec(&intent).map_err(|_| InstallError::UnsafeInput)?;
-    if read_record(&root.join("installed.release"))?.is_none() {
+    if read_record(&root.join("install.intent"))?.is_none() {
         put_fixed(&root, "install.intent", &record)?;
     }
     put_fixed(&root, "erpctl.compose.yaml", COMPOSE)?;
@@ -381,7 +381,9 @@ pub fn install(
         Duration::from_secs(105),
     )?;
     wait_ready(port)?;
-    put_fixed(&root, "installed.release", &record)?;
+    // An authenticated retry can populate provenance for a legacy record.
+    // The operation lock and check_intent still bind it to the same release.
+    update::persist_state(&root, "installed.release", &intent)?;
     Ok(InstallResult {
         action: "installed",
         project,

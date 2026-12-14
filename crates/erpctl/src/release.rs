@@ -191,10 +191,7 @@ impl ImageBuild {
             .into_iter()
             .all(|digest| image_digest(digest))
             && lower_hex(&self.source_revision, 40)
-            && self
-                .built_at
-                .as_deref()
-                .is_none_or(|value| value.len() <= 35 && utc_timestamp(value))
+            && self.built_at.as_deref().is_none_or(valid_build_timestamp)
     }
 }
 
@@ -666,6 +663,16 @@ fn image_digest(value: &str) -> bool {
 
 fn utc_timestamp(value: &str) -> bool {
     OffsetDateTime::parse(value, &Rfc3339).is_ok_and(|value| value.offset() == UtcOffset::UTC)
+}
+
+fn valid_build_timestamp(value: &str) -> bool {
+    let Some(date_time) = value
+        .strip_suffix('Z')
+        .or_else(|| value.strip_suffix("+00:00"))
+    else {
+        return false;
+    };
+    date_time.len() <= 29 && date_time.contains('T') && utc_timestamp(value)
 }
 
 fn identifier(value: &str) -> bool {
