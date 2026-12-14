@@ -41,11 +41,11 @@ export async function login(page: Page, scope: Scope, user: 'production' | 'audi
     grants: { tenant_id: string; organization_id: string; permissions: string[] }[];
   };
   const grant = grants.find((entry) => entry.tenant_id === scope.tenant && entry.organization_id === scope.organization);
-  expect(grant, `Verified legacy NovaMotion scope for ${user}`).toBeDefined();
+  if (!grant) throw new Error(`Missing verified legacy NovaMotion scope for ${user}`);
   const authorization = await session.request().headerValue('authorization');
   if (!authorization?.startsWith('Bearer ')) throw new Error('Missing fixture bearer');
   await selectCompanyScope(page.getByLabel('Company and organization'), scope.tenant, scope.organization);
-  return { request: owner(page, scope, authorization), permissions: grant!.permissions };
+  return { request: owner(page, scope, authorization), permissions: grant.permissions };
 }
 
 export type Owner = ReturnType<typeof owner>;

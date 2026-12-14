@@ -110,11 +110,13 @@ class SourceWorkspaceHttps:
                 grant["permissions"].extend(
                     ("inventory.warehouse-stock.transfer",) if role == "production" else PARTIAL_READ
                 )
-            if self.managed_kanban and role == "production":
-                grant["permissions"].extend((
-                    "inventory.kanban.read", "inventory.kanban.setup",
-                    "inventory.kanban.signal", "inventory.kanban.fulfill",
-                ))
+            if self.managed_kanban:
+                grant["permissions"].append("inventory.kanban.read")
+                if role == "production":
+                    grant["permissions"].extend((
+                        "inventory.kanban.setup", "inventory.kanban.signal", "inventory.kanban.fulfill",
+                        "inventory.warehouse-stock.reservation.read",
+                    ))
         if self.partial_fulfillment:
             write_json(work / "partial-scope.json", scope | {"warehouses": partial_warehouses()})
         if self.managed_kanban:
@@ -227,14 +229,13 @@ class SourceWorkspaceHttps:
             }, check=True, timeout=180,
         )
 
-    def rehearse_kanban(self, work, ui, env, artifacts, spki, run):
-        run("run", "--rm", "-T", "--no-deps", "-e", f"INVENTORY_WAREHOUSE_ID={KANBAN_WAREHOUSE}", "inventory-seed")
+    def rehearse_kanban(self, work, ui, env, artifacts, spki, phase):
         subprocess.run(
             ["npm", "run", "test:e2e", "--", "--config", "playwright.workspace-assistant.ts",
              "tests/platform-source-kanban.spec.ts"],
             cwd=ui, env=env | {
                 "ASSISTANT_TLS_SPKI": spki, "KANBAN_SCOPE": str(work / "kanban-scope.json"),
-                "KANBAN_ARTIFACTS": str(artifacts),
+                "KANBAN_ARTIFACTS": str(artifacts), "KANBAN_PHASE": phase,
             }, check=True, timeout=180,
         )
 
@@ -320,7 +321,9 @@ class SourceWorkspaceHttps:
             if self.partial_fulfillment:
                 self.rehearse_partial(*browser_args, run, serve)
             if self.managed_kanban:
-                self.rehearse_kanban(*browser_args, run)
+                run("run", "--rm", "-T", "--no-deps", "-e", f"INVENTORY_WAREHOUSE_ID={KANBAN_WAREHOUSE}",
+                    "inventory-seed")
+                self.rehearse_kanban(*browser_args, "seed" if serve else "refill")
             if self.documents:
                 source_documents.browser(*browser_args, "@publish")
             if self.model_routing:
@@ -346,6 +349,10 @@ class SourceWorkspaceHttps:
                 source_model_routing.browser(*browser_args, "@restart")
             if self.documents:
                 source_documents.browser(*browser_args, "@readback")
+            if self.managed_kanban and not serve:
+                run("restart", "inventory")
+                wait_https(identity, WORKSPACE_ORIGIN + "/v1/inventory/kanban/requests", status=401)
+                self.rehearse_kanban(*browser_args, "readback")
             if self.model_routing:
                 calls = capture("exec", "-T", "registry-peer", "cat", "/tmp/model-calls").splitlines()
                 if calls != [b"probe:local-assistant", b"probe:local-reasoning"]:

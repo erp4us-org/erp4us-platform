@@ -35,7 +35,8 @@ async function loginPartial(page: Page, scope: Scope, user: 'production' | 'audi
     'sales.order.read', 'inventory.reservation.read', 'inventory.warehouse-stock.journal.read',
   ]));
   if (user === 'auditor') {
-    expect(permissions.filter((permission) => /^(inventory|sales)\./.test(permission)).sort()).toEqual([
+    expect(permissions.filter((permission) =>
+      /^(inventory|sales)\./.test(permission) && permission !== 'inventory.kanban.read').sort()).toEqual([
       'inventory.reservation.read', 'inventory.warehouse-stock.journal.read', 'sales.order.read',
     ]);
   }
