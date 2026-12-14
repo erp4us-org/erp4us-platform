@@ -1,0 +1,50 @@
+# Copy outside Git, set your OpenAI-compatible provider and model IDs, then point
+# ERP4US_MODEL_GATEWAY_CONFIG at the copy (see README). The key is read from
+# ERP4US_MODEL_PROVIDER_KEY_FILE; never put it in this file.
+# Set matching prices in .dev-local/workspace-models.json ("cost").
+model_list:
+  - model_name: erp-assistant
+    litellm_params:
+      model: openai/REPLACE-assistant-model-id
+      api_base: https://inference.example.invalid/v1
+      api_key: os.environ/MODEL_PROVIDER_API_KEY
+      timeout: 15
+      rpm: 30
+    model_info:
+      mode: chat
+      max_input_tokens: 8192
+      max_output_tokens: 512
+  - model_name: erp-reasoning
+    litellm_params:
+      model: openai/REPLACE-reasoning-model-id
+      api_base: https://inference.example.invalid/v1
+      api_key: os.environ/MODEL_PROVIDER_API_KEY
+      timeout: 30
+      rpm: 2
+    model_info:
+      mode: chat
+      max_input_tokens: 8192
+      max_output_tokens: 512
+
+router_settings:
+  num_retries: 0
+  fallbacks: []
+  disable_cooldowns: true
+
+litellm_settings:
+  telemetry: false
+  turn_off_message_logging: true
+  redact_user_api_key_info: true
+  cache: false
+  store_audit_logs: false
+  request_timeout: 30
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  ui_access_mode: admin_only
+  store_model_in_db: false
+  disable_spend_logs: true
+  store_prompts_in_spend_logs: false
+  disable_error_logs: true
+  global_max_parallel_requests: 2
+  background_health_checks: false

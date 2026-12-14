@@ -73,7 +73,7 @@ jobs:
         run: git diff --exit-code -- Cargo.lock
   compose-syntax:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -88,6 +88,10 @@ jobs:
         run: |
           docker compose --env-file tests/quality/compose.env -f compose.yaml -f compose.delivery.yaml -f compose.manufacturing.yaml -f compose.diagnostics.yaml -f compose.diagnostics-observer.yaml config --quiet
           python3 -m unittest discover -s tests/integration -p test_preview_observer.py
+      - name: Start local model gateway and object storage overlays
+        env:
+          COMPOSE_PROJECT_NAME: erp4us-local-services-${{ github.run_id }}-${{ github.run_attempt }}
+        run: python3 -B tests/integration/local_services.py
       - name: Validate synthetic rehearsal inventory checks
         run: python3 -m unittest discover -s tests/integration -p test_rehearsal_scenario.py
       - name: Validate reset preflight ownership denials

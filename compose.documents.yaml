@@ -1,0 +1,104 @@
+# Opt-in Documents service and Master Data article images on local Garage object storage.
+# Run sh scripts/init-local-services.sh first. Development only.
+x-hardened: &hardened
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  object-storage:
+    <<: *hardened
+    # Same pin as the Backend integration fixture (tests/integration/fixture_s3.py).
+    image: dxflrs/garage@sha256:a5706cf1f3d7b349ac5133ec59ad8181b709270b75e5f2fa7b3e1a5c07d67137
+    networks: [objects]
+    volumes:
+      - ${ERP4US_LOCAL_DIR:-./.dev-local}/garage.toml:/etc/garage.toml:ro
+      - object-data:/var/lib/garage
+  object-storage-init:
+    <<: *hardened
+    image: docker.io/library/python:3.13-alpine@sha256:d76f585fb0d5107dd47143da5e61554fd9cae656a30f3470f815cb8475769b6a
+    user: "65532:65532"
+    command: ["python", "-B", "/opt/erp4us/garage_init.py"]
+    environment:
+      GARAGE_BUCKETS: >-
+        documents=${DEV_DOCUMENTS_STORAGE_KEY_ID:?Run sh scripts/init-local-services.sh first}:/run/erp4us/documents-s3-key
+        article-images=${DEV_ARTICLE_IMAGES_KEY_ID:?Run sh scripts/init-local-services.sh first}:/run/erp4us/article-images-s3-key
+    networks: [objects]
+    volumes:
+      - ${ERP4US_LOCAL_DIR:-./.dev-local}/garage_init.py:/opt/erp4us/garage_init.py:ro
+      - ${ERP4US_LOCAL_DIR:-./.dev-local}/garage-admin-token:/run/erp4us/garage-admin-token:ro
+      - ${ERP4US_LOCAL_DIR:-./.dev-local}/documents-s3-key:/run/erp4us/documents-s3-key:ro
+      - ${ERP4US_LOCAL_DIR:-./.dev-local}/article-images-s3-key:/run/erp4us/article-images-s3-key:ro
+    depends_on:
+      object-storage:
+        condition: service_started
+  master-data:
+    networks: [default, objects]
+    environment:
+      MASTER_DATA_IMAGE_STORAGE_ENDPOINT: http://object-storage:3900
+      MASTER_DATA_IMAGE_STORAGE_BUCKET: article-images
+      MASTER_DATA_IMAGE_STORAGE_REGION: garage
+      MASTER_DATA_IMAGE_STORAGE_ACCESS_KEY_ID: ${DEV_ARTICLE_IMAGES_KEY_ID:?Run sh scripts/init-local-services.sh first}
+      MASTER_DATA_IMAGE_STORAGE_SECRET_ACCESS_KEY_FILE: /run/erp4us/s3-key
+    volumes:
+      - ${ERP4US_LOCAL_DIR:-./.dev-local}/article-images-s3-key:/run/erp4us/s3-key:ro
+    depends_on:
+      object-storage-init:
+        condition: service_completed_successfully
+  documents-db-init:
+    image: mongo:8.0.38@sha256:479e85ced54ffb8a40dade1dcde2da2a9ae858515b9415e9cc54bfb8f0575d01
+    entrypoint: ["/bin/sh", "/opt/erp4us/init-db.sh"]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: dev_mongo_admin
+      MONGO_INITDB_ROOT_PASSWORD: ${DEV_MONGO_ROOT_PASSWORD:?Run sh scripts/init-dev.sh first}
+      DB_NAME: documents
+      DB_USER: documents_app
+      DB_PASSWORD: ${DEV_DOCUMENTS_MONGO_PASSWORD:?Run sh scripts/init-local-services.sh first}
+    volumes:
+      - ${ERP4US_LOCAL_DIR:-./.dev-local}/init-db.sh:/opt/erp4us/init-db.sh:ro
+    depends_on:
+      mongo:
+        condition: service_healthy
+  documents:
+    <<: *hardened
+    image: ${COMPOSE_PROJECT_NAME:-erp4us}-documents
+    build:
+      context: .
+      dockerfile: services/documents/Dockerfile
+    networks: [default, objects]
+    environment:
+      ERP4US_BIND: 0.0.0.0:8100
+      ERP4US_IDENTITY_POLICY: /etc/erp4us/identity-policy.json
+      ERP4US_ISSUER_JWKS: /etc/erp4us/issuer-jwks.json
+      DOCUMENTS_ENTITY_OWNERS: /etc/erp4us/entity-owners.json
+      DOCUMENTS_MONGODB_URI: mongodb://documents_app:${DEV_DOCUMENTS_MONGO_PASSWORD:?Run sh scripts/init-local-services.sh first}@mongo:27017/documents?replicaSet=erp4us&serverSelectionTimeoutMS=3000&connectTimeoutMS=3000
+      DOCUMENTS_STORAGE_ENDPOINT: http://object-storage:3900
+      DOCUMENTS_STORAGE_BUCKET: documents
+      DOCUMENTS_STORAGE_REGION: garage
+      DOCUMENTS_STORAGE_ACCESS_KEY_ID: ${DEV_DOCUMENTS_STORAGE_KEY_ID:?Run sh scripts/init-local-services.sh first}
+      DOCUMENTS_STORAGE_SECRET_ACCESS_KEY_FILE: /run/erp4us/s3-key
+      DOCUMENTS_MAX_BYTES: "10485760"
+    volumes:
+      - type: bind
+        source: ${ERP4US_IDENTITY_DIR:-./.dev-auth}/identity-policy.json
+        target: /etc/erp4us/identity-policy.json
+        read_only: true
+      - type: bind
+        source: ${ERP4US_IDENTITY_DIR:-./.dev-auth}/issuer-jwks.json
+        target: /etc/erp4us/issuer-jwks.json
+        read_only: true
+      - ${ERP4US_LOCAL_DIR:-./.dev-local}/documents-entity-owners.json:/etc/erp4us/entity-owners.json:ro
+      - ${ERP4US_LOCAL_DIR:-./.dev-local}/documents-s3-key:/run/erp4us/s3-key:ro
+    ports:
+      - "127.0.0.1:${ERP4US_DOCUMENTS_PORT:-8100}:8100"
+    depends_on:
+      documents-db-init:
+        condition: service_completed_successfully
+      object-storage-init:
+        condition: service_completed_successfully
+
+networks:
+  objects:
+    internal: true
+volumes:
+  object-data:

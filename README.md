@@ -29,6 +29,25 @@ bash scripts/rehearsal/runtime.sh
 
 See [scripts/rehearsal/README.md](scripts/rehearsal/README.md) for options.
 
+## Local assistant and object storage
+
+Opt-in overlays for development on a Backend checkout, with synthetic data only:
+`compose.assistant.yaml` (Registry assistant behind a TLS LiteLLM gateway with a mock
+model) and `compose.documents.yaml` (Documents and Master Data article images on Garage).
+Copy them into the Backend checkout, then:
+
+```sh
+sh scripts/init-dev.sh && python3 tests/integration/identity_fixture.py
+sh "$PLATFORM/scripts/init-local-services.sh"   # dev CA, keys, configs in .dev-local
+docker compose -f compose.yaml -f compose.assistant.yaml -f compose.documents.yaml up --build -d
+```
+
+Registry listens on `127.0.0.1:8095`, Documents on `127.0.0.1:8100`. For a real provider,
+copy `infrastructure/local-services/models.provider.example.yaml` outside Git, set
+`ERP4US_MODEL_GATEWAY_CONFIG` to it and `ERP4US_MODEL_PROVIDER_KEY_FILE` to a key file, set
+the prices in `.dev-local/workspace-models.json`, and add `-f compose.assistant-provider.yaml`.
+`docker compose ... down -v` and `rm -r .dev-local` reset everything.
+
 ## Develop
 
 ```sh
@@ -38,6 +57,7 @@ cargo test --workspace --locked
 cargo build --locked -p erpctl
 python3 tests/integration/erpctl_signing.py --erpctl target/debug/erpctl
 docker compose --env-file tests/quality/compose.env -f compose.yaml -f compose.delivery.yaml config --quiet
+python3 -B tests/integration/local_services.py --check-config
 ```
 
 Licensed under [Apache-2.0](LICENSE). See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
