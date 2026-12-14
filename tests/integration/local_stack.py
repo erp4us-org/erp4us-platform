@@ -138,8 +138,8 @@ def prove(backend, compose, env):
     upload = f"/v1/documents/uploads/{staged['upload_id']}"
     call.ok(200, "documents", "PUT", upload + "/content", data, subject="synthetic-doc-author",
             content_type="application/pdf")
-    document = call.ok(201, "documents", "POST", upload + "/finalize", subject="synthetic-doc-author")
-    document_id = document.get("document_id") or document["id"]
+    finalized = call.ok(201, "documents", "POST", upload + "/finalize", subject="synthetic-doc-author")
+    document_id = finalized["document"]["document_id"]
     grant = call.ok(201, "documents", "POST", f"/v1/documents/{document_id}/versions/1/download-grants",
                     subject="synthetic-doc-author")
     downloaded = call.ok(200, "documents", "POST", grant["redeem_path"], {"grant": grant["grant"]},
@@ -195,7 +195,7 @@ def main():
         wait_http(PORTS["registry"], "/health/live", (200, 204))
         wait_http(PORTS["documents"], "/health/ready", (200, 204))
         prove(backend, compose, env)
-    except (RuntimeError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+    except (KeyError, RuntimeError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
         subprocess.run([*compose, "ps", "-a"], cwd=backend, env=env, timeout=60)
         subprocess.run([*compose, "logs", "--no-color", "--tail", "60"], cwd=backend, env=env, timeout=120)
         raise
