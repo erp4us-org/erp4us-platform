@@ -60,7 +60,10 @@ def verify_client(owner):
         audiences = [audiences]
     assert admin in audiences and owner.AUDIENCE not in audiences
     assert "kc-admin-api" in claims["scope"].split()
-    assert claims["resource_access"]["realm-management"]["roles"] == ["view-users"]
+    # Keycloak 26.8 expands view-users to its read-only query roles.
+    assert set(claims["resource_access"]["realm-management"]["roles"]) == {
+        "view-users", "query-users", "query-groups",
+    }
     assert owner.owner_http("/v1/admin/identity/users", reader)[0] == 401
     headers = {"Authorization": f"Bearer {reader}", "Content-Type": "application/json"}
     user = admin + f"/users/{owner.READER}"
