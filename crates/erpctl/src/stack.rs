@@ -618,8 +618,16 @@ pub fn up(root: &Path, platform: &Path, options: &UpOptions) -> Result<UpReport,
         command.arg("build").args(&builds);
         run(command, "build", BUILD_TIMEOUT)?;
     }
+    // Locally built images are shared by services without their own `build:` (for
+    // example registry-ledger), so pull only what is not present yet.
     let mut command = stack.compose(&selection, &sources);
-    command.args(["pull", "--ignore-buildable", "--quiet"]);
+    command.args([
+        "pull",
+        "--ignore-buildable",
+        "--policy",
+        "missing",
+        "--quiet",
+    ]);
     run(command, "pull", PULL_TIMEOUT)?;
     let wait = options.wait_timeout.to_string();
     let mut command = stack.compose(&selection, &sources);
