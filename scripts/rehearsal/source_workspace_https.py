@@ -42,10 +42,12 @@ def report_runner_requirements(phase, model):
     security_options = []
     for name, service in sorted(model["services"].items()):
         targets = sorted(
-            mount["target"] for mount in service.get("volumes", []) if mount["type"] == "bind"
+            (mount["target"], "ro" if mount.get("read_only") else "rw")
+            for mount in service.get("volumes", []) if mount["type"] == "bind"
         )
         if targets:
-            print(f"  Host bind mounts for {name}: {', '.join(targets)}")
+            mounts = ", ".join(f"{target} ({mode})" for target, mode in targets)
+            print(f"  Host bind mounts for {name}: {mounts}")
         if service.get("security_opt"):
             security_options.append(name)
     if security_options:

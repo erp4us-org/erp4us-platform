@@ -1063,6 +1063,37 @@ workflow does not exercise these opt-ins. The [separate shortage profile](#works
 retains its own pins and manual entry point. The original signed source is
 preserved in [#216 at `87bc71d`][shortage-original].
 
+###### Preflight on a restricted runner (#235)
+
+Use the same joined launcher to validate the pinned Compose models before
+installing the browser or building images:
+
+```sh
+python3 -B scripts/rehearsal/material_allocation.py --check-config \
+  --source-workspace "$TMPDIR/novamotion-joined-inbox-config" --company-history quick \
+  --article-documents --model-routing --partial-fulfillment --shortage-inbox
+```
+
+The report lists each rendered model's host bind mounts by service, container
+target and access mode, and the services that require container security
+options. This covers the synthetic seed, Keycloak catalog/history and joined
+HTTPS models without printing host paths, environment values or fixture
+contents. It checks the Compose models without contacting the Docker daemon
+or pulling the qualified identity image.
+
+The assigned daemon in #233 [rejected host bind mounts][order-runner-proof].
+The #235 daemon created a named test volume but rejected container creation with
+`Docker operation disabled in this agent sandbox: host config: securityopt`
+when the probe used `no-new-privileges`. Named volumes or staging the inputs
+into images would still leave this runtime requirement. On a supported
+disposable daemon, use the `--qualified-identity` launch command in the
+preceding section and omit `--serve` for the full proof. A maintainer can
+also run the existing manual **Pinned runtime rehearsal** with the five
+inputs in that section on the reviewed SHA. The dispatch in #233 returned
+HTTP 403. Passing preflight does not qualify order lookup, Documents, mock
+routing, shortage or restart/readback.
+
+[order-runner-proof]: https://github.com/erp4us-org/erp4us-platform/pull/234
 [shortage-original]: https://github.com/erp4us-org/erp4us-platform/tree/87bc71d7865eab7b00b86eaeb6fb8b784df387c7
 [source-documents-build-fix]: https://github.com/erp4us-org/erp4us/pull/595
 [source-joined-backend]: https://github.com/erp4us-org/erp4us/commit/ad59fc40809bc57d6115631c7697542213710997
