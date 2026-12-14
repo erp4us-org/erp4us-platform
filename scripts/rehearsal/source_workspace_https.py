@@ -27,7 +27,8 @@ import workspace_shortage
 OWNERS = ("master-data", "manufacturing", "procurement", "sales", "inventory")
 PARTIAL_UI = "c3c9b4a754ef67aee4f32b7b3a49f4ce2d3928e6"
 KANBAN_UI = "dc079c44b64431b0a62d62c1ac529181e3017d5e"
-JOINED_UI = "22dd1d3c0ccfff792e8fcb43c007813f4189043a"
+# Reviewed UI #291: central Documents overview and reusable business-record panel.
+JOINED_UI = "ca5b3e2501dbb8a7a64701c4a5103533431c2d60"
 KANBAN_WAREHOUSE = str(uuid5(UUID(LEGACY_ORGANIZATION), "novamotion-managed-kanban-v1"))
 PARTIAL_WAREHOUSES = ("PF-SHIPPING", "PF-SOURCE", "PF-SECOND")
 PARTIAL_READ = ("sales.order.read", "inventory.reservation.read", "inventory.warehouse-stock.journal.read")
@@ -348,6 +349,8 @@ class SourceWorkspaceHttps:
                                 "ASSISTANT_MONGO_PASSWORD")
                 and not (name.startswith("WORKSPACE_SHORTAGE_") and name.endswith("_PASSWORD"))
             } | {"NODE_EXTRA_CA_CERTS": str(certificate)}
+            if self.full_joined:
+                browser_env["DOCUMENTS_OVERVIEW"] = "1"
             fingerprint = b64encode(sha256(spki).digest()).decode()
             browser_args = (work, ui, browser_env, artifacts, fingerprint)
             shortage_browser = None

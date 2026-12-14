@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { historyId } from './platform-company-history';
 import { fixture, login, origin, type Owner, type Scope as JoinedScope } from './platform-joined-owner';
+import { openSourceSearch } from './platform-source-workspace';
 
 const sales = '/v1/sales/partial-orders';
 const directory = '/v1/sales/order-directory';
@@ -109,7 +110,7 @@ async function findNumber(page: Page, scope: Scope, order: OrderReference, submi
 async function openOrder(page: Page, scope: Scope, order: OrderReference, viaGoal = false) {
   const link = await findNumber(page, scope, order, async () => {
     if (viaGoal) {
-      const goal = page.getByRole('textbox', { name: 'What do you want to do?' });
+      const goal = await openSourceSearch(page);
       await goal.fill(order.order_number);
       await goal.press('Enter');
     } else {

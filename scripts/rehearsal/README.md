@@ -1233,7 +1233,8 @@ stack and omit `--managed-kanban`.
 With all three extensions (`--partial-fulfillment --shortage-inbox
 --managed-kanban`), the full joined profile selects the
 [Documents Backend pin][source-documents-backend]
-and [Workspace #283 merge](https://github.com/erp4us-org/erp4us-ui/commit/22dd1d3c0ccfff792e8fcb43c007813f4189043a).
+and the [Workspace #291 merge][joined-documents-ui]
+(`ca5b3e2501dbb8a7a64701c4a5103533431c2d60`).
 The narrower profiles above retain their documented pins.
 
 On the assigned checkout's per-agent Docker daemon, use the preset disposable
@@ -1348,6 +1349,39 @@ login file printed by the launcher.
    can be reviewed alongside the [opt-in Platform #41 candidate](../../infrastructure/keycloak/README.md).
    This walkthrough uses the unchanged qualified provider and realm; adopting
    the optional theme in the provider remains with the Backend owner.
+4. As `auditor` in the legacy scope, open **Documents** in module navigation.
+   The overview lists **Servo motor PDF datasheet** (current file `motor-B.pdf`)
+   and the original EML and synthetic PDF for `PO-00000001`. Use the header
+   search on this page to filter by `motor-B`. Open the datasheet to download
+   version 1 (`motor-A.pdf`) or 2 (`motor-B.pdf`), or follow the linked
+   **MOTOR · Servo motor** Article and open its **Documents** tab. These
+   samples are populated by the existing author and purchasing phases before
+   the launcher prints the URL. The automated reader proof repeats the
+   download after the retained owner stores restart and checks the exact
+   bytes, digest and attachment response.
+
+The overview needs both `documents.document.read` and
+`documents.directory.read`. The latter is added only for `production` and
+`auditor` in the legacy NovaMotion scope of the full joined fixture. The
+owner still checks readable business links for every result. The edge now
+allows `GET /v1/documents/categories` alongside the existing list, linked
+list, upload, version and attachment routes. Category creation, metadata
+`PATCH`, link `POST`/`DELETE` and audit `GET` are outside this fixture's
+allowlist; their owner permissions are also absent. The joined upload limit is
+still 10 MiB.
+
+The issued v1 purchase order has a linked Documents panel. Workspace offers
+downloads for EML and PDF and the existing pasted supplier excerpt review.
+Neither linked EML/PDF extraction nor applying a confirmation with that
+immutable provenance is a Workspace action at this pin. The rehearsal
+exercises the scoped `mail-evidence` and `pdf-evidence` reads, the read-only
+Procurement preview, an explicit EML-backed confirmation, and persisted
+readback via the [owner APIs](#commercial-documents-and-supplier-mail-review-248).
+There is no owner mapping for partial Sales orders, exact-v2 purchase orders
+or measured stock runs; manufacturing orders, delivery notes, invoices and
+service orders have no Documents reference kind. Saved Sales quotations and
+configured supplier quotations can be references but have no record panel at
+this UI revision.
 
 Omit `--serve` for an automated run with teardown. The smallest hosted
 follow-up is one dispatch of the existing **Pinned runtime rehearsal** from
@@ -1367,6 +1401,7 @@ on their own establish a pass.
 
 [order-runner-proof]: https://github.com/erp4us-org/erp4us-platform/pull/234
 [shortage-original]: https://github.com/erp4us-org/erp4us-platform/tree/87bc71d7865eab7b00b86eaeb6fb8b784df387c7
+[joined-documents-ui]: https://github.com/erp4us-org/erp4us-ui/pull/291
 [source-documents-build-fix]: https://github.com/erp4us-org/erp4us/pull/595
 
 ##### Company selection and located history

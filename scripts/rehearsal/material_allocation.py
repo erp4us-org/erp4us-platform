@@ -878,6 +878,7 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
                          "quotations": quotations,
                          "workspaceArtifacts": str(workspace_artifacts) if workspace_artifacts else None,
                          "located": located,
+                         "isolatedSandbox": isolated_sandbox,
                          "combinedSalesDirectory": (
                              source_extension.combined_sales_directory if source_extension else False
                          ),

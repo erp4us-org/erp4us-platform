@@ -48,6 +48,7 @@ type Run = {
   reference: { prefix: string; manufacturing: string; sales: string } | null;
   history: [orders: number, bomsPerCompany: number] | null;
   workspaceArtifacts?: string | null;
+  isolatedSandbox?: boolean;
   combinedSalesDirectory?: boolean;
   located?: LocatedConfig | null;
   quotations?: number;
@@ -988,6 +989,7 @@ test('real OIDC: NovaMotion v2 company catalogs and Workspace search', async ({ 
   const expectedServices = ['master-data', 'mongo', 'preview-identity', 'procurement'];
   if (run.reference) expectedServices.push('manufacturing', 'sales');
   if (run.located) expectedServices.push('inventory');
+  if (run.isolatedSandbox) expectedServices.push('sandbox-access');
   expect(services.trim().split('\n').sort()).toEqual(expectedServices.sort());
   try {
     const { stdout } = await exec(docker, [...compose, 'ps', '-q', '--status', 'running'], options);
