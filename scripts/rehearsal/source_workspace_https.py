@@ -239,7 +239,7 @@ class SourceWorkspaceHttps:
             }, check=True, timeout=180,
         )
 
-    def rehearse(self, work, backend, ui, execution, compose, env, artifacts, serve):
+    def rehearse(self, work, backend, ui, execution, compose, env, artifacts, serve, *, stage_jwks=None):
         identity = Path(env["ERP4US_IDENTITY_DIR"])
         certificate = identity / "provider/localhost.crt"
         owners = ["documents"] if self.documents else []
@@ -267,6 +267,8 @@ class SourceWorkspaceHttps:
             if not any(key.get("alg") == "RS256" and key.get("use") == "sig" for key in jwks["keys"]):
                 raise RuntimeError("The disposable Keycloak realm returned no RS256 signing key")
             write_json(identity / "issuer-jwks.json", jwks)
+            if stage_jwks:
+                stage_jwks()
             run("up", "--no-build", "--wait", "--wait-timeout", "90", *OWNERS, "workspace-ui")
             if self.model_routing:
                 run("run", "--rm", "-T", "--no-deps", "registry", "provision-model-ledger")
@@ -367,4 +369,5 @@ class SourceWorkspaceHttps:
                 except KeyboardInterrupt:
                     pass
         finally:
-            run("down", "--volumes", "--remove-orphans")
+            if stage_jwks is None:
+                run("down", "--volumes", "--remove-orphans")
