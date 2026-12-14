@@ -1,5 +1,10 @@
 # Use the owner's physical opening seed without enabling the receiving routes.
 services:
+  sales:
+    environment:
+      # The upstream admission overlay also enables the partial Sales routes on
+      # newer pins. Keep them tied to the explicit source Workspace option.
+      ERP4US_PARTIAL_FULFILLMENT_REFERENCE: ${ERP4US_SOURCE_PARTIAL_FULFILLMENT:-0}
   inventory:
     build:
       args:
