@@ -4,16 +4,16 @@
 # fallback builds it (--build-from / --ui-from). Third-party images are pinned in
 # compose.yaml itself.
 #
-# Backend images: ghcr.io/erp4us-org/erp4us-runtime-NAME (erp4us-org/erp4us#655)
-master-data=
-registry=
-documents=
-article-delivery=
-sales=
-procurement=
-inventory=
-manufacturing=
-diagnostics=
+# Backend images: ghcr.io/erp4us-org/erp4us-runtime-NAME, one set from erp4us 8c0ecf7 (publish-runtime-images)
+master-data=ghcr.io/erp4us-org/erp4us-runtime-master-data:8c0ecf7ab967b5f9f3f88d5f905e9522f1b20a5d@sha256:2aad85cc30c1448995335900fc22dc81c9c3a874191ab6a2e25dd06581fb98d4
+registry=ghcr.io/erp4us-org/erp4us-runtime-registry:8c0ecf7ab967b5f9f3f88d5f905e9522f1b20a5d@sha256:2e3d4c51083a57c32183b27da8efcf40474808b3e7185dc4630b2fe8d46435aa
+documents=ghcr.io/erp4us-org/erp4us-runtime-documents:8c0ecf7ab967b5f9f3f88d5f905e9522f1b20a5d@sha256:9e0dd7b7829c5fe5d8165ae51fc82b856598b3957e853beb9ec21d1288277257
+article-delivery=ghcr.io/erp4us-org/erp4us-runtime-article-delivery:8c0ecf7ab967b5f9f3f88d5f905e9522f1b20a5d@sha256:fcc0faeac8966f6f9543695503d6c30ab00e3b43d07d90988cc48f107a54a4fb
+sales=ghcr.io/erp4us-org/erp4us-runtime-sales:8c0ecf7ab967b5f9f3f88d5f905e9522f1b20a5d@sha256:ac6bb97615a7090739584ca9838628cd37655f88c0260341123256998a6e9952
+procurement=ghcr.io/erp4us-org/erp4us-runtime-procurement:8c0ecf7ab967b5f9f3f88d5f905e9522f1b20a5d@sha256:3b87153bc04a0252d9baffe029c50fafb9e470ef39cf40c1be212dd5a48463b5
+inventory=ghcr.io/erp4us-org/erp4us-runtime-inventory:8c0ecf7ab967b5f9f3f88d5f905e9522f1b20a5d@sha256:ba2a67a47f0470e64629ab661ca31000b109f34a472239da8aa6b60ec41a802b
+manufacturing=ghcr.io/erp4us-org/erp4us-runtime-manufacturing:8c0ecf7ab967b5f9f3f88d5f905e9522f1b20a5d@sha256:97c0e527b3698171eb5fe70976e4a4b3f3be1f8752a1a680021194f68ac58bdc
+diagnostics=ghcr.io/erp4us-org/erp4us-runtime-diagnostics:8c0ecf7ab967b5f9f3f88d5f905e9522f1b20a5d@sha256:c5b0aee8001668c965140e83482b00116e26b8eeae6407ccabe6536dbf9cc6b0
 # Workspace UI: ghcr.io/erp4us-org/workspace-ui (erp4us-org/erp4us-ui#328)
 ui=
 # Keycloak 26.8.2 with the reviewed Guava patch, built by .github/workflows/preview-identity-image.yml.

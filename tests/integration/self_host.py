@@ -4,9 +4,9 @@
 Usage:
   self_host.py --erpctl PATH --check-config
       Generate a stack and check the Compose model (no containers).
-  self_host.py --erpctl PATH --backend DIR --ui DIR
-      On a disposable Docker host: start the core, building the Backend and UI images
-      from the checkouts (the development fallback until images.lock is filled), then
+  self_host.py --erpctl PATH [--backend DIR] --ui DIR
+      On a disposable Docker host: start the core with the Backend images pinned in
+      images.lock (or built from --backend) and the UI built from its checkout, then
         (a) sign in through the real Keycloak login form with the generated administrator
             (authorization code + PKCE, as the Workspace does) and call the owners with
             that access token through the TLS proxy,
@@ -273,13 +273,15 @@ def main():
         if args.check_config:
             check_config(erpctl, root)
             return
-        if not args.backend or not args.ui:
-            parser.error("--backend and --ui are required without --check-config")
+        if not args.ui:
+            parser.error("--ui is required without --check-config")
         base = [erpctl, "--root", root, "--platform-dir", PLATFORM]
         started = monotonic()
         try:
-            subprocess.run([*base, "up", "--build-from", args.backend.resolve(),
-                            "--ui-from", args.ui.resolve()], check=True, timeout=5400)
+            # Backend images come from images.lock unless --backend builds them from a checkout.
+            build = ["--build-from", args.backend.resolve()] if args.backend else []
+            subprocess.run([*base, "up", *build, "--ui-from", args.ui.resolve()],
+                           check=True, timeout=5400)
             print(f"erpctl up finished in {monotonic() - started:.0f} s", flush=True)
             prove(erpctl, root / "stack")
         except (KeyError, RuntimeError, ValueError, OSError, subprocess.CalledProcessError,
