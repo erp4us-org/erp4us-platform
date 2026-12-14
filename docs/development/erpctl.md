@@ -90,6 +90,14 @@ After installation, `erpctl stop`, `erpctl start`, and `erpctl restart` use the 
 
 For a host observer, `erpctl status --require-ready --output json` exits nonzero when the installation is absent, unavailable or requires recovery. Unlike `doctor`, this command does not need Docker access. It only inspects local deployment metadata and the loopback readiness endpoint, not the health of the full platform.
 
+`erpctl --root "$ROOT" --output json runtime-versions --project "$COMPOSE_PROJECT_NAME"`
+reports the registered development project's committed platform version and
+manifest hash without probing readiness. Optionally add
+`candidate --manifest FILE --signature FILE --trust-policy FILE --trust-sha256 HEX`
+to check a locally supplied candidate for display. See the
+[runtime observer contract](runtime-observer.md#recorded-and-candidate-versions)
+for the states and freshness rules.
+
 ## Back up and restore Master Data
 
 ```sh

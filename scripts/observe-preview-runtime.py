@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import selectors
 import signal
+import stat
 import subprocess
 import time
 from uuid import uuid4
@@ -52,7 +53,13 @@ RUNTIME_STATES = {"created", "running", "paused", "restarting", "removing", "exi
 MAX_SERVICES = 64
 MAX_CONTAINERS = 128
 FRESH_MS = 30_000
-REPLICA_FORMAT = FORMAT + '\t{{.Label "com.docker.compose.container-number"}}'
+V2_LOG_BYTES = 4 * 1024 * 1024
+CODE = re.compile(r"[a-z][a-z0-9_]{0,62}")
+CORRELATION = re.compile(rb"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+SEVERITIES = {"debug", "info", "warning", "error"}
+REPLICA_FORMAT = ('[{{json .ID}},{{json (.Label "com.docker.compose.project")}},'
+                  '{{json (.Label "com.docker.compose.service")}},{{json (.Label "com.docker.compose.oneoff")}},'
+                  '{{json (.Label "com.docker.compose.container-number")}}]')
 # Do not project environment, process arguments, mount paths or arbitrary labels.
 INSPECT_FORMAT = ('{{.State.Status}}\t{{.State.StartedAt}}\t{{.RestartCount}}\t'
                   '{{json .Config.Image}}\t{{.Image}}\t'
@@ -146,7 +153,7 @@ def configured_inventory(project, services, deadline):
     sources = {service: {} for service in services}
     ambiguous = set()
     for line in output.decode("utf-8").splitlines():
-        identifier, owner, service, oneoff, _, replica = line.split("\t")
+        identifier, owner, service, oneoff, replica = json.loads(line)
         if owner != project or service not in sources or oneoff.lower() == "true":
             continue
         if (oneoff.lower() != "false" or not CONTAINER_ID.fullmatch(identifier)
@@ -158,6 +165,16 @@ def configured_inventory(project, services, deadline):
         raise ObservationFailed
     return {service: None if service in ambiguous else replicas
             for service, replicas in sources.items()}
+
+
+def compose_services(project, files, env_file, profiles):
+    args = ["compose", "--project-name", project, "--env-file", env_file]
+    for file in files:
+        args.extend(("--file", file))
+    for profile in profiles:
+        args.extend(("--profile", profile))
+    output = docker([*args, "config", "--no-env-resolution", "--services"], 8192)
+    return output.decode("ascii").splitlines()
 
 
 def measure(state, value=None):
@@ -204,25 +221,26 @@ def resource_metrics(identifier, deadline):
     if sample.get("id") != identifier:
         raise ObservationFailed
     sampled_at = timestamp_ms(sample["read"].encode("ascii"))
-    previous_at = timestamp_ms(sample["preread"].encode("ascii"))
+    previous_at = timestamp_ms(sample.get("preread", "0001-01-01T00:00:00Z").encode("ascii"))
     memory = sample.get("memory_stats") or {}
     usage = count(memory.get("usage"))
     stats = memory.get("stats") or {}
     # Docker's Linux working-set convention for cgroup v1 and v2.
     cache = count(stats.get("total_inactive_file", stats.get("inactive_file")))
     working_set = usage - cache if usage is not None and cache is not None and cache <= usage else None
-    return sampled_at, previous_at, cpu_percent(sample), measured_count(working_set), measured_count(memory.get("limit"))
+    return (sampled_at, previous_at, cpu_percent(sample),
+            measured_count(working_set), measured_count(memory.get("limit")))
 
 
 def observe_instance(replica, identifier, deadline, writable_size):
     inspected_at = now_ms()
-    state, started, restarts, image, image_id, volumes = docker(
+    state, wire_start, restarts, image, image_id, volumes = docker(
         ["container", "inspect", "--format", INSPECT_FORMAT, identifier], 4096,
         deadline=deadline,
     ).decode("ascii").removesuffix("\n").split("\t")
     if not re.fullmatch(r"v{0,256}", volumes):
         raise ObservationFailed
-    started = timestamp_ms(started.encode("ascii"))
+    started = timestamp_ms(wire_start.encode("ascii"))
     started = started if 0 < started <= inspected_at else None
     state = state if state in RUNTIME_STATES else "unsupported"
     ref = json.loads(image)
@@ -233,8 +251,13 @@ def observe_instance(replica, identifier, deadline, writable_size):
     if state == "running":
         try:
             stamp, previous, cpu_sample, memory_sample, limit_sample = resource_metrics(identifier, deadline)
-            # Do not join samples from a previous run of the same container.
-            if started is not None and started <= stamp <= now_ms():
+            # A restart during stats collection can keep the same ID. Verify
+            # the running epoch before joining the counters to this instance.
+            confirmed = docker(
+                ["container", "inspect", "--format", "{{.State.Status}}\t{{.State.StartedAt}}", identifier],
+                128, deadline=deadline,
+            ).decode("ascii").removesuffix("\n")
+            if started is not None and started <= stamp <= now_ms() and confirmed == f"running\t{wire_start}":
                 sampled_at, memory, limit = stamp, memory_sample, limit_sample
                 if started <= previous < stamp:
                     cpu = cpu_sample
@@ -248,12 +271,15 @@ def observe_instance(replica, identifier, deadline, writable_size):
             size = measured_count(json.loads(raw_size))
         except (ObservationFailed, OSError, ValueError):
             size = measure("unavailable")
+    ref_without_digest = ref.partition("@")[0] if ref else ""
+    _, tag_separator, tag = ref_without_digest.rsplit("/", 1)[-1].partition(":")
     return {
         "replica": replica, "state": state, "observed_at_unix_ms": inspected_at,
         "started_at_unix_ms": started,
         "uptime_ms": (inspected_at - started) if state == "running" and started is not None else None,
         "restart_count": measured_count(int(restarts)),
-        "configured_image": ref, "image_config_digest": image_id if DIGEST.fullmatch(image_id) else None,
+        "configured_image": ref, "configured_image_tag": tag if tag_separator else None,
+        "image_config_digest": image_id if DIGEST.fullmatch(image_id) else None,
         "metrics_at_unix_ms": sampled_at, "cpu_percent": cpu, "memory_bytes": memory,
         "memory_limit_bytes": limit, "writable_layer_bytes": size,
         "volume_mount_count": len(volumes), "volume_used_bytes": measure("unsupported"),
@@ -279,7 +305,7 @@ def runtime_inventory(project, services, writable_size):
               "observed_at_unix_ms": None, "expires_at_unix_ms": None, "services": None}
     try:
         sources = configured_inventory(project, services, deadline)
-    except (ObservationFailed, OSError, ValueError):
+    except (ObservationFailed, OSError, ValueError, TypeError, AttributeError):
         return report, None
     with ThreadPoolExecutor(max_workers=8) as pool:
         samples = {service: pool.submit(observe_service, replicas, deadline, writable_size)
@@ -298,10 +324,10 @@ def diagnostic(service, line, since, until):
         return None
     stamp, _, message = line.partition(b" ")
     event = DIAGNOSTICS[service].get(message)
-    if event is None or STAMP.fullmatch(stamp) is None:
+    if event is None:
         return None
     try:
-        ms = (datetime.fromisoformat(stamp.decode("ascii")) - EPOCH) // timedelta(milliseconds=1)
+        ms = timestamp_ms(stamp)
     except ValueError:
         return None
     if not since <= ms < until:
@@ -310,13 +336,77 @@ def diagnostic(service, line, since, until):
     return {"observed_at_unix_ms": ms, "service": service, "severity": severity, "code": code}
 
 
+def unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Duplicate event catalog field")
+    return fields
+
+
+def event_catalog(path, services):
+    if path is None:
+        return {}
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), "rb") as file:
+        if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+            raise ValueError("Use a regular event catalog file")
+        raw = file.read(65537)
+    if len(raw) > 65536:
+        raise ValueError("Event catalog exceeds 64 KiB")
+    model = json.loads(raw, object_pairs_hook=unique_fields)
+    if (not isinstance(model, dict) or set(model) != {"version", "services"}
+            or type(model["version"]) is not int or model["version"] != 1
+            or not isinstance(model["services"], dict) or not model["services"].keys() <= set(services)):
+        raise ValueError("Event catalog must match the configured services")
+    for events in model["services"].values():
+        if not isinstance(events, dict) or not 1 <= len(events) <= 64:
+            raise ValueError("Select 1–64 allowed codes per service")
+        for code, policy in events.items():
+            if (not CODE.fullmatch(code) or not isinstance(policy, dict)
+                    or set(policy) != {"severity", "correlation"}
+                    or not isinstance(policy["severity"], str) or policy["severity"] not in SEVERITIES
+                    or type(policy["correlation"]) is not bool):
+                raise ValueError("Event codes require an allowed severity and an explicit correlation policy")
+    return model["services"]
+
+
+def structured_event(service, replica, line, since, until, allowed):
+    if len(line) > 160:
+        return None
+    stamp, _, message = line.partition(b" ")
+    if service in DIAGNOSTICS:
+        legacy = diagnostic(service, line, since, until)
+        if legacy:
+            return dict(legacy, replica=replica, correlation_id=None)
+    prefix, _, metadata = message.partition(b" ")
+    if prefix != b"erp4us-diagnostic-v2":
+        return None
+    code, separator, correlation = metadata.partition(b" ")
+    if not code.isascii() or not (policy := allowed.get(code.decode("ascii"))):
+        return None
+    if separator and (not policy["correlation"] or not CORRELATION.fullmatch(correlation)):
+        return None
+    try:
+        ms = timestamp_ms(stamp)
+    except ValueError:
+        return None
+    if not since <= ms < until:
+        return None
+    return {"observed_at_unix_ms": ms, "service": service, "replica": replica,
+            "severity": policy["severity"], "code": code.decode("ascii"),
+            "correlation_id": correlation.decode("ascii") if separator else None}
+
+
+def log_lines(identifier, since, until, deadline=None):
+    output = docker(["logs", "--timestamps", "--since", wire_time(max(0, since - 1)),
+                     "--until", wire_time(until), identifier],
+                    2 * 1024 * 1024, logs=True, deadline=deadline)
+    return output.removesuffix(b"\n").split(b"\n", MAX_LOG_LINES) if output else []
+
+
 def new_records(containers, since, until):
     records = []
     for service in DIAGNOSTICS.keys() & containers.keys():
-        output = docker(["logs", "--timestamps", "--since", wire_time(max(0, since - 1)),
-                         "--until", wire_time(until),
-                         containers[service]], 2 * 1024 * 1024, logs=True)
-        lines = output.removesuffix(b"\n").split(b"\n")
+        lines = log_lines(containers[service], since, until)
         if len(lines) > MAX_LOG_LINES:
             raise ObservationFailed
         records.extend(record for line in lines if (record := diagnostic(service, line, since, until)))
@@ -336,11 +426,12 @@ def encode(value):
 
 
 class Window:
-    def __init__(self):
+    def __init__(self, budget=None):
         self.generation = uuid4().hex
         self.first = 0
         self.records = deque()
         self.record_bytes = 0
+        self.budget = ARTIFACT_BYTES - 1024 if budget is None else budget
 
     def add(self, records, now):
         for record in records:
@@ -349,7 +440,7 @@ class Window:
             self.record_bytes += len(encoded) + 1
         # Reserve enough room for the fixed artifact metadata, along with separators.
         while self.records and (self.records[0][0] <= now - DAY_MS
-                                or self.record_bytes > ARTIFACT_BYTES - 1024):
+                                or self.record_bytes > self.budget):
             _, expired = self.records.popleft()
             self.record_bytes -= len(expired) + 1
             self.first += 1
@@ -361,19 +452,95 @@ class Window:
         return metadata[:-1] + b',"records":[' + records + b"]}"
 
 
+class ServiceEvents:
+    def __init__(self, budget):
+        self.budget = budget
+        self.sources = None
+        self.through = None
+        self.gap = "observer_started"
+        self.window = None
+
+    def read(self, service, replicas, until, allowed, deadline):
+        if replicas is None:
+            return self.unavailable("inventory_unavailable")
+        state = "available" if replicas else "absent"
+        changed = self.sources is not None and replicas != self.sources
+        if self.through is None or changed or not 0 < until - self.through < FRESH_MS:
+            if changed:
+                self.gap = "source_changed"
+            elif self.through is not None:
+                self.gap = "poll_gap"
+            self.window = Window(self.budget)
+            self.since = until
+            self.through = until
+            if replicas:
+                # There is no confirmed read yet in this generation.
+                state = "pending"
+        records = []
+        line_count = 0
+        if self.through < until:
+            try:
+                for replica, identifier in sorted(replicas.items()):
+                    lines = log_lines(identifier, self.through, until, deadline)
+                    line_count += len(lines)
+                    if line_count > MAX_LOG_LINES:
+                        raise ObservationFailed
+                    records.extend(record for line in lines if (record := structured_event(
+                        service, replica, line, self.through, until, allowed,
+                    )))
+            except (ObservationFailed, OSError, ValueError):
+                return self.unavailable("read_failed")
+        self.window.add(sorted(records, key=lambda record: record["observed_at_unix_ms"]), until)
+        self.through = until
+        self.sources = replicas
+        return {"state": state, "gap": self.gap,
+                "started_at_unix_ms": self.since, "through_unix_ms": until,
+                "window": json.loads(self.window.encode())}
+
+    def unavailable(self, reason):
+        self.gap = reason
+        self.window = self.through = None
+        return {"state": "unavailable", "gap": reason, "started_at_unix_ms": None,
+                "through_unix_ms": None, "window": None}
+
+
+class EventFeeds:
+    def __init__(self, services, catalog):
+        self.catalog = catalog
+        enabled = (DIAGNOSTICS.keys() | catalog.keys()) & set(services)
+        self.feeds = {service: ServiceEvents(V2_LOG_BYTES // len(enabled)) for service in enabled}
+        self.unsupported = sorted(set(services) - enabled)
+
+    def poll(self, sources, now):
+        deadline = time.monotonic() + 8
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            samples = {service: pool.submit(feed.read, service, sources.get(service), now,
+                                            self.catalog.get(service, {}), deadline)
+                       for service, feed in sorted(self.feeds.items())}
+            result = {service: sample.result() for service, sample in samples.items()}
+        result.update({service: {"state": "unsupported", "gap": None, "started_at_unix_ms": None,
+                                 "through_unix_ms": None, "window": None}
+                       for service in self.unsupported})
+        return result
+
+
 def publish(directory, project, now, services, window):
     metadata = encode({"version": 1, "project": project,
                        "observed_at_unix_ms": now, "services": services})
     payload = metadata[:-1] + b',"logs":' + (window.encode() if window else b"null") + b"}"
+    publish_artifact(directory, "observation-v1.json", "observation.next", payload)
+
+
+def publish_artifact(directory, filename, temporary_name, payload):
     if len(payload) > ARTIFACT_BYTES:
         raise ObservationFailed
-    pending = directory / "observation.next"
+    pending = directory / temporary_name
     pending.unlink(missing_ok=True)
     with pending.open("xb") as file:
         file.write(payload)
         file.flush()
         os.fchmod(file.fileno(), 0o444)
-    pending.replace(directory / "observation-v1.json")
+    pending.replace(directory / filename)
 
 
 def observe(directory, project):
@@ -404,11 +571,75 @@ def observe(directory, project):
         time.sleep(POLL_SECONDS)
 
 
+def configured_sample(args, services, feeds):
+    # Keep a log watermark at the start of the poll so the next interval can
+    # collect lines emitted while this poll was inspecting other containers.
+    now = now_ms()
+    report, sources = runtime_inventory(args.project, services, args.writable_layer_size)
+    report["logs"] = feeds.poll(sources or {}, now)
+    report["versions"] = release_versions(args)
+    return report
+
+
+def release_identity(record):
+    version = record["platform_version"]
+    digest = record["manifest_sha256"]
+    if (not re.fullmatch(r"[a-zA-Z0-9.-]{1,128}", version)
+            or not CONTAINER_ID.fullmatch(digest)):
+        raise ValueError("Invalid release identity")
+    return {"platform_version": version, "manifest_sha256": digest}
+
+
+def release_versions(args):
+    if args.erpctl_root is None:
+        return {"state": "not_configured"}
+    command = [args.erpctl, "--root", args.erpctl_root, "--output", "json",
+               "runtime-versions", "--project", args.project]
+    if args.candidate:
+        manifest, signature, policy, trust_pin = args.candidate
+        command.extend(["candidate", "--manifest", manifest, "--signature", signature,
+                        "--trust-policy", policy, "--trust-sha256", trust_pin])
+    try:
+        report = json.loads(bounded_command(command, 4096))
+        if report["project"] != args.project:
+            raise ObservationFailed
+        installed = release_identity(report["installed"])
+        candidate = report["candidate"]
+        if candidate["state"] == "verified" and candidate["relation"] in {
+            "older", "newer", "same", "version_conflict",
+        }:
+            candidate = dict(release_identity(candidate), state="verified", relation=candidate["relation"])
+        elif candidate["state"] in {"not_configured", "unavailable"}:
+            candidate = {"state": candidate["state"]}
+        else:
+            raise ObservationFailed
+    except (ObservationFailed, OSError, ValueError, TypeError, KeyError):
+        return {"state": "unavailable"}
+    return {"state": "available", "observed_at_unix_ms": now_ms(), "installed": installed,
+            "candidate": candidate}
+
+
+def observe_configured(args, services, feeds):
+    while True:
+        report = configured_sample(args, services, feeds)
+        publish_artifact(args.directory, "observation-v2.json", "observation-v2.next", encode(report))
+        time.sleep(POLL_SECONDS)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", required=True)
     parser.add_argument("--service", action="append", default=[],
                         help="include an operator-configured service in v2 (repeatable)")
+    parser.add_argument("--compose-file", action="append", default=[],
+                        help="read enabled v2 service names from these operator-reviewed files (repeatable)")
+    parser.add_argument("--compose-env-file", default="/dev/null")
+    parser.add_argument("--compose-profile", action="append", default=[])
+    parser.add_argument("--event-catalog", type=Path, help="reviewed v2 event code policy")
+    parser.add_argument("--erpctl", default="erpctl", help="trusted local erpctl binary")
+    parser.add_argument("--erpctl-root", type=Path, help="registered development deployment for version metadata")
+    parser.add_argument("--candidate", nargs=4, metavar=("MANIFEST", "SIGNATURE", "POLICY", "TRUST_SHA256"),
+                        help="read-only candidate verification for --erpctl-root")
     parser.add_argument("--writable-layer-size", action="store_true",
                         help="opt in to Docker writable-layer size queries for v2")
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -417,20 +648,30 @@ def main():
     args = parser.parse_args()
     if not PROJECT.fullmatch(args.project) or args.project in {"erp4us", "erp4us-preview"}:
         parser.error("Select a named disposable Compose project")
-    if (len(args.service) > MAX_SERVICES or len(set(args.service)) != len(args.service)
-            or any(not SERVICE.fullmatch(service) for service in args.service)):
-        parser.error("Select up to 64 distinct configured service names")
-    if args.writable_layer_size and not args.service:
-        parser.error("--writable-layer-size requires configured services")
-    if args.service and not args.snapshot:
-        parser.error("Configured service inventory currently requires --snapshot")
+    if args.compose_file and args.service:
+        parser.error("Use --compose-file or --service, not both")
+    if not args.compose_file and (args.compose_profile or args.compose_env_file != "/dev/null"):
+        parser.error("Compose options require --compose-file")
+    try:
+        services = args.service
+        if args.compose_file:
+            services = compose_services(args.project, args.compose_file, args.compose_env_file, args.compose_profile)
+        if (len(services) > MAX_SERVICES or len(set(services)) != len(services)
+                or any(not SERVICE.fullmatch(service) for service in services)
+                or (args.compose_file and not services)):
+            raise ValueError("Select 1–64 distinct configured service names")
+        if (args.writable_layer_size or args.event_catalog or args.erpctl_root) and not services:
+            raise ValueError("v2 options require --compose-file or --service")
+        if args.candidate and not args.erpctl_root:
+            raise ValueError("--candidate requires --erpctl-root")
+        feeds = EventFeeds(services, event_catalog(args.event_catalog, services))
+    except (ObservationFailed, OSError, ValueError):
+        parser.exit(1, "Observer cannot load a bounded Compose service list or event catalog\n")
+    services = sorted(services)
     if args.snapshot:
-        if args.service:
-            report, _ = runtime_inventory(args.project, sorted(args.service), args.writable_layer_size)
-            print(encode(report).decode("ascii"))
-            return
         try:
-            print(encode(snapshot(args.project)).decode("ascii"))
+            report = configured_sample(args, services, feeds) if services else snapshot(args.project)
+            print(encode(report).decode("ascii"))
         except (ObservationFailed, OSError, ValueError):
             parser.exit(1, "Observer cannot collect a bounded snapshot\n")
         return
@@ -447,11 +688,16 @@ def main():
             # Treat an orderly process stop like Ctrl-C. An abrupt stop instead
             # leaves the last atomic report for Diagnostics to expire.
             signal.signal(signal.SIGTERM, stop)
+            filename = "observation-v2.json" if services else "observation-v1.json"
+            temporary_name = "observation-v2.next" if services else "observation.next"
             try:
-                observe(directory, args.project)
+                if services:
+                    observe_configured(args, services, feeds)
+                else:
+                    observe(directory, args.project)
             finally:
-                (directory / "observation.next").unlink(missing_ok=True)
-                (directory / "observation-v1.json").unlink(missing_ok=True)
+                (directory / temporary_name).unlink(missing_ok=True)
+                (directory / filename).unlink(missing_ok=True)
     except KeyboardInterrupt:
         return
     except (OSError, ObservationFailed):

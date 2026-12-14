@@ -57,17 +57,20 @@ def compose(command, *args, **kwargs):
 
 
 @contextmanager
-def observer(directory, project, *, failed=False):
+def observer(directory, project, *, failed=False, services=()):
     env = {**os.environ, "PATH": ""} if failed else None
-    child = subprocess.Popen([sys.executable, str(Path(__file__).resolve().parents[2] / "scripts/observe-preview-runtime.py"),
-                              "--directory", str(directory), "--project", project], env=env)
+    args = [sys.executable, str(Path(__file__).resolve().parents[2] / "scripts/observe-preview-runtime.py"),
+            "--directory", str(directory), "--project", project]
+    for service in services:
+        args.extend(("--service", service))
+    child = subprocess.Popen(args, env=env)
     try:
         yield child
     finally:
         if child.poll() is None:
             child.terminate()
             child.send_signal(signal.SIGCONT)
-        child.wait(timeout=10)
+        child.wait(timeout=25 if services else 10)
 
 
 def runtime_state(credential, expected, *, since=0):
@@ -97,9 +100,36 @@ def assert_access(runtime, logs):
         assert request(f"{LOGS}?{query}", logs)[0] == 400
 
 
+def assert_v2_mount(directory, project, overlay, env):
+    target = "/run/erp4us/runtime-observation"
+    container = compose(overlay, "ps", "-q", "diagnostics", env=env,
+                        stdout=subprocess.PIPE, text=True).stdout.strip()
+    mounts = subprocess.check_output(
+        ["docker", "container", "inspect", "--format",
+         "{{range .Mounts}}{{.Destination}} {{.RW}}{{println}}{{end}}", container],
+        text=True, timeout=10,
+    ).splitlines()
+    assert f"{target} false" in mounts and "/var/run/docker.sock" not in "\n".join(mounts)
+    with observer(directory, project, services=("manufacturing", "nats")):
+        deadline = monotonic() + 25
+        while not (directory / "observation-v2.json").is_file() and monotonic() < deadline:
+            sleep(0.1)
+        copy = directory.with_name("from-diagnostics.json")
+        compose(overlay, "cp", f"diagnostics:{target}/observation-v2.json", str(copy), env=env)
+        payload = copy.read_bytes()
+        assert len(payload) <= 5 * 1024 * 1024 and all(canary not in payload for canary in CANARIES)
+        report = json.loads(payload)
+        assert report["version"] == 2 and report["project"] == project
+        assert report["state"] == "fresh" and set(report["services"]) == {"manufacturing", "nats"}
+        assert report["services"]["manufacturing"]["instances"][0]["state"] == "running"
+
+
 def run(directory, project):
-    env = {**os.environ, "ERP4US_DIAGNOSTICS_ARTIFACT_DIR": str(directory)}
-    overlay = [*COMPOSE, "-f", "compose.diagnostics-observer.yaml",
+    v2 = directory.with_name("runtime-v2")
+    v2.mkdir(mode=0o755)
+    env = {**os.environ, "ERP4US_DIAGNOSTICS_ARTIFACT_DIR": str(directory),
+           "ERP4US_RUNTIME_OBSERVATION_DIR": str(v2)}
+    overlay = [*COMPOSE, "-f", "compose.diagnostics-observer.yaml", "-f", "compose.runtime-observer.yaml",
                "-f", str(Path(__file__).with_name("compose.diagnostics-proof.yaml"))]
     runtime = token(subject="synthetic-runtime")
     logs = token(subject="synthetic-logs")
@@ -111,6 +141,7 @@ def run(directory, project):
         wait(RUNTIME, runtime, lambda report: report["state"] == "unavailable")
         wait_health(monitor, {"manufacturing": "ready", "jetstream": "ready"})
         assert request(LOGS, logs) == (200, {"state": "unavailable", "page": None})
+        assert_v2_mount(v2, project, overlay, env)
         raw = compose(overlay, "logs", "--no-color", "manufacturing", env=env,
                       stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
         assert all(canary in raw for canary in CANARIES), "Fixture canary was not emitted"
