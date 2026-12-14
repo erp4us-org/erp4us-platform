@@ -1,12 +1,14 @@
+# Use exact archive import times so Snapshot cannot resolve to a different
+# import as its index fills in. Keep these paths in sync with debian-snapshot.sha256.
 Types: deb
-URIs: http://snapshot.debian.org/archive/debian/20261205T120000Z/
+URIs: http://snapshot.debian.org/archive/debian/20261204T203640Z/
 Suites: trixie trixie-updates
 Components: main
 Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
 Check-Valid-Until: no
 
 Types: deb
-URIs: http://snapshot.debian.org/archive/debian-security/20261205T120000Z/
+URIs: http://snapshot.debian.org/archive/debian-security/20261213T221547Z/
 Suites: trixie-security
 Components: main
 Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
