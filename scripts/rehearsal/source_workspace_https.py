@@ -25,10 +25,8 @@ import workspace_shortage
 
 
 OWNERS = ("master-data", "manufacturing", "procurement", "sales", "inventory")
-PARTIAL_BACKEND = "23f001dcd93d58f73486540f0842e2a88fd8648f"
 PARTIAL_UI = "c3c9b4a754ef67aee4f32b7b3a49f4ce2d3928e6"
 KANBAN_UI = "dc079c44b64431b0a62d62c1ac529181e3017d5e"
-JOINED_BACKEND = "52ddcc108ca29ddd1142d1aa7464d870d36015e0"
 JOINED_UI = "22dd1d3c0ccfff792e8fcb43c007813f4189043a"
 KANBAN_WAREHOUSE = str(uuid5(UUID(LEGACY_ORGANIZATION), "novamotion-managed-kanban-v1"))
 PARTIAL_WAREHOUSES = ("PF-SHIPPING", "PF-SOURCE", "PF-SECOND")
@@ -97,17 +95,15 @@ class SourceWorkspaceHttps:
             (documents, source_documents), (model_routing, source_model_routing),
         ) if enabled)
         pins = source_documents if documents else source_model_routing
-        self.backend_revision = source_documents.JOINED_BACKEND if documents and model_routing else pins.BACKEND
+        self.backend_revision = pins.BACKEND
         self.ui_revision = pins.UI
         self.combined_sales_directory = partial_fulfillment or shortage_inbox or managed_kanban
         if self.combined_sales_directory:
-            self.backend_revision = PARTIAL_BACKEND
             self.ui_revision = PARTIAL_UI
         if managed_kanban:
             self.ui_revision = KANBAN_UI
         self.full_joined = partial_fulfillment and shortage_inbox and managed_kanban
         if self.full_joined:
-            self.backend_revision = JOINED_BACKEND
             self.ui_revision = JOINED_UI
         self.store_overlays = tuple(module.STORE_OVERLAY for module in self.capabilities)
         if shortage_inbox:
@@ -136,7 +132,7 @@ class SourceWorkspaceHttps:
             [grant] = [grant for grant in policy["principals"][users[role]]["grants"]
                        if (grant["tenant_id"], grant["organization_id"]) == (tenant, LEGACY_ORGANIZATION)]
             for module in self.capabilities:
-                grant["permissions"].extend(module.GRANTS[role])
+                grant["permissions"] = list(dict.fromkeys([*grant["permissions"], *module.GRANTS[role]]))
             if self.partial_fulfillment:
                 # Only the operator can post an internal transfer. The
                 # auditor's grants are restricted to reads in this scope.
@@ -186,7 +182,7 @@ class SourceWorkspaceHttps:
         }
         if self.documents:
             env.update(source_documents.prepare(
-                work, backend, ui, scope, backend_revision=self.backend_revision, ui_revision=self.ui_revision,
+                work, backend, ui, scope, ui_revision=self.ui_revision,
             ))
         if self.model_routing:
             env.update(source_model_routing.prepare(
@@ -241,7 +237,7 @@ class SourceWorkspaceHttps:
     def prepare_browser(self, ui):
         for module in self.capabilities:
             module.prepare_browser(ui)
-        if self.partial_fulfillment or self.managed_kanban:
+        if self.documents or self.partial_fulfillment or self.managed_kanban:
             shutil.copyfile(HERE / "joined-owner.ts", ui / "tests/platform-joined-owner.ts")
         if self.partial_fulfillment:
             shutil.copyfile(HERE / "source-partial-fulfillment.ts", ui / "tests/platform-source-partial-fulfillment.spec.ts")
@@ -366,14 +362,18 @@ class SourceWorkspaceHttps:
                 self.rehearse_kanban(*browser_args, "seed" if serve else "refill")
             if self.documents:
                 source_documents.browser(*browser_args, "@publish")
+                source_documents.browser(*browser_args, "@mail-apply")
             if self.model_routing:
                 if self.full_joined:
                     source_model_routing.browser(*browser_args, "@handoff")
                 source_model_routing.browser(*browser_args, "@edit")
 
             if self.documents:
-                run("restart", "mongo", "document-objects", "documents")
+                run("restart", "mongo", "document-objects")
+                run("up", "--no-build", "--wait", "--wait-timeout", "90", "mongo")
+                run("restart", "documents", "procurement")
                 source_documents.wait_ready(compose, env, backend)
+                wait_https(identity, WORKSPACE_ORIGIN + "/v1/procurement/purchase-orders", status=401)
             if self.model_routing:
                 replay = (partial(self.shortage.restart_and_replay, compose, env, run, message)
                           if shortage_browser else None)
@@ -391,6 +391,7 @@ class SourceWorkspaceHttps:
                 source_model_routing.browser(*browser_args, "@restart")
             if self.documents:
                 source_documents.browser(*browser_args, "@readback")
+                source_documents.browser(*browser_args, "@mail-readback")
             if self.managed_kanban and not serve:
                 run("restart", "inventory")
                 wait_https(identity, WORKSPACE_ORIGIN + "/v1/inventory/kanban/requests", status=401)
