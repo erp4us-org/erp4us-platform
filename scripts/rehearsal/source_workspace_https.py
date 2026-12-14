@@ -30,6 +30,30 @@ PARTIAL_WAREHOUSES = ("PF-SHIPPING", "PF-SOURCE", "PF-SECOND")
 PARTIAL_READ = ("sales.order.read", "inventory.reservation.read", "inventory.warehouse-stock.journal.read")
 
 
+def compose_model(compose, env, cwd):
+    return json.loads(subprocess.check_output(
+        [*compose, "config", "--format", "json"], cwd=cwd, env=env, timeout=30,
+    ))
+
+
+def report_runner_requirements(phase, model):
+    """Report the requirements that matter on named-test-volume-only runners."""
+    print(f"Joined source Workspace Compose requirements ({phase}):")
+    security_options = []
+    for name, service in sorted(model["services"].items()):
+        targets = sorted(
+            (mount["target"], "ro" if mount.get("read_only") else "rw")
+            for mount in service.get("volumes", []) if mount["type"] == "bind"
+        )
+        if targets:
+            mounts = ", ".join(f"{target} ({mode})" for target, mode in targets)
+            print(f"  Host bind mounts for {name}: {mounts}")
+        if service.get("security_opt"):
+            security_options.append(name)
+    if security_options:
+        print(f"  Container security options required by: {', '.join(security_options)}")
+
+
 def partial_warehouses():
     return {code: str(uuid5(UUID(LEGACY_ORGANIZATION), f"novamotion-partial-v1:{code}"))
             for code in PARTIAL_WAREHOUSES}
@@ -136,9 +160,7 @@ class SourceWorkspaceHttps:
         return [*compose, *(arg for overlay in overlays for arg in ("-f", str(overlay)))]
 
     def check_networks(self, compose, env, cwd):
-        model = json.loads(subprocess.check_output(
-            [*compose, "config", "--format", "json"], cwd=cwd, env=env, timeout=30,
-        ))
+        model = compose_model(compose, env, cwd)
         services = model["services"]
         ports = sorted((name, port.get("host_ip"), str(port["published"]))
                        for name, service in services.items() for port in service.get("ports", []))
@@ -164,6 +186,7 @@ class SourceWorkspaceHttps:
                    for name in ("mongo", "shortage-nats", "inventory-shortage-relay"))
         ):
             raise RuntimeError("The shortage fixture, broker and relay must keep their private store boundaries")
+        return model
 
     def prepare_browser(self, ui):
         for module in self.capabilities:
