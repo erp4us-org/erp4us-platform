@@ -214,7 +214,8 @@ def rehearse(work, check_config, serve, artifacts, qualified_identity):
                "-f", str(backend / "compose.preview-identity.yaml"),
                "-f", str(ui / "runtime/compose.yaml"), "-f", str(ui / "runtime/compose.oidc.yaml"),
                "-f", str(HERE / "compose.workspace-model-store.yaml"),
-               "-f", str(HERE / "compose.workspace-assistant.yaml")]
+               "-f", str(HERE / "compose.workspace-assistant.yaml"),
+               "-f", str(HERE / "compose.workspace-assistant-seed.yaml")]
     check_networks(compose, env)
     if check_config:
         return

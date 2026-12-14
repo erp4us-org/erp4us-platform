@@ -1120,35 +1120,45 @@ stack and omit `--managed-kanban`.
 [UI #279]: https://github.com/erp4us-org/erp4us-ui/pull/279
 [#225]: https://github.com/erp4us-org/erp4us-platform/issues/225
 
-###### Preflight on a restricted runner (#235)
+###### Joined rehearsal in the isolated Sortie sandbox (#239)
 
-Use the same joined launcher to validate the pinned Compose models before
-installing the browser or building images:
+On the assigned checkout's per-agent Docker daemon, use the preset disposable
+`COMPOSE_PROJECT_NAME` and a runner with Chromium's system libraries already
+installed. The sandbox mode installs the pinned Playwright browser without
+attempting a system package install. Run from the Platform checkout:
 
 ```sh
-python3 -B scripts/rehearsal/material_allocation.py --check-config \
-  --source-workspace "$TMPDIR/novamotion-joined-inbox-config" --company-history quick \
-  --article-documents --model-routing --partial-fulfillment --shortage-inbox
+python3 -B scripts/rehearsal/material_allocation.py --qualified-identity --isolated-sandbox \
+  --source-workspace "$PWD/.sortie/novamotion-joined" --company-history quick \
+  --article-documents --model-routing --partial-fulfillment --shortage-inbox --managed-kanban
 ```
 
-The report lists each rendered model's host bind mounts by service, container
-target and access mode, and the services that require container security
-options. This covers the synthetic seed, Keycloak catalog/history and joined
-HTTPS models without printing host paths, environment values or fixture
-contents. It checks the Compose models without contacting the Docker daemon
-or pulling the qualified identity image.
+The sandbox mode stages each fixture file or directory into a subpath of a
+disposable named volume. It preserves read-only mounts and the service users'
+access to public fixtures even when the checkout uses a private umask. Registry
+uses a writable subpath for its durable ledger. The launcher copies the JWKS
+after Keycloak supplies it and allows a bounded startup window for cold Preview.
+All Compose networks are internal, with no Docker-published ports. The launcher
+forwards the original runner-loopback endpoints over the assigned daemon's exec
+stream to Compose DNS names and container ports. The browser continues to use the
+same certificate, OIDC issuer, callback and scope checks. Compose removes the
+containers and volumes on exit. Omit `--isolated-sandbox` to use the ordinary
+loopback-published, bind-mounting development model.
 
-The assigned daemon in #233 [rejected host bind mounts][order-runner-proof].
-The #235 daemon created a named test volume but rejected container creation with
-`Docker operation disabled in this agent sandbox: host config: securityopt`
-when the probe used `no-new-privileges`. Named volumes or staging the inputs
-into images would still leave this runtime requirement. On a supported
-disposable daemon, use the `--qualified-identity` launch command in the
-preceding section and omit `--serve` for the full proof. A maintainer can
-also run the existing manual **Pinned runtime rehearsal** with the five
-inputs in that section on the reviewed SHA. The dispatch in #233 returned
-HTTP 403. Passing preflight does not qualify order lookup, Documents, mock
-routing, shortage or restart/readback.
+Replace `--qualified-identity` with `--check-config` to render the synthetic
+seed, Keycloak catalog/history and joined HTTPS models without contacting the
+daemon. The report lists any host mounts by container destination and access
+mode, plus the services that retain their security options. Run it with and
+without `--isolated-sandbox` to compare models.
+
+The #235 runner could not apply `no-new-privileges`; the #239 sandbox supports
+it, while [host bind mounts remain unavailable][order-runner-proof]. Manual
+run [49218840076](https://github.com/erp4us-org/erp4us-platform/actions/runs/49218840076)
+failed earlier, at Compose validation: the assistant overlay imported
+Manufacturing's catalog seed a second time and duplicated its security option.
+The standalone assistant still loads that seed; the joined model already has
+it. A maintainer can use the existing optional **Pinned runtime rehearsal** on
+the reviewed ref. Standard PR CI does not run the joined flags or sandbox mode.
 
 [order-runner-proof]: https://github.com/erp4us-org/erp4us-platform/pull/234
 [shortage-original]: https://github.com/erp4us-org/erp4us-platform/tree/87bc71d7865eab7b00b86eaeb6fb8b784df387c7

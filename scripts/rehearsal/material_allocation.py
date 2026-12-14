@@ -2,6 +2,7 @@
 """Rehearse delivery-date review and material allocation in a disposable execution realm."""
 
 import argparse
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -21,6 +22,7 @@ import novamotion_v2
 import quote_model
 from qualified_identity import write_qualified_identity_override
 from source_checkout import checkout
+from source_workspace_sandbox import IDENTITY_START_TIMEOUT, SandboxWorkspace, forward_loopback
 
 
 HERE = Path(__file__).resolve().parent
@@ -464,10 +466,15 @@ def report_preview_readiness(backend, compose, env):
     print(f"Preview identity TLS discovery: {outcome}", flush=True)
 
 
-def start_quote_identity(backend, execution, compose, preview):
+def start_quote_identity(backend, execution, compose, preview, *, isolated_sandbox=False):
     try:
         execution.run([*compose, "up", "--no-build", "--renew-anon-volumes",
                        "-d", "preview-identity"], preview, timeout=180)
+        if isolated_sandbox:
+            from article_pim import wait_https
+
+            wait_https(Path(preview["ERP4US_IDENTITY_DIR"]), PREVIEW_ISSUER + "/protocol/openid-connect/certs",
+                       timeout=IDENTITY_START_TIMEOUT)
         execution.run(["python3", "scripts/preview-identity.py", "configure"], preview, timeout=120)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
         report_preview_readiness(backend, compose, preview)
@@ -598,20 +605,20 @@ def clean_project(backend, execution, compose, env):
             execution.run(["docker", "image", "rm", *images], env, timeout=60)
 
 
-def install_browser(ui, env):
-    for args, timeout in (
-        (("ci",), 300),
-        (("run", "typecheck:tests"), 90),
+def install_browser(ui, env, *, install_system_deps=True):
+    commands = [(("ci",), 300), (("run", "typecheck:tests"), 90)]
+    if install_system_deps:
         # Give slow APT mirrors a separate budget from the browser download.
-        (("exec", "--", "playwright", "install-deps", "chromium"), 600),
-        (("exec", "--", "playwright", "install", "chromium"), 300),
-    ):
+        commands.append((("exec", "--", "playwright", "install-deps", "chromium"), 600))
+    commands.append((("exec", "--", "playwright", "install", "chromium"), 300))
+    for args, timeout in commands:
         subprocess.run(["npm", *args], cwd=ui, env=env, check=True, timeout=timeout)
 
 
 def rehearse_company_catalogs(work, backend, check_config, use_qualified_identity, counts,
                               company_reference, development, company_history=None,
-                              workspace_artifacts=None, serve=False, quotations=0, source_extension=None):
+                              workspace_artifacts=None, serve=False, quotations=0, source_extension=None,
+                              isolated_sandbox=False):
     total, customers, suppliers = counts
     history_profiles = (novamotion_v2.SOURCE_HISTORY_PROFILES if workspace_artifacts
                         else novamotion_v2.HISTORY_PROFILES)
@@ -683,12 +690,36 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
     if source_extension:
         extension_compose = source_extension.https_model(compose, ui)
         https_model = source_extension.check_networks(extension_compose, https_env, cwd=backend)
+    if use_qualified_identity and isolated_sandbox:
+        write_qualified_identity_override(work, env, override)
+        compose += ["-f", str(override)]
+        extension_compose += ["-f", str(override)]
+    sandbox = None
+    seed_compose = compose
+    if isolated_sandbox:
+        from source_workspace_https import compose_model, report_runner_requirements
+
+        sandbox = SandboxWorkspace(work, env)
+        seed_compose, seed_ports, seed_fixtures = sandbox.render(
+            compose, "seed", compose_model(compose, seed_env, backend, include_profiles=True), seed_env,
+        )
+        compose, _, preview_fixtures = sandbox.render(
+            compose, "catalog", compose_model(compose, env, backend, include_profiles=True), env,
+        )
+        https_model = compose_model(extension_compose, https_env, backend, include_profiles=True)
+        extension_compose, https_ports, https_fixtures = sandbox.render(
+            extension_compose, "https", https_model, https_env,
+        )
     if check_config:
         if source_extension and source_extension.documents and source_extension.model_routing:
             from source_workspace_https import compose_model, report_runner_requirements
 
-            report_runner_requirements("synthetic seed", compose_model(compose, seed_env, backend))
-            report_runner_requirements("Keycloak catalog/history", compose_model(compose, env, backend))
+            report_runner_requirements(
+                "synthetic seed", compose_model(seed_compose, seed_env, backend, include_profiles=isolated_sandbox),
+            )
+            report_runner_requirements(
+                "Keycloak catalog/history", compose_model(compose, env, backend, include_profiles=isolated_sandbox),
+            )
             report_runner_requirements("joined HTTPS", https_model)
             print("Compose models validated; Docker daemon capabilities and live rehearsal not tested.")
         else:
@@ -727,24 +758,31 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
         with (ui / "proxy.cjs").open("a", encoding="utf-8") as output:
             output.write("\nmodule.exports = { ...require('./platform-quote-model-proxy.cjs'), ...module.exports };\n")
 
-    install_browser(ui, env)
-    if use_qualified_identity:
+    install_browser(ui, env, install_system_deps=not isolated_sandbox)
+    if use_qualified_identity and not isolated_sandbox:
         write_qualified_identity_override(work, env, override)
         compose += ["-f", str(override)]
+        seed_compose = compose
         if extension_compose is not None:
             extension_compose += ["-f", str(override)]
     https_compose = [*compose, *https_overlay]
+    transports = ExitStack()
+    sandbox_https_started = False
+    preview_jwks = Path(env["ERP4US_IDENTITY_DIR"]) / "issuer-jwks.json"
     try:
         if not use_qualified_identity:
             execution.run([*compose, "build", "preview-identity"], env, timeout=900)
         execution.run(["python3", "tests/integration/identity_fixture.py"], seed_env, timeout=30)
+        if sandbox:
+            sandbox.stage(seed_fixtures, seed_env, pending=(preview_jwks,))
+            transports.enter_context(forward_loopback(seed_compose, seed_ports, seed_env))
         # Use the owners' synthetic writers before switching to real OIDC.
         catalog_services = ["master-data", "procurement"]
         if workspace_artifacts is not None:
             catalog_services.append("manufacturing")
-        execution.run([*compose, "up", "--build", "--wait", "--wait-timeout", "90",
+        execution.run([*seed_compose, "up", "--build", "--wait", "--wait-timeout", "90",
                        *catalog_services], seed_env, timeout=1500 if workspace_artifacts else 1200)
-        seed = novamotion_v2.seed_command(compose, total, customers, suppliers)
+        seed = novamotion_v2.seed_command(seed_compose, total, customers, suppliers)
         started = monotonic()
         execution.run(seed, seed_env, timeout=420)
         print(f"NovaMotion v2 initial catalog seed ({total} Articles, {customers} "
@@ -757,7 +795,13 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
             novamotion_v2.seed_bom_explorer(backend, seed_env)
         # Replace the write-capable synthetic issuer, retaining the same Mongo
         # volume. Reference commands, when requested, use only real Keycloak.
-        start_quote_identity(backend, execution, compose, env)
+        if sandbox:
+            sandbox.stage(preview_fixtures, env, pending=(preview_jwks,))
+        start_quote_identity(backend, execution, compose, env, isolated_sandbox=isolated_sandbox)
+        if sandbox:
+            sandbox.stage(preview_fixtures, env)
+            # Browser seed replays must use the active issuer's resolved model.
+            seed = novamotion_v2.seed_command(compose, total, customers, suppliers)
         execution.run([*compose, "up", "--no-build", "--wait", "--wait-timeout", "90",
                        *catalog_services], env, timeout=180)
         if reference:
@@ -830,9 +874,18 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
             if source_extension:
                 # Replace the loopback-HTTP/owner-port network and issuer while
                 # retaining the stores used by the quick catalog and history.
+                transports.close()
                 execution.run([*compose, "down", "--remove-orphans"], env, timeout=180)
+                stage_late_fixtures = None
+                if sandbox:
+                    sandbox_https_started = True
+                    sandbox.stage(https_fixtures, https_env,
+                                  pending=(https_identity / "issuer-jwks.json", work / "s3-key"))
+                    transports.enter_context(forward_loopback(extension_compose, https_ports, https_env))
+                    stage_late_fixtures = lambda: sandbox.stage(https_fixtures, https_env)
                 source_extension.rehearse(work, backend, ui, execution, extension_compose,
-                                          https_env, workspace_artifacts, serve)
+                                          https_env, workspace_artifacts, serve,
+                                          stage_late_fixtures=stage_late_fixtures)
             elif serve:
                 print("Workspace: http://127.0.0.1:4200/local-access (Ctrl-C to tear down). "
                       f"Disposable Preview login file: {env['ERP4US_IDENTITY_DIR']}/credentials.json",
@@ -844,7 +897,11 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
                     pass
     finally:
         try:
-            if workspace_artifacts is None:
+            transports.close()
+            if sandbox_https_started:
+                execution.run([*extension_compose, "down", "--volumes", "--remove-orphans"],
+                              https_env, timeout=180)
+            elif workspace_artifacts is None:
                 execution.run([*https_compose, "down", "--volumes", "--remove-orphans"],
                               https_env, timeout=180)
         finally:
@@ -1045,6 +1102,8 @@ def main():
                         help="include verified company names and the shortage inbox in the quick joined HTTPS Workspace")
     parser.add_argument("--managed-kanban", action="store_true",
                         help="include managed Kanban replenishment in the quick joined HTTPS Workspace")
+    parser.add_argument("--isolated-sandbox", action="store_true",
+                        help="stage joined fixtures in volumes and forward loopback without Docker port publication")
     parser.add_argument("--serve", action="store_true",
                         help="keep the source Workspace running on loopback after readback")
     parser.add_argument("--quotation-history", choices=("quick", "rich"),
@@ -1062,6 +1121,8 @@ def main():
         parser.error("--shortage-inbox requires both --article-documents and --model-routing")
     if args.managed_kanban and not (args.article_documents and args.model_routing):
         parser.error("--managed-kanban requires both --article-documents and --model-routing")
+    if args.isolated_sandbox and not (args.article_documents and args.model_routing):
+        parser.error("--isolated-sandbox requires both --article-documents and --model-routing")
     if args.model_routing or args.article_documents:
         if args.source_workspace is None or "rich" in (
             args.company_history, args.quotation_history, args.company_profile,
@@ -1135,7 +1196,7 @@ def main():
             rehearse_company_catalogs(work, backend, args.check_config, args.qualified_identity,
                                        counts, args.company_reference, args.company_profile,
                                        args.company_history, workspace_artifacts, args.serve, quotations,
-                                        source_extension)
+                                        source_extension, isolated_sandbox=args.isolated_sandbox)
             return
         backend_pin, ui_pin = BACKEND, UI
         if args.article_search:

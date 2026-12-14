@@ -103,12 +103,12 @@ def garage_setup(compose, env, key_id, key, region, *,
     cli("bucket", "allow", "--read", "--write", bucket, "--key", key_name)
 
 
-def wait_https(identity, url, status=200):
+def wait_https(identity, url, status=200, *, timeout=90):
     endpoint = urlsplit(url)
     command = ["curl", "--silent", "--noproxy", "*", "--cacert", str(identity / "provider/localhost.crt"),
                "--resolve", f"{endpoint.hostname}:{endpoint.port}:127.0.0.1",
                "--max-time", "3", "--write-out", "\n%{http_code}", url]
-    deadline = monotonic() + 90
+    deadline = monotonic() + timeout
     while True:
         probe = subprocess.run(command, capture_output=True, timeout=5)
         body, _, code = probe.stdout.rpartition(b"\n")

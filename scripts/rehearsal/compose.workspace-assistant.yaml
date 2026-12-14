@@ -6,10 +6,6 @@ services:
     build:
       labels:
         org.opencontainers.image.revision: ${ASSISTANT_BACKEND_REVISION:?}
-  master-data-catalog-seed:
-    extends:
-      file: ${ASSISTANT_BACKEND_SOURCE:?}/compose.manufacturing.yaml
-      service: master-data-catalog-seed
   preview-identity:
     image: ${COMPOSE_PROJECT_NAME:?}-identity
     platform: linux/amd64
