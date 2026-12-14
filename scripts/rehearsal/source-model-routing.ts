@@ -93,7 +93,7 @@ async function openModels(page: Page) {
     expect(await response.request().headerValue('x-erp4us-organization')).toBe(scope().organization);
   }
   const budget = main.locator('erp-section').filter({
-    has: main.getByRole('heading', { name: 'Shared monthly budget', exact: true }),
+    has: page.getByRole('heading', { name: 'Shared monthly budget', exact: true }),
   });
   await expect(budget.getByText('€20.000000', { exact: true })).toHaveCount(3);
   await expect(budget.getByText('€0.000000', { exact: true })).toHaveCount(2);

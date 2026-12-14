@@ -1197,8 +1197,15 @@ or time; `quick` limits fixture size, not Rust or Angular build size. Leave
 `--bounded-build` out on an adequately provisioned host if faster parallel
 compilation within a service is preferred.
 
-To update, stop the old session with Ctrl-C, switch to the next reviewed
-Platform commit, and rerun the same command against the same disposable daemon.
+To update in a local developer checkout, stop the old session with Ctrl-C,
+then select the next reviewed Platform SHA:
+
+```sh
+git fetch origin
+git switch --detach REVIEWED_PLATFORM_SHA
+```
+
+Rerun the same launch command against the same disposable daemon.
 Each run recreates the fixture stores and picks up the new checkout's exact
 pins; screenshots and receipts are kept under the supplied output directory.
 Use a new output directory to keep the previous evidence. This updates a local
@@ -1225,7 +1232,7 @@ login file printed by the launcher.
    directory to find the separate partial-delivery order by number. Its first
    10 EA line has 6 EA held and 4 EA backordered in `--serve` mode.
 3. Use a fresh browser session as `auditor`; the header should show **Demo
-   Auditor**. Select the legacy scope (first option for this actor), then
+   Auditor**. Select the legacy scope (the second option for this actor), then
    **Administration → AI & Models**. The status shows disabled routing and
    the fixture budget with zero spend; the auditor can read but cannot save
    routing. **NovaMotion / NovaMotion Automation** has the separate scoped
