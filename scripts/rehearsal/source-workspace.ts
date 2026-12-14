@@ -300,9 +300,10 @@ export async function verifySourceWorkspace(page: Page, fixture: {
   organizations: string[]; legacyOrganization: string; motors: Motor[]; rich: boolean;
   partners: Partner[]; artifacts: string;
   quotationOrder: { order: Order; number: string };
+  combinedSalesDirectory: boolean;
 }) {
   const { bearer, tenant, company, neighbor, organizations, legacyOrganization,
-    motors, rich, partners, artifacts, quotationOrder } = fixture;
+    motors, rich, partners, artifacts, quotationOrder, combinedSalesDirectory } = fixture;
   const scope = page.getByLabel('Company and organization');
   const values = await verifyCompanySelector(page, bearer, tenant, organizations);
   const selectCompany = (org: Company) => scope.selectOption({ value: values.get(org.organization)! });
@@ -444,16 +445,13 @@ export async function verifySourceWorkspace(page: Page, fixture: {
 
   await test.step('Find the converted order by its Sales number only in the owning company', async () => {
     const { order, number } = quotationOrder;
+    const directory = combinedSalesDirectory ? '/v1/sales/order-directory/combined' : '/v1/sales/order-directory';
     await page.getByRole('link', { name: 'Sales orders', exact: true }).click();
     const search = async (org: Company) => {
       await main.getByLabel('Search orders by').selectOption('order_number');
       await main.getByLabel('Exact reference').fill(number);
       const [response] = await Promise.all([
-        page.waitForResponse(response => {
-          const url = new URL(response.url());
-          return url.origin === new URL(page.url()).origin && url.pathname === '/v1/sales/order-directory'
-            && url.searchParams.get('order_number') === number && response.request().method() === 'GET';
-        }),
+        observe('GET', directory, url => url.searchParams.get('order_number') === number),
         main.getByRole('button', { name: 'Find orders', exact: true }).click(),
       ]);
       expect(response.status()).toBe(200);
@@ -462,9 +460,13 @@ export async function verifySourceWorkspace(page: Page, fixture: {
       expect(await response.request().headerValue('authorization') === bearer).toBe(true);
       return response.json();
     };
-    expect(await search(company)).toEqual({ items: [{ order_number: number, order }], next_after: null });
+    const row = { order_number: number, order };
+    expect(await search(company)).toEqual({
+      items: [combinedSalesDirectory ? { kind: 'legacy', ...row } : row], next_after: null,
+    });
     const link = main.getByRole('link', { name: number, exact: true });
-    await expect(link).toHaveAttribute('href', `/sales/orders/${order.id}?tenant=${tenant}&organization=${company.organization}`);
+    const bookmark = `/sales/orders/${order.id}?tenant=${tenant}&organization=${company.organization}`;
+    await expect(link).toHaveAttribute('href', combinedSalesDirectory ? `${bookmark}&kind=legacy` : bookmark);
     await page.screenshot({ path: join(artifacts, '09-converted-sales-order.png') });
 
     await selectCompany(neighbor);

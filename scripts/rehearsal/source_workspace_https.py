@@ -48,7 +48,8 @@ class SourceWorkspaceHttps:
         pins = source_documents if documents else source_model_routing
         self.backend_revision = source_documents.JOINED_BACKEND if documents and model_routing else pins.BACKEND
         self.ui_revision = pins.UI
-        if partial_fulfillment or shortage_inbox:
+        self.combined_sales_directory = partial_fulfillment or shortage_inbox
+        if self.combined_sales_directory:
             self.backend_revision = PARTIAL_BACKEND
             self.ui_revision = PARTIAL_UI
         self.store_overlays = tuple(module.STORE_OVERLAY for module in self.capabilities)

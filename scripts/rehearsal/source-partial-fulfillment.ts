@@ -8,6 +8,9 @@ import { selectCompanyScope } from './support/workspace-preferences';
 const origin = 'https://workspace.novamotion.localhost:14201';
 const issuer = 'https://login.novamotion.localhost:9443/realms/erp4us-preview';
 const sales = '/v1/sales/partial-orders';
+const directory = '/v1/sales/order-directory';
+const combinedDirectory = `${directory}/combined`;
+const foreignTenant = 'a260610d-ebcf-4bb7-b871-9d221ace30a8';
 const inventory = '/v1/inventory';
 const warehouses = `${inventory}/warehouses`;
 const sku = 'NM-2000';
@@ -25,6 +28,7 @@ type Order = {
   order_number: string;
   lines: { id: string; sku: string; pieces: string; unit: string }[];
 };
+type OrderReference = Pick<Order, 'id' | 'order_number'> & { kind: 'legacy' | 'partial-delivery' };
 type Site = { id: string; bin: string; layout: number };
 type Position = {
   current_warehouse_revision: number;
@@ -80,7 +84,8 @@ async function login(page: Page, scope: Scope, user: 'production' | 'auditor') {
 }
 
 function owner(page: Page, scope: Scope, authorization: string) {
-  return async <T>(path: string, expected: number, method = 'GET', body?: object, organization = scope.organization) => {
+  return async <T>(path: string, expected: number, method = 'GET', body?: object,
+                   organization = scope.organization, tenant = scope.tenant) => {
     const result = await page.evaluate(async ({ path, method, headers, body }) => {
       const response = await fetch(path, {
         method, headers, body: body && JSON.stringify(body), redirect: 'error',
@@ -90,7 +95,7 @@ function owner(page: Page, scope: Scope, authorization: string) {
     }, {
       path, method, body,
       headers: {
-        authorization, 'X-Erp4us-Tenant': scope.tenant, 'X-Erp4us-Organization': organization,
+        authorization, 'X-Erp4us-Tenant': tenant, 'X-Erp4us-Organization': organization,
         ...(body && { 'Content-Type': 'application/json' }),
       },
     });
@@ -132,14 +137,52 @@ async function putAway(request: Owner, scope: Scope, code: string, pieces: numbe
   return site;
 }
 
-async function openOrder(page: Page, order: Order, bookmark: string) {
-  await page.getByRole('link', { name: 'Sales orders', exact: true }).click();
-  await page.getByLabel('Search orders by').selectOption('order_id');
-  await page.getByLabel('Exact reference').fill(order.id);
-  await page.getByRole('button', { name: 'Find orders' }).click();
-  await page.getByRole('link', { name: order.order_number, exact: true }).click();
-  await expect(page).toHaveURL(origin + bookmark);
-  await expect(page.getByRole('heading', { name: 'Partial delivery', exact: true })).toBeVisible();
+function orderBookmark(scope: Scope, order: OrderReference) {
+  return `/sales/orders/${order.id}?tenant=${scope.tenant}&organization=${scope.organization}&kind=${order.kind}`;
+}
+
+async function findNumber(page: Page, scope: Scope, order: OrderReference, submit: () => Promise<unknown>) {
+  const { order_number, id, kind } = order;
+  const [response] = await Promise.all([
+    page.waitForResponse(reply => {
+      const url = new URL(reply.url());
+      return url.origin === origin && url.pathname === combinedDirectory &&
+        url.searchParams.get('order_number') === order_number && reply.request().method() === 'GET';
+    }, { timeout: 15_000 }),
+    submit(),
+  ]);
+  expect(response.status()).toBe(200);
+  expect(await response.request().headerValue('x-erp4us-tenant')).toBe(scope.tenant);
+  expect(await response.request().headerValue('x-erp4us-organization')).toBe(scope.organization);
+  const filter = new URL(response.url()).searchParams;
+  expect(filter.has('order_id')).toBe(false);
+  expect(filter.has('after')).toBe(false);
+  expect(await response.json()).toEqual({
+    items: [{ kind, order_number, order: expect.objectContaining({ id }) }], next_after: null,
+  });
+  await expect(page.getByLabel('Search orders by')).toHaveValue('order_number');
+  await expect(page.getByLabel('Exact reference')).toHaveValue(order_number);
+  const link = page.getByRole('table', { name: 'Saved orders' }).getByRole('link', { name: order_number, exact: true });
+  await expect(link).toHaveAttribute('href', orderBookmark(scope, order));
+  return link;
+}
+
+async function openOrder(page: Page, scope: Scope, order: OrderReference, viaGoal = false) {
+  const link = await findNumber(page, scope, order, async () => {
+    if (viaGoal) {
+      const goal = page.getByRole('textbox', { name: 'What do you want to do?' });
+      await goal.fill(order.order_number);
+      await goal.press('Enter');
+    } else {
+      await page.getByRole('link', { name: 'Sales orders', exact: true }).click();
+      await page.getByLabel('Search orders by').selectOption('order_number');
+      await page.getByLabel('Exact reference').fill(order.order_number);
+      await page.getByRole('button', { name: 'Find orders', exact: true }).click();
+    }
+  });
+  await link.click();
+  await expect(page).toHaveURL(origin + orderBookmark(scope, order));
+  await expect(page.getByRole('heading', { name: order.order_number, exact: true })).toBeVisible();
 }
 
 function row(page: Page, requested: number) {
@@ -154,10 +197,18 @@ async function showPositions(page: Page, first: number[]) {
   await expect(row(page, 3).getByRole('cell')).toHaveText(['3 EA', '3 EA', '0 EA', '3 EA', '0 EA']);
 }
 
-test('joined source Workspace opens and reconciles a real numbered partial delivery', async ({ page, browser }) => {
+test('joined source Workspace finds real Sales numbers and reconciles a partial delivery', async ({ page, browser }) => {
   const scope = JSON.parse(readFileSync(fixture('PARTIAL_SCOPE'), 'utf8')) as Scope;
   const artifacts = fixture('PARTIAL_ARTIFACTS');
   const request = await login(page, scope, 'production');
+  const ordinaryId = historyId(scope.organization, 'located-order', 1);
+  const ordinaryRead = await request<{ items: { order_number: string; order: { id: string } }[] }>(
+    `${directory}?order_id=${ordinaryId}`, 200,
+  );
+  expect(ordinaryRead.items).toEqual([{
+    order_number: expect.stringMatching(/^SO-\d{8}$/), order: expect.objectContaining({ id: ordinaryId }),
+  }]);
+  const ordinary = { id: ordinaryId, order_number: ordinaryRead.items[0].order_number, kind: 'legacy' } as const;
   const shipping = await putAway(request, scope, 'PF-SHIPPING', 6);
   const source = await putAway(request, scope, 'PF-SOURCE', 4);
   const second = await putAway(request, scope, 'PF-SECOND', 3);
@@ -195,14 +246,33 @@ test('joined source Workspace opens and reconciles a real numbered partial deliv
   const initial = await request<Position>(firstPath, 200);
   expect(initial.position).toMatchObject({ held: '6', shipped: '0', backordered: '4', revision: 1 });
 
-  const bookmark = `/sales/orders/${id}?tenant=${scope.tenant}&organization=${scope.organization}`;
+  const partial = { id, order_number: order.order_number, kind: 'partial-delivery' } as const;
+  expect(partial.order_number).not.toBe(ordinary.order_number);
+  for (const reference of [ordinary, partial]) {
+    const lookup = `${combinedDirectory}?order_number=${reference.order_number}`;
+    // Number series are scoped: another organization can have the same number
+    // without being allowed to see the legacy NovaMotion record.
+    const sibling = await request<{ items: { order: { id: string } }[] }>(
+      lookup, 200, 'GET', undefined, scope.otherOrganization,
+    );
+    expect(sibling.items.map(item => item.order.id)).not.toContain(reference.id);
+    await request(lookup, 403, 'GET', undefined, scope.organization, foreignTenant);
+  }
+  const bookmark = orderBookmark(scope, partial);
   writeFileSync(join(artifacts, 'partial-order.json'), JSON.stringify({
     order_id: id, order_number: order.order_number, url: origin + bookmark,
     tenant: scope.tenant, organization: scope.organization, requested: order.lines.map((line) => line.pieces),
     warehouses: scope.warehouses,
+    ordinary_order: {
+      order_id: ordinary.id, order_number: ordinary.order_number, url: origin + orderBookmark(scope, ordinary),
+    },
   }, null, 2) + '\n');
+  console.log(`Ordinary order ${ordinary.order_number}: ${origin}${orderBookmark(scope, ordinary)}`);
   console.log(`Partial order ${order.order_number}: ${origin}${bookmark}`);
-  await openOrder(page, order, bookmark);
+  await openOrder(page, scope, ordinary);
+  await findNumber(page, scope, ordinary, () => page.goBack());
+  await openOrder(page, scope, partial, true);
+  await expect(page.getByRole('heading', { name: 'Partial delivery', exact: true })).toBeVisible();
   await showPositions(page, [10, 6, 0, 10, 4]);
   await page.screenshot({ path: join(artifacts, 'partial-order-opening.png') });
 
@@ -215,13 +285,13 @@ test('joined source Workspace opens and reconciles a real numbered partial deliv
   try {
     const read = await login(auditPage, scope, 'auditor');
     expect(await read(orderPath, 200)).toEqual(order);
-    expect(await read(`/v1/sales/order-directory/combined?order_number=${order.order_number}`, 200)).toEqual({
+    expect(await read(`${combinedDirectory}?order_number=${order.order_number}`, 200)).toEqual({
       items: [{ kind: 'partial-delivery', order_number: order.order_number, order }], next_after: null,
     });
     expect(await read(firstPath, 200)).toEqual(initial);
     await read(dispatchPath, 403, 'PUT', dispatch);
     await read(dispatchPath, 404);
-    await openOrder(auditPage, order, bookmark);
+    await openOrder(auditPage, scope, partial);
     await showPositions(auditPage, [10, 6, 0, 10, 4]);
     await expect(auditPage.getByRole('button', { name: 'Review dispatch', exact: true })).toHaveCount(0);
 

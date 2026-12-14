@@ -953,21 +953,22 @@ Download `novamotion-source-workspace-<attempt>` and match the image receipt
 to the tested SHA. The regular PR workflow does not run this optional joined
 browser proof.
 
-###### Partial delivery in the joined Workspace (#229)
+###### Find seeded orders by number in the joined Workspace (#229, #233)
 
 ```sh
 python3 -B scripts/rehearsal/material_allocation.py --qualified-identity \
-  --source-workspace "$PWD/.sortie/novamotion-partial" \
+  --source-workspace "$PWD/.sortie/novamotion-partial" --company-history quick \
   --article-documents --model-routing --partial-fulfillment --serve
 ```
 
 The extra option selects source-only [Backend
 `23f001dcd93d58f73486540f0842e2a88fd8648f`](https://github.com/erp4us-org/erp4us/commit/23f001dcd93d58f73486540f0842e2a88fd8648f)
 and [Workspace
-`677067b06da2b7984c6ad3e9a887f6c45e81a316`](https://github.com/erp4us-org/erp4us-ui/commit/677067b06da2b7984c6ad3e9a887f6c45e81a316).
-It uses the same private owner stores and HTTPS edge. The order and opening
-stock commands have stable fixture identities, and Sales assigns the order
-number from its normal scoped series. Inventory's existing opening seed
+`c3c9b4a754ef67aee4f32b7b3a49f4ce2d3928e6`](https://github.com/erp4us-org/erp4us-ui/commit/c3c9b4a754ef67aee4f32b7b3a49f4ce2d3928e6)
+([UI #277](https://github.com/erp4us-org/erp4us-ui/pull/277)). It uses the same
+private owner stores and HTTPS edge. The order and opening stock commands
+have stable fixture identities; Sales assigns both order numbers from its
+normal scoped series. Inventory's existing opening seed
 supplies physical stock. The operator adopts three separate warehouses and
 places 6, 4 and 3 EA of `NM-2000 / A` in their respective bins. Inventory
 admits the order's 10 EA and 3 EA lines against `PF-SHIPPING` and `PF-SECOND`;
@@ -975,13 +976,24 @@ admits the order's 10 EA and 3 EA lines against `PF-SHIPPING` and `PF-SECOND`;
 warehouses have additional unplaced opening stock that does not count towards
 these commitments.
 
-Open the printed HTTPS bookmark or copy the order ID from `partial-order.json`
-into **Sales orders → Order ID → Exact reference** in the legacy NovaMotion
-scope. The UI uses its existing exact-detail path. The browser also verifies
-the owner's combined directory by Sales number; a combined UI directory
-isn't required. The `auditor` can read the order, fulfillment and journal in
-this scope, but cannot dispatch. With `--serve` the first line has 6 EA held,
-4 EA backordered and 0 EA dispatched; the second line still holds 3 EA.
+Open the printed Workspace `/local-access` URL, sign in as `production`, and
+select the legacy NovaMotion scope (organization prefix `3e793fb5`). Use the
+two `SO-` numbers printed by the launcher or read them from the run's receipt:
+
+```sh
+jq -r '.ordinary_order.order_number, .order_number' .sortie/novamotion-partial/partial-order.json
+```
+
+In the global **What do you want to do?** field, paste either number and
+press Enter. Or open **Sales orders**, select **Order number**, enter the
+number in **Exact reference**, and choose **Find orders**. Open the numbered
+row. The ordinary order opens its saved Sales detail; the partial order opens
+**Partial delivery**. Browser Back restores the exact number filter in the
+same scope. The receipt also contains both scoped bookmarks. A lookup in
+another company cannot open these records; Sales numbers can repeat across
+companies. The `auditor` can read the order, fulfillment and journal in the
+legacy NovaMotion scope but cannot dispatch. With `--serve` the first line has
+6 EA held, 4 EA backordered and 0 EA dispatched; the second line still holds 3 EA.
 
 To walk through the order, sign in as `production`, select the **10 EA** row,
 review and post 6 EA, and observe 4 EA backordered. On the same row, review
@@ -993,18 +1005,19 @@ via the actual owner APIs over HTTPS, verifies journal readback and stock
 balances, and captures the Workspace states before dispatch, after dispatch
 of 6 EA, and after dispatch of the final 4 EA.
 
-Run the posting proof through the existing optional **Pinned runtime
-rehearsal**, with the exact source-pair/image receipt and partial order
-reference in `novamotion-source-workspace-<attempt>`:
+Run the browser and posting proof through the existing optional **Pinned
+runtime rehearsal**, with the exact source-pair/image receipt and both order
+references in `novamotion-source-workspace-<attempt>`:
 
 ```sh
-gh workflow run runtime-rehearsal.yml --ref sortie/issue-229 \
+gh workflow run runtime-rehearsal.yml --ref REVIEWED_BRANCH \
   -f source_article_documents=true -f source_model_routing=true \
   -f source_partial_fulfillment=true -f source_history=quick
 ```
 
 The standard PR run does not exercise this opt-in. The original joined proof
-at #227 uses its original flags without `source_partial_fulfillment`.
+at #227 uses its original flags and source pins. To roll back the numbered
+partial-order fixture, stop the stack and omit `--partial-fulfillment`.
 
 ###### Verified company names and shortage inbox in the joined Workspace (#231)
 
@@ -1044,7 +1057,7 @@ gh workflow run runtime-rehearsal.yml --ref REVIEWED_BRANCH \
   -f source_partial_fulfillment=true -f source_shortage_inbox=true -f source_history=quick
 ```
 
-Match `source-workspace-images.json` and `shortage-evidence.json` from
+Match `source-workspace-images.json`, `partial-order.json` and `shortage-evidence.json` from
 `novamotion-source-workspace-<attempt>` to the tested checkout. The normal PR
 workflow does not exercise these opt-ins. The [separate shortage profile](#workspace-company-names-and-shortage-inbox-over-https-215)
 retains its own pins and manual entry point. The original signed source is

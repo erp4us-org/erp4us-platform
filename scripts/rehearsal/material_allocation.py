@@ -806,6 +806,9 @@ def rehearse_company_catalogs(work, backend, check_config, use_qualified_identit
                          "quotations": quotations,
                          "workspaceArtifacts": str(workspace_artifacts) if workspace_artifacts else None,
                          "located": located,
+                         "combinedSalesDirectory": (
+                             source_extension.combined_sales_directory if source_extension else False
+                         ),
                      }),
                  }, check=True, timeout=1800 if company_history == "rich" else 960,
             )
