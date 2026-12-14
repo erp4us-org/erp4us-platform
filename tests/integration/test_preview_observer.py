@@ -15,6 +15,50 @@ spec.loader.exec_module(observer)
 
 
 class ObservationTests(unittest.TestCase):
+    def test_configured_inventory_scopes_and_distinguishes_ambiguous_services(self):
+        project = "erp4us-diagnostics-test"
+
+        def line(identifier, owner, service, oneoff, replica):
+            return f"{identifier * 64}\t{owner}\t{service}\t{oneoff}\trunning\t{replica}\n".encode()
+
+        rows = (line("a", project, "worker", "False", 2)
+                + line("b", project, "worker", "False", 1)
+                + line("c", project, "worker", "True", 1)
+                + line("d", "other", "worker", "False", 1)
+                + line("e", project, "unconfigured", "False", 1)
+                + line("f", project, "ambiguous", "False", 1) * 2)
+        with patch.object(observer, "docker", return_value=rows) as command:
+            inventory = observer.configured_inventory(
+                project, ("worker", "stopped", "ambiguous"), 1,
+            )
+        self.assertIn(f"label=com.docker.compose.project={project}", command.call_args.args[0])
+        self.assertEqual(inventory, {"worker": {1: "b" * 64, 2: "a" * 64}, "stopped": {},
+                                     "ambiguous": None})
+
+    def test_cpu_uses_real_deltas_and_keeps_zero_distinct_from_missing(self):
+        sample = {"cpu_stats": {"online_cpus": 4, "system_cpu_usage": 500,
+                                "cpu_usage": {"total_usage": 200}},
+                  "precpu_stats": {"system_cpu_usage": 100, "cpu_usage": {"total_usage": 100}}}
+        self.assertEqual(observer.cpu_percent(sample), observer.measure("available", 100.0))
+        sample["cpu_stats"]["cpu_usage"]["total_usage"] = 100
+        self.assertEqual(observer.cpu_percent(sample), observer.measure("available", 0.0))
+        sample["precpu_stats"].clear()
+        self.assertEqual(observer.cpu_percent(sample), observer.measure("unavailable"))
+
+    def test_exited_instance_preserves_start_and_restarts_without_running_metrics(self):
+        with patch.object(observer, "docker", return_value=(
+            b'exited\t2026-03-01T12:30:45Z\t0\t"busybox:synthetic"\tsha256:' + b"a" * 64 + b"\tv\n"
+        )), patch.object(observer, "resource_metrics") as stats:
+            instance = observer.observe_instance(1, "b" * 64, 1, False)
+        stats.assert_not_called()
+        self.assertEqual(instance["state"], "exited")
+        self.assertEqual(instance["started_at_unix_ms"], 1_772_368_245_000)
+        self.assertIsNone(instance["uptime_ms"])
+        self.assertEqual(instance["restart_count"], observer.measure("available", 0))
+        self.assertEqual(instance["memory_bytes"], observer.measure("exited"))
+        self.assertEqual(instance["writable_layer_bytes"], observer.measure("unsupported"))
+        self.assertEqual(instance["volume_mount_count"], 1)
+
     def test_inventory_excludes_foreign_one_shot_and_unlisted_containers(self):
         project = "erp4us-diagnostics-test"
         def line(identifier, owner, service, oneoff, state):
