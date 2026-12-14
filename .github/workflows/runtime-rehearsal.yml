@@ -177,24 +177,24 @@ jobs:
           --supplier-quote --configured-units --saved-offers
           --seed-profile scripts/rehearsal/seed-profile-v1.json --article-search
       - name: Rehearse the rich NovaMotion development catalog and quick linked history with real OIDC
-         if: matrix.lane == 'v2-catalogs-reference' && (github.event_name == 'schedule' || inputs.full_rehearsal)
+        if: matrix.lane == 'v2-catalogs-reference' && (github.event_name == 'schedule' || inputs.full_rehearsal)
         env:
           TMPDIR: ${{ runner.temp }}
         run: >-
           python3 scripts/rehearsal/material_allocation.py --qualified-identity
           --company-profile rich --company-history quick
       - name: Rehearse the same Automation v1 order through receiving, production, dispatch and saved Workspace review with real OIDC
-         if: matrix.lane == 'v1-automation-receiving' && (github.event_name == 'schedule' || inputs.full_rehearsal)
+        if: matrix.lane == 'v1-automation-receiving' && (github.event_name == 'schedule' || inputs.full_rehearsal)
         env:
           TMPDIR: ${{ runner.temp }}
         run: python3 -B scripts/rehearsal/automation_receiving.py --qualified-identity
       - name: Measure the rich linked history with real OIDC
-         if: matrix.lane == 'v2-catalogs-reference' && github.event_name == 'workflow_dispatch' && !inputs.full_rehearsal && !inputs.source_workspace && !inputs.source_model_routing && !inputs.source_article_documents && !inputs.source_partial_fulfillment && !inputs.source_shortage_inbox && !inputs.source_managed_kanban
+        if: matrix.lane == 'v2-catalogs-reference' && github.event_name == 'workflow_dispatch' && !inputs.full_rehearsal && !inputs.source_workspace && !inputs.source_model_routing && !inputs.source_article_documents && !inputs.source_partial_fulfillment && !inputs.source_shortage_inbox && !inputs.source_managed_kanban
         env:
           TMPDIR: ${{ runner.temp }}
         run: python3 -B scripts/rehearsal/material_allocation.py --qualified-identity --company-history rich
       - name: Rehearse search, BOM Explorer and history in the source Workspace with real OIDC
-         if: matrix.lane == 'v2-catalogs-reference' && github.event_name == 'workflow_dispatch' && !inputs.full_rehearsal && (inputs.source_workspace || inputs.source_model_routing || inputs.source_article_documents || inputs.source_partial_fulfillment || inputs.source_shortage_inbox || inputs.source_managed_kanban)
+        if: matrix.lane == 'v2-catalogs-reference' && github.event_name == 'workflow_dispatch' && !inputs.full_rehearsal && (inputs.source_workspace || inputs.source_model_routing || inputs.source_article_documents || inputs.source_partial_fulfillment || inputs.source_shortage_inbox || inputs.source_managed_kanban)
         env:
           TMPDIR: ${{ runner.temp }}
           SOURCE_HISTORY: ${{ inputs.source_history }}
@@ -207,7 +207,7 @@ jobs:
           ${{ inputs.source_shortage_inbox && '--shortage-inbox' || '' }}
           ${{ inputs.source_managed_kanban && '--managed-kanban' || '' }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-         if: ${{ !cancelled() && matrix.lane == 'v2-catalogs-reference' && github.event_name == 'workflow_dispatch' && !inputs.full_rehearsal && (inputs.source_workspace || inputs.source_model_routing || inputs.source_article_documents || inputs.source_partial_fulfillment || inputs.source_shortage_inbox || inputs.source_managed_kanban) }}
+        if: ${{ !cancelled() && matrix.lane == 'v2-catalogs-reference' && github.event_name == 'workflow_dispatch' && !inputs.full_rehearsal && (inputs.source_workspace || inputs.source_model_routing || inputs.source_article_documents || inputs.source_partial_fulfillment || inputs.source_shortage_inbox || inputs.source_managed_kanban) }}
         with:
           name: novamotion-source-workspace-${{ github.run_attempt }}
           path: |
@@ -220,7 +220,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
       - name: Verify the Automation journal and legacy transfer after scoped execution
-         if: matrix.lane == 'v1-automation-receiving' && github.event_name == 'workflow_dispatch' && !inputs.full_rehearsal
+        if: matrix.lane == 'v1-automation-receiving' && github.event_name == 'workflow_dispatch' && !inputs.full_rehearsal
         env:
           TMPDIR: ${{ runner.temp }}
         run: >-
