@@ -1002,8 +1002,9 @@ the extracted excerpt into **Source excerpt**, enter the receipt's plan ID,
 and choose **Preview evidence**. As `auditor` this shows the persisted dates
 with no apply action. There is no commercial document panel, EML attachment
 picker or source-backed apply action in these UI pins, and no mail or PDF
-evidence flag in `demo-oidc.json`. The existing `workspaceAssistant` flag is for standalone
-model routing only; `workspaceNotifications` is set only by `--shortage-inbox`.
+evidence flag in `demo-oidc.json`. The existing `workspaceAssistant` flag is
+for standalone model routing only; `workspaceNotifications` is set only by
+`--shortage-inbox`.
 The joined model remains a credential-free mock with routing disabled at
 handoff.
 

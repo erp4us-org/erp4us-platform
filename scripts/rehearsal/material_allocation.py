@@ -1115,7 +1115,7 @@ def main():
     parser.add_argument("--model-routing", action="store_true",
                         help="also rehearse editable loopback model routing on the quick source Workspace")
     parser.add_argument("--article-documents", action="store_true",
-                        help="also rehearse Article PDFs; combine with --model-routing for one HTTPS Workspace")
+                        help="also rehearse Article PDFs and linked supplier evidence in the HTTPS Workspace")
     parser.add_argument("--partial-fulfillment", action="store_true",
                         help="include the partial-delivery reference in the quick joined HTTPS Workspace")
     parser.add_argument("--shortage-inbox", action="store_true",

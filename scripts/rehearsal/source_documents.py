@@ -57,10 +57,13 @@ def prepare(work, backend, ui, scope, *, ui_revision):
     garage = work / "garage.toml"
     garage.write_text(CONFIG.format(rpc=secrets.token_hex(32), region=REGION))
     garage.chmod(0o444)  # Only the disposable Garage service mounts this file.
+    budget = work / "documents-budget-policy.json"
+    shutil.copyfile(backend / "contracts/examples/procurement/budget-policy-v1.json", budget)
+    budget.chmod(0o444)  # The non-root owner must be able to read the public fixture even with umask 077.
     return {
         "DOCUMENTS_WORK": str(work), "DOCUMENTS_UI_SOURCE": str(ui),
         "DOCUMENTS_BACKEND_REVISION": BACKEND, "DOCUMENTS_UI_REVISION": ui_revision,
-        "ERP4US_PROCUREMENT_BUDGET_POLICY_FILE": str(backend / "contracts/examples/procurement/budget-policy-v1.json"),
+        "ERP4US_PROCUREMENT_BUDGET_POLICY_FILE": str(budget),
         "DOCUMENTS_INIT_SCRIPT": str(HERE / "init-source-documents-db.sh"),
         "DOCUMENTS_HTTPS_CONFIG": str(HERE / "source-documents-nginx.conf"),
         "DOCUMENTS_ROUTES_CONFIG": str(HERE / "source-documents-routes-nginx.conf"),
