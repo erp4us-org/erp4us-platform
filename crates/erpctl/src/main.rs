@@ -74,6 +74,13 @@ enum Command {
         #[arg(long)]
         require_ready: bool,
     },
+    /// Report recorded and verified candidate versions for this development project.
+    RuntimeVersions {
+        #[arg(long)]
+        project: String,
+        #[command(subcommand)]
+        candidate: Option<RuntimeVersionCandidate>,
+    },
     /// Start an existing development installation without pulling or creating containers.
     Start,
     /// Stop the development stack without deleting persistent data.
@@ -126,6 +133,12 @@ enum ResetCommand {
         #[arg(long)]
         expected_plan_sha256: String,
     },
+}
+
+#[derive(Subcommand)]
+enum RuntimeVersionCandidate {
+    /// Verify a local candidate against the pinned release policy; never pull it.
+    Candidate(ReleaseInput),
 }
 
 #[derive(Args)]
@@ -818,6 +831,60 @@ fn run(command: Command, output: Output, root: &std::path::Path) -> Result<(), C
                         (_, Some(false)) => "installed; loopback endpoint not ready",
                         _ => status.phase,
                     },
+                ),
+            )
+        }
+        Command::RuntimeVersions { project, candidate } => {
+            let config = DeploymentConfig::load(root)?;
+            let installed = compose::installed_release_identity(&config, root, &project)?;
+            let candidate = match candidate {
+                None => serde_json::json!({"state": "not_configured"}),
+                Some(RuntimeVersionCandidate::Candidate(release)) => {
+                    let identity = release.verify(config.channel()).and_then(|manifest| {
+                        let plan = manifest.plan_install(
+                            config.channel(),
+                            &client_version()?,
+                            Architecture::current()?,
+                        )?;
+                        Ok((
+                            plan.platform_version().clone(),
+                            manifest.manifest_sha256().to_owned(),
+                        ))
+                    });
+                    match identity {
+                        Ok((version, digest)) => {
+                            let relation = match version.cmp_precedence(&installed.platform_version)
+                            {
+                                std::cmp::Ordering::Less => "older",
+                                std::cmp::Ordering::Greater => "newer",
+                                std::cmp::Ordering::Equal
+                                    if digest == installed.manifest_sha256 =>
+                                {
+                                    "same"
+                                }
+                                std::cmp::Ordering::Equal => "version_conflict",
+                            };
+                            serde_json::json!({
+                                "state": "verified",
+                                "platform_version": version,
+                                "manifest_sha256": digest,
+                                "relation": relation,
+                            })
+                        }
+                        Err(_) => serde_json::json!({"state": "unavailable"}),
+                    }
+                }
+            };
+            write_result(
+                output,
+                &serde_json::json!({"project": project, "installed": &installed, "candidate": candidate}),
+                format_args!(
+                    "Recorded release {}; candidate {}",
+                    installed.platform_version,
+                    candidate["relation"]
+                        .as_str()
+                        .or_else(|| candidate["state"].as_str())
+                        .unwrap_or("unavailable")
                 ),
             )
         }

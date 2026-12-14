@@ -303,11 +303,58 @@ fn install_stages_only_fixed_assets_and_retries_the_same_release() {
         assert!(out.status.success(), "{:?}", out.stderr);
         serde_json::from_slice::<Value>(&out.stdout).unwrap()
     };
+    let install_result = serde_json::from_slice::<Value>(&success.stdout).unwrap();
+    let project = install_result["deployment"]["project"].as_str().unwrap();
+    let versions = |project, with_candidate| {
+        let mut command = Command::new(BIN);
+        command.arg("--root").arg(&root).args([
+            "--output",
+            "json",
+            "runtime-versions",
+            "--project",
+            project,
+        ]);
+        if with_candidate {
+            command
+                .args(["candidate", "--manifest"])
+                .arg(&manifest)
+                .arg("--signature")
+                .arg(&signature)
+                .arg("--trust-policy")
+                .arg(&trust_policy)
+                .args(["--trust-sha256", &trust_pin]);
+        }
+        // A metadata-only read must succeed after readiness is gone and
+        // without Docker in PATH.
+        command
+            .env("PATH", staging.path().join("no-tools"))
+            .output()
+            .unwrap()
+    };
+    let recorded = result(versions(project, false));
+    assert_eq!(recorded["installed"]["platform_version"], "0.2.0-nightly.1");
+    assert_eq!(recorded["candidate"]["state"], "not_configured");
+    let foreign = versions("erp4us-other", true);
+    assert!(!foreign.status.success() && foreign.stdout.is_empty());
+    assert_eq!(
+        result(versions(project, true))["candidate"]["relation"],
+        "same"
+    );
+
     assert_eq!(result(download(&[], false))["action"], "already_installed");
     write_release("0.2.0-nightly.1", true, false);
     denied(download(&[], false), "release_version_conflict");
+    assert_eq!(
+        result(versions(project, true))["candidate"]["relation"],
+        "version_conflict"
+    );
     write_release("0.2.0-nightly.2", false, false);
     denied(download(&[], false), "incompatible_release");
+    // Signed newer metadata is displayable even without an upgrade path.
+    let observed = result(versions(project, true));
+    assert_eq!(observed["installed"], recorded["installed"]);
+    assert_eq!(observed["candidate"]["relation"], "newer");
+    assert_eq!(observed["candidate"]["platform_version"], "0.2.0-nightly.2");
     assert_eq!(install(&[], false).status.code(), Some(8));
     write_release("0.2.0-nightly.2", false, true);
     let signed = fs::read(&signature).unwrap();
@@ -315,6 +362,10 @@ fn install_stages_only_fixed_assets_and_retries_the_same_release() {
     damaged["signature"] = json!("00".repeat(64));
     fs::write(&signature, damaged.to_string()).unwrap();
     denied(download(&[], false), "signature_mismatch");
+    assert_eq!(
+        result(versions(project, true))["candidate"],
+        json!({"state": "unavailable"})
+    );
     fs::write(&signature, signed).unwrap();
     let dry = result(download(&["--dry-run"], false));
     assert_eq!(dry["action"], "would_download");
@@ -363,6 +414,8 @@ fn install_stages_only_fixed_assets_and_retries_the_same_release() {
         .open(&marker)
         .unwrap();
     drop(marker_file);
+    let incomplete = versions(project, true);
+    assert!(!incomplete.status.success() && incomplete.stdout.is_empty());
     let held = fs::File::open(&lock).unwrap();
     held.lock().unwrap();
     for (source, target, recorded_as) in [

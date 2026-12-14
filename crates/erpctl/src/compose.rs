@@ -174,6 +174,35 @@ pub fn status(root: &Path) -> Result<InstallStatus, InstallError> {
     }
 }
 
+#[derive(Serialize)]
+pub struct InstalledReleaseIdentity {
+    pub platform_version: semver::Version,
+    pub manifest_sha256: String,
+}
+
+/// Read committed development metadata without probing services or opening
+/// the Docker socket. The caller must name the registered deployment's project.
+pub fn installed_release_identity(
+    config: &DeploymentConfig,
+    root: &Path,
+    project: &str,
+) -> Result<InstalledReleaseIdentity, InstallError> {
+    if config.profile() != Profile::Development {
+        return Err(InstallError::UnsupportedProfile);
+    }
+    if project != format!("erp4us-{}", config.deployment_id().simple()) {
+        return Err(InstallError::UnsafeInput);
+    }
+    let root = DeploymentConfig::normalize_root(root).map_err(|_| InstallError::UnsafeInput)?;
+    ensure_operable(&root)?;
+    let record = installed_record(&root)?;
+    ensure_operable(&root)?;
+    Ok(InstalledReleaseIdentity {
+        platform_version: record.platform_version,
+        manifest_sha256: record.manifest_sha256,
+    })
+}
+
 pub fn install(
     config: &DeploymentConfig,
     root: &Path,

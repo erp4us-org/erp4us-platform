@@ -1,0 +1,9 @@
+services:
+  diagnostics:
+    volumes:
+      - type: bind
+        source: ${ERP4US_RUNTIME_OBSERVATION_DIR:?Create a dedicated v2 observation directory}
+        target: /run/erp4us/runtime-observation
+        read_only: true
+        bind:
+          create_host_path: false
