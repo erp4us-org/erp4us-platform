@@ -34,6 +34,8 @@ The [Platform #11 runtime rehearsal](https://github.com/erp4us-org/erp4us-platfo
 
 For the opt-in v2 host inventory, resource samples and sanitized event feed,
 see the [runtime observer runbook and artifact contract](docs/development/runtime-observer.md).
+The [private identity directory recipe](docs/development/private-identity-directory.md)
+configures the optional read-only Keycloak adapter for Master Data.
 
 ## Development checks
 
