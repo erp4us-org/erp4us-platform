@@ -3,6 +3,8 @@ name: Pinned runtime rehearsal
 on:
   pull_request:
     branches: [migration/platform-snapshot, main]
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       source_workspace:
@@ -60,7 +62,7 @@ concurrency:
 
 jobs:
   erpctl-build:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -69,7 +71,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build erpctl from the tested merge commit
+      - name: Build erpctl from the tested commit
         run: |
           cargo build --locked -p erpctl
           git diff --exit-code -- Cargo.lock
@@ -86,7 +88,7 @@ jobs:
   rehearsal:
     needs: erpctl-build
     # A failed producer must fail this required check, not skip it.
-    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'push') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -140,7 +142,7 @@ jobs:
         run: python3 -B scripts/rehearsal/exact_plan_grants.py
   material-allocation-lane:
     name: material-allocation (${{ matrix.lane }})
-    if: github.event_name == 'pull_request' || (!inputs.workspace_assistant && !inputs.workspace_shortage)
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.workspace_assistant && !inputs.workspace_shortage)
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     strategy:
@@ -231,7 +233,7 @@ jobs:
           retention-days: 7
   material-allocation:
     needs: material-allocation-lane
-    if: ${{ always() && (github.event_name == 'pull_request' || (!inputs.workspace_assistant && !inputs.workspace_shortage)) }}
+    if: ${{ always() && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.workspace_assistant && !inputs.workspace_shortage)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
