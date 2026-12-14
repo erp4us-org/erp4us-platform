@@ -214,6 +214,9 @@ jobs:
             ${{ runner.temp }}/novamotion-workspace/**/*.png
             ${{ runner.temp }}/novamotion-workspace/model-routing-images.json
             ${{ runner.temp }}/novamotion-workspace/source-workspace-images.json
+            ${{ runner.temp }}/novamotion-workspace/supplier-mail/purchase-mail.json
+            ${{ runner.temp }}/novamotion-workspace/supplier-mail/supplier-confirmation.eml
+            ${{ runner.temp }}/novamotion-workspace/supplier-mail/supplier-confirmation.pdf
             ${{ runner.temp }}/novamotion-workspace/partial-order.json
             ${{ runner.temp }}/novamotion-workspace/shortage-evidence.json
             ${{ runner.temp }}/novamotion-workspace/kanban-evidence.json

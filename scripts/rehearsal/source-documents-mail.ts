@@ -22,6 +22,7 @@ type State = {
 };
 type Source = { document_id: string; version: number; sha256: string; mime_part: number };
 type Evidence = Source & { status: string; text: string };
+type UploadedPdf = { document: string; sha256: string };
 type Preview = { review: { resolution: unknown; extracted: unknown }; current_confirmation: State };
 
 function sample() {
@@ -48,6 +49,26 @@ function sample() {
 }
 
 type Sample = ReturnType<typeof sample>;
+
+function textPdf(text: string) {
+  // The five fixture lines contain only PDF-safe ASCII.
+  const stream = `BT /F1 12 Tf 40 700 Td 18 TL\n${text.split('\r\n').map((line) => `(${line}) Tj`).join('\nT*\n')}\nET`;
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Count 1 /Kids [3 0 R] >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    `<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}\nendstream`,
+  ];
+  let pdf = '%PDF-1.4\n';
+  const offsets = objects.map((body, index) => {
+    const offset = Buffer.byteLength(pdf);
+    pdf += `${index + 1} 0 obj\n${body}\nendobj\n`;
+    return `${String(offset).padStart(10, '0')} 00000 n \n`;
+  });
+  const xref = Buffer.byteLength(pdf);
+  return `${pdf}xref\n0 6\n0000000000 65535 f \n${offsets.join('')}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+}
 
 async function content(page: Page, scope: Scope, authorization: string, path: string, method: string,
                        body: string, contentType: string, expected: number) {
@@ -114,6 +135,18 @@ async function verifyMail(page: Page, actor: Awaited<ReturnType<typeof login>>, 
   return { evidence, source };
 }
 
+async function verifyPdf(request: Owner, { purchase, scope, text }: Sample, { document, sha256 }: UploadedPdf) {
+  const path = `${documents}/${document}/versions/1/purchase-orders/${purchase.order}/pdf-evidence`;
+  expect(await request(path, 200)).toEqual({
+    document_id: document, version: 1, purchase_order_id: purchase.order, sha256,
+    media_type: 'application/pdf', status: 'text_available', page: 1, text: text.replaceAll('\r\n', '\n'),
+  });
+  await request(path, 405, 'POST');
+  await request(`${path}?page=1`, 404);
+  await request(path, 403, 'GET', undefined, scope.otherOrganization);
+  await request(path, 403, 'GET', undefined, scope.organization, scope.otherTenant);
+}
+
 test('@mail-apply uploads an original, reviews without writes, then explicitly records the date via API', async ({ page }) => {
   const data = sample();
   const { purchase, scope, confirmation, preview, original, sha256, references } = data;
@@ -142,12 +175,28 @@ test('@mail-apply uploads an original, reviews without writes, then explicitly r
   const document = release.document.document_id;
   expect(document).toMatch(new RegExp(`^${uuid}$`));
 
+  const pdfBytes = textPdf(data.text);
+  const pdfSha256 = createHash('sha256').update(pdfBytes).digest('hex');
+  const pdfMedia = 'application/pdf';
+  const pdfUpload = await request<{ upload_id: string }>(`${documents}/uploads`, 201, 'POST', {
+    command_id: 'novamotion-supplier-text-pdf', file_name: 'supplier-confirmation.pdf', media_type: pdfMedia,
+    size_bytes: Buffer.byteLength(pdfBytes), sha256: pdfSha256,
+    document: { title: `Synthetic supplier PDF — ${purchase.number}`, references: [references[0]] },
+  });
+  expect(pdfUpload.upload_id).toMatch(new RegExp(`^${uuid}$`));
+  const pdfUploadPath = `${documents}/uploads/${pdfUpload.upload_id}`;
+  await content(page, scope, authorization, `${pdfUploadPath}/content`, 'PUT', pdfBytes, pdfMedia, 200);
+  const pdfRelease = await request<typeof release>(`${pdfUploadPath}/finalize`, 201, 'POST');
+  const pdf = { document: pdfRelease.document.document_id, sha256: pdfSha256 };
+  expect(pdf.document).toMatch(new RegExp(`^${uuid}$`));
+
   const getState = () => request<State>(`/v2${confirmation}`, 200);
   const initial = await getState();
   expect(initial).toMatchObject({
     revision: 0, requested_delivery: { date: purchase.requestedDate, terms_revision: 1 }, confirmed_delivery_date: null,
   });
   const { evidence, source } = await verifyMail(page, buyer, data, document);
+  await verifyPdf(request, data, pdf);
   const outcome = await request<Preview>(preview, 200, 'POST', { text: evidence.text });
   expect(outcome).toMatchObject({
     review: {
@@ -180,9 +229,10 @@ test('@mail-apply uploads an original, reviews without writes, then explicitly r
   expect(await request(`/v1${confirmation}`, 200, 'POST', command)).toEqual(receipt);
 
   writeFileSync(join(fixture('DOCUMENTS_ARTIFACTS'), 'purchase-mail.json'), JSON.stringify({
-    tenant: scope.tenant, organization: scope.organization, ...purchase, source,
+    tenant: scope.tenant, organization: scope.organization, ...purchase, source, pdf,
   }, null, 2) + '\n');
   writeFileSync(join(fixture('DOCUMENTS_ARTIFACTS'), filename), original);
+  writeFileSync(join(fixture('DOCUMENTS_ARTIFACTS'), 'supplier-confirmation.pdf'), pdfBytes);
 });
 
 test('@mail-readback reopens the order, original version and persisted date as a reader', async ({ page }) => {
@@ -193,9 +243,12 @@ test('@mail-readback reopens the order, original version and persisted date as a
   expect(permissions).toContain('procurement.purchase-order.read');
   expect(permissions).not.toContain('procurement.purchase-order.confirmation.write');
   expect(permissions).not.toContain('procurement.purchase-order.issue');
-  const { source } = JSON.parse(readFileSync(join(fixture('DOCUMENTS_ARTIFACTS'), 'purchase-mail.json'), 'utf8')) as { source: Source };
+  const { source, pdf } = JSON.parse(readFileSync(join(fixture('DOCUMENTS_ARTIFACTS'), 'purchase-mail.json'), 'utf8')) as {
+    source: Source; pdf: UploadedPdf;
+  };
   await verifyOrder(request, data);
   const { evidence } = await verifyMail(page, auditor, data, source.document_id);
+  await verifyPdf(request, data, pdf);
   await request(`${documents}/uploads`, 403, 'POST', {});
   await request(`/v1${confirmation}`, 403, 'POST', {});
   const current = await request<State>(`/v2${confirmation}`, 200);

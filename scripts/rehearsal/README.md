@@ -816,9 +816,9 @@ python3 -B scripts/rehearsal/material_allocation.py --qualified-identity \
 
 This opt-in retains the quick catalog, search, BOM and linked history, then
 reuses the seeded stores behind the static Workspace over local HTTPS. It
-selects Backend [`284061c5342b078d7cccb7bc47519f52f8af9bb0`][source-documents-backend]
+selects Backend [`fd469c7bcea20c73bd3a9ba13e7d77727e682234`][source-documents-backend]
 (including the [Article attach decision][source-documents-attach], commercial
-references and supplier mail review) and Workspace
+references and supplier mail and text-PDF review) and Workspace
 [`bb333663d0e280d786908181f21d963aaac91754`][source-documents-ui] for
 this run only. The ordinary Backend root Docker context includes Documents
 via [Backend #595][source-documents-build-fix]. Default source and frozen
@@ -868,7 +868,7 @@ To roll back the source opt-in, end the disposable session and omit
 and object bytes are retained together until teardown. Restart readback
 does not qualify backup/restore or a released or deployed runtime.
 
-[source-documents-backend]: https://github.com/erp4us-org/erp4us/commit/284061c5342b078d7cccb7bc47519f52f8af9bb0
+[source-documents-backend]: https://github.com/erp4us-org/erp4us/commit/fd469c7bcea20c73bd3a9ba13e7d77727e682234
 [source-documents-attach]: https://github.com/erp4us-org/erp4us/pull/591
 [source-documents-ui]: https://github.com/erp4us-org/erp4us-ui/pull/271
 [source-documents-routes]: https://github.com/erp4us-org/erp4us-ui/blob/bb333663d0e280d786908181f21d963aaac91754/README.md#article-documents
@@ -987,6 +987,13 @@ and Garage, the reader reopens the original and the confirmed date. See
 `supplier-mail/purchase-mail.json`, the synthetic original and the reader
 screenshots in the output directory from a completed run.
 
+The same rehearsal publishes a separate synthetic text PDF linked to the
+issued order. Its read-only `pdf-evidence` response identifies the immutable
+version, digest, one-based page and excerpt. The API probe checks that the
+PDF read is scoped, rejects other methods and query parameters, and returns
+the same evidence after restart. The explicit date write in this rehearsal
+continues to use the original EML.
+
 **Workspace contract and capabilities.** `--article-documents` activates this
 API along with Article PDFs. The current Workspace pins already show Article
 **Linked documents**, the scoped numbered purchase detail, and
@@ -994,8 +1001,8 @@ API along with Article PDFs. The current Workspace pins already show Article
 the extracted excerpt into **Source excerpt**, enter the receipt's plan ID,
 and choose **Preview evidence**. As `auditor` this shows the persisted dates
 with no apply action. There is no commercial document panel, EML attachment
-picker or source-backed apply action in these UI pins, and no mail flag in
-`demo-oidc.json`. The existing `workspaceAssistant` flag is for standalone
+picker or source-backed apply action in these UI pins, and no mail or PDF
+evidence flag in `demo-oidc.json`. The existing `workspaceAssistant` flag is for standalone
 model routing only; `workspaceNotifications` is set only by `--shortage-inbox`.
 The joined model remains a credential-free mock with routing disabled at
 handoff.
@@ -1009,16 +1016,21 @@ owner record and always send its verified scope:
 | `GET /v1/documents?entity_kind=…&entity_id=…`, document and immutable version GETs | `documents.document.read` and current owner read for every link |
 | Stage, PUT bytes, finalize, or create/redeem an original download grant | `documents.upload` and the owner's attach grant for publication; `documents.version.read` and owner read for download |
 | `GET /v1/documents/{id}/versions/{n}/purchase-orders/{order}/mail-evidence` | Pinned original linked to that order, `documents.version.read` and current owner reads |
+| `GET /v1/documents/{id}/versions/{n}/purchase-orders/{order}/pdf-evidence` | Same read authorization and order link; bounded text PDF with version, digest and one-based page when text is available |
 | `POST /v2/procurement/proposals/by-plan/{plan}/purchase-orders/confirmation-preview` and v2 line confirmation GET | `procurement.purchase-order.read`; preview is read-only |
-| `POST /v1/procurement/proposals/by-plan/{plan}/purchase-orders/{order}/lines/{line}/supplier-confirmation` | `procurement.purchase-order.confirmation.write`; explicit action with revision, command ID and exact mail provenance |
+| `POST /v1/procurement/proposals/by-plan/{plan}/purchase-orders/{order}/lines/{line}/supplier-confirmation` | `procurement.purchase-order.confirmation.write`; explicit action with revision, command ID and at most one exact source (`mail_source` or `pdf_source`) |
 
 Render extraction as plain text; keep the version, SHA-256 and MIME part from
-the same response. Require matched order, supplier, line and quantity before
+the same EML response, or the one-based page from the same PDF response.
+Require matched order, supplier, line and quantity before
 offering confirmation. If the owner reports unsupported/ambiguous evidence,
-offer the existing manual review without `mail_source`. An access denial or
+offer the existing manual review without either source field. An access denial or
 owner outage is a distinct outcome. Native MSG can be retained as original
 bytes for the supported `IPM.Note` subset (up to 4 MiB); mail extraction is
-for supported EML only (up to 256 KiB).
+for supported EML only (up to 256 KiB). The separate [Backend PDF
+contract][source-documents-pdf-contract] covers the supported text subset and
+limits. Scans, encrypted PDFs and ambiguous layouts keep their original
+download and manual review paths.
 
 The private owner mapping covers Article, partner, v1 Sales quotation/order,
 standard and configured supplier quotation drafts separately, v1 issued
@@ -1032,12 +1044,22 @@ routes are extended; attach decisions are blocked at the edge, with the
 8 KiB preview/command and existing 10 MiB upload bounds. No store ports are
 published.
 
-The existing optional hosted inputs `source_article_documents=true`,
-`source_model_routing=true`, and `source_history=quick` select this flow.
-Normal PR CI does not run the joined proof. Omit `--article-documents` (and
-its dependent joined options) at the next launch to turn off Documents.
+Normal PR CI does not run the joined proof. For this issue a maintainer can
+run the existing nonpublishing workflow on the reviewed PR head, leaving all
+other inputs at their defaults:
 
-[source-documents-mail-contract]: https://github.com/erp4us-org/erp4us/blob/284061c5342b078d7cccb7bc47519f52f8af9bb0/docs/development/documents.md#business-references-and-ui-handoff
+```sh
+gh workflow run runtime-rehearsal.yml --ref sortie/issue-248 \
+  -f source_article_documents=true -f source_model_routing=true -f source_history=quick
+```
+
+Match `novamotion-source-workspace-<attempt>/source-workspace-images.json`
+to the Platform head and Backend pin, and review the seed, image build and
+evidence readback in the same attempt. Omit `--article-documents` (and its
+dependent joined options) at the next local launch to turn off Documents.
+
+[source-documents-mail-contract]: https://github.com/erp4us-org/erp4us/blob/fd469c7bcea20c73bd3a9ba13e7d77727e682234/docs/development/documents.md#business-references-and-ui-handoff
+[source-documents-pdf-contract]: https://github.com/erp4us-org/erp4us/blob/fd469c7bcea20c73bd3a9ba13e7d77727e682234/docs/development/documents.md#review-a-linked-supplier-text-pdf-625
 
 ###### Find seeded orders by number in the joined Workspace (#229, #233)
 

@@ -11,7 +11,7 @@ from novamotion_v2 import HERE
 from workspace_model_fixture import write_json
 
 
-BACKEND = "284061c5342b078d7cccb7bc47519f52f8af9bb0"
+BACKEND = "fd469c7bcea20c73bd3a9ba13e7d77727e682234"
 UI = "bb333663d0e280d786908181f21d963aaac91754"
 STORE_OVERLAY = HERE / "compose.source-documents-store.yaml"
 BUCKET = "article-documents"
@@ -132,8 +132,8 @@ def browser(work, ui, env, artifacts, spki, phase):
         cwd=ui, env=env | {
             "DOCUMENTS_TLS_SPKI": spki,
             "DOCUMENTS_SCOPE": str(work / "documents-scope.json"),
-             "DOCUMENTS_BOOKMARK": str(work / "documents-bookmark"),
-             "DOCUMENTS_PURCHASE": str(work / "documents-purchase.json"),
+            "DOCUMENTS_BOOKMARK": str(work / "documents-bookmark"),
+            "DOCUMENTS_PURCHASE": str(work / "documents-purchase.json"),
             "DOCUMENTS_ARTIFACTS": str(artifacts),
         }, check=True, timeout=180,
     )
