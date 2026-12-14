@@ -26,6 +26,10 @@ on:
         description: Rehearse partial delivery (requires Article documents, model routing and quick history)
         type: boolean
         default: false
+      source_shortage_inbox:
+        description: Rehearse verified company names and the shortage inbox (requires Article documents, model routing and quick history)
+        type: boolean
+        default: false
       numbered_purchase:
         description: Rehearse numbered purchase and receipt readback on the source candidates
         type: boolean
@@ -38,12 +42,16 @@ on:
         description: Rehearse the source Workspace assistant and AI & Models with a loopback mock
         type: boolean
         default: false
+      workspace_shortage:
+        description: Rehearse verified company names and the source Workspace shortage inbox
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: runtime-rehearsal-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.workspace_assistant && 'workspace-assistant' || inputs.article_pim && 'article-pim' || inputs.source_partial_fulfillment && 'source-partial-fulfillment' || inputs.source_article_documents && inputs.source_model_routing && 'source-joined' || inputs.source_article_documents && 'source-article-documents' || inputs.source_model_routing && 'source-model-routing' || inputs.source_workspace && 'source-workspace' || inputs.numbered_purchase && 'numbered-purchase' || 'standard' }}
+  group: runtime-rehearsal-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.workspace_shortage && 'workspace-shortage' || inputs.workspace_assistant && 'workspace-assistant' || inputs.article_pim && 'article-pim' || inputs.source_shortage_inbox && 'source-shortage-inbox' || inputs.source_partial_fulfillment && 'source-partial-fulfillment' || inputs.source_article_documents && inputs.source_model_routing && 'source-joined' || inputs.source_article_documents && 'source-article-documents' || inputs.source_model_routing && 'source-model-routing' || inputs.source_workspace && 'source-workspace' || inputs.numbered_purchase && 'numbered-purchase' || 'standard' }}
   cancel-in-progress: true
 
 jobs:
@@ -128,13 +136,13 @@ jobs:
         run: python3 -B scripts/rehearsal/exact_plan_grants.py
   material-allocation-lane:
     name: material-allocation (${{ matrix.lane }})
-    if: github.event_name == 'pull_request' || !inputs.workspace_assistant
+    if: github.event_name == 'pull_request' || (!inputs.workspace_assistant && !inputs.workspace_shortage)
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     strategy:
       fail-fast: false
       matrix:
-        lane: ${{ fromJSON(github.event_name == 'workflow_dispatch' && (inputs.article_pim && '["article-pim"]' || (inputs.source_workspace || inputs.source_model_routing || inputs.source_article_documents || inputs.source_partial_fulfillment) && '["v2-catalogs-reference"]' || inputs.numbered_purchase && '["v1-automation-receiving"]' || '["v2-catalogs-reference","v1-automation-receiving"]') || '["execution-quotes-search","v2-catalogs-reference","v1-automation-receiving"]') }}
+        lane: ${{ fromJSON(github.event_name == 'workflow_dispatch' && (inputs.article_pim && '["article-pim"]' || (inputs.source_workspace || inputs.source_model_routing || inputs.source_article_documents || inputs.source_partial_fulfillment || inputs.source_shortage_inbox) && '["v2-catalogs-reference"]' || inputs.numbered_purchase && '["v1-automation-receiving"]' || '["v2-catalogs-reference","v1-automation-receiving"]') || '["execution-quotes-search","v2-catalogs-reference","v1-automation-receiving"]') }}
     env:
       COMPOSE_PROJECT_NAME: allocation-${{ matrix.lane }}-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
@@ -166,12 +174,12 @@ jobs:
           TMPDIR: ${{ runner.temp }}
         run: python3 -B scripts/rehearsal/automation_receiving.py --qualified-identity
       - name: Measure the rich linked history with real OIDC
-        if: matrix.lane == 'v2-catalogs-reference' && github.event_name == 'workflow_dispatch' && !inputs.source_workspace && !inputs.source_model_routing && !inputs.source_article_documents && !inputs.source_partial_fulfillment
+        if: matrix.lane == 'v2-catalogs-reference' && github.event_name == 'workflow_dispatch' && !inputs.source_workspace && !inputs.source_model_routing && !inputs.source_article_documents && !inputs.source_partial_fulfillment && !inputs.source_shortage_inbox
         env:
           TMPDIR: ${{ runner.temp }}
         run: python3 -B scripts/rehearsal/material_allocation.py --qualified-identity --company-history rich
       - name: Rehearse search, BOM Explorer and history in the source Workspace with real OIDC
-        if: matrix.lane == 'v2-catalogs-reference' && github.event_name == 'workflow_dispatch' && (inputs.source_workspace || inputs.source_model_routing || inputs.source_article_documents || inputs.source_partial_fulfillment)
+        if: matrix.lane == 'v2-catalogs-reference' && github.event_name == 'workflow_dispatch' && (inputs.source_workspace || inputs.source_model_routing || inputs.source_article_documents || inputs.source_partial_fulfillment || inputs.source_shortage_inbox)
         env:
           TMPDIR: ${{ runner.temp }}
           SOURCE_HISTORY: ${{ inputs.source_history }}
@@ -181,8 +189,9 @@ jobs:
           ${{ inputs.source_article_documents && '--article-documents' || '' }}
           ${{ inputs.source_model_routing && '--model-routing' || '' }}
           ${{ inputs.source_partial_fulfillment && '--partial-fulfillment' || '' }}
+          ${{ inputs.source_shortage_inbox && '--shortage-inbox' || '' }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: ${{ !cancelled() && matrix.lane == 'v2-catalogs-reference' && github.event_name == 'workflow_dispatch' && (inputs.source_workspace || inputs.source_model_routing || inputs.source_article_documents || inputs.source_partial_fulfillment) }}
+        if: ${{ !cancelled() && matrix.lane == 'v2-catalogs-reference' && github.event_name == 'workflow_dispatch' && (inputs.source_workspace || inputs.source_model_routing || inputs.source_article_documents || inputs.source_partial_fulfillment || inputs.source_shortage_inbox) }}
         with:
           name: novamotion-source-workspace-${{ github.run_attempt }}
           path: |
@@ -190,6 +199,7 @@ jobs:
             ${{ runner.temp }}/novamotion-workspace/model-routing-images.json
             ${{ runner.temp }}/novamotion-workspace/source-workspace-images.json
             ${{ runner.temp }}/novamotion-workspace/partial-order.json
+            ${{ runner.temp }}/novamotion-workspace/shortage-evidence.json
           if-no-files-found: warn
           retention-days: 7
       - name: Verify the Automation journal and legacy transfer after scoped execution
@@ -215,7 +225,7 @@ jobs:
           retention-days: 7
   material-allocation:
     needs: material-allocation-lane
-    if: ${{ always() && (github.event_name == 'pull_request' || !inputs.workspace_assistant) }}
+    if: ${{ always() && (github.event_name == 'pull_request' || (!inputs.workspace_assistant && !inputs.workspace_shortage)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -224,7 +234,7 @@ jobs:
           LANE_RESULT: ${{ needs.material-allocation-lane.result }}
         run: test "$LANE_RESULT" = success
   workspace-assistant:
-    if: github.event_name == 'workflow_dispatch' && inputs.workspace_assistant
+    if: github.event_name == 'workflow_dispatch' && inputs.workspace_assistant && !inputs.workspace_shortage
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     env:
@@ -251,6 +261,32 @@ jobs:
             ${{ runner.temp }}/workspace-assistant/workspace-assistant-*.png
             ${{ runner.temp }}/workspace-assistant/workspace-assistant-images.json
           if-no-files-found: warn
+          retention-days: 7
+  workspace-shortage:
+    if: github.event_name == 'workflow_dispatch' && inputs.workspace_shortage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    env:
+      COMPOSE_PROJECT_NAME: workspace-shortage-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Verify the joined source Workspace names, shortage inbox and frozen evidence
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: >-
+          python3 -B scripts/rehearsal/workspace_shortage.py --qualified-identity
+          --artifacts "$RUNNER_TEMP/workspace-shortage"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: workspace-shortage-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/workspace-shortage/workspace-shortage.json
+          if-no-files-found: error
           retention-days: 7
   reset-reseed:
     if: github.event_name == 'pull_request'

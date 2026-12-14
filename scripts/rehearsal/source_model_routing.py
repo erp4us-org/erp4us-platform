@@ -66,9 +66,11 @@ def browser(work, ui, env, artifacts, spki, phase):
     )
 
 
-def recreate(identity, compose, env, backend, run, capture):
+def recreate(identity, compose, env, backend, run, capture, *, before_recreate=None):
     container = capture("ps", "-q", "registry")
     ledger = capture("exec", "-T", "registry", "sha256sum", LEDGER)
+    if before_recreate:
+        before_recreate()
     run("up", "-d", "--no-build", "--no-deps", "--force-recreate", "registry")
     wait_registry(identity, compose, env, cwd=backend)
     if not container.strip() or container == capture("ps", "-q", "registry"):

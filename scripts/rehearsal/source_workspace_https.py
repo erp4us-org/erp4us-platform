@@ -1,6 +1,7 @@
 """Serve quick NovaMotion source capabilities through one disposable HTTPS Workspace."""
 
 from base64 import b64encode
+from functools import partial
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -19,6 +20,7 @@ import source_documents
 import source_model_routing
 from workspace_assistant import report_images, wait_registry
 from workspace_model_fixture import write_json
+import workspace_shortage
 
 
 OWNERS = ("master-data", "manufacturing", "procurement", "sales", "inventory")
@@ -34,20 +36,24 @@ def partial_warehouses():
 
 
 class SourceWorkspaceHttps:
-    def __init__(self, *, documents, model_routing, partial_fulfillment=False):
+    def __init__(self, *, documents, model_routing, partial_fulfillment=False, shortage_inbox=False):
         self.documents = documents
         self.model_routing = model_routing
         self.partial_fulfillment = partial_fulfillment
+        self.shortage_inbox = shortage_inbox
+        self.shortage = None
         self.capabilities = tuple(module for enabled, module in (
             (documents, source_documents), (model_routing, source_model_routing),
         ) if enabled)
         pins = source_documents if documents else source_model_routing
         self.backend_revision = source_documents.JOINED_BACKEND if documents and model_routing else pins.BACKEND
         self.ui_revision = pins.UI
-        if partial_fulfillment:
+        if partial_fulfillment or shortage_inbox:
             self.backend_revision = PARTIAL_BACKEND
             self.ui_revision = PARTIAL_UI
         self.store_overlays = tuple(module.STORE_OVERLAY for module in self.capabilities)
+        if shortage_inbox:
+            self.store_overlays += (workspace_shortage.STORE_OVERLAY,)
 
     def prepare(self, work, backend, ui, identity, manifest, env):
         prepare_https_identity(backend, identity)
@@ -58,7 +64,8 @@ class SourceWorkspaceHttps:
         [neighbor] = [company["organization"] for company in catalog["companies"]
                       if company["prefix"] == REFERENCE_COMPANY]
         scope = {"tenant": tenant, "organization": LEGACY_ORGANIZATION, "otherOrganization": neighbor}
-        users = runpy.run_path(str(backend / "scripts/preview-identity.py"))["USERS"]
+        preview = runpy.run_path(str(backend / "scripts/preview-identity.py"))
+        users = preview["USERS"]
         policy_path = identity / "identity-policy.json"
         policy = json.loads(policy_path.read_text())
         for role in ("production", "auditor"):
@@ -74,6 +81,19 @@ class SourceWorkspaceHttps:
                 )
         if self.partial_fulfillment:
             write_json(work / "partial-scope.json", scope | {"warehouses": partial_warehouses()})
+        if self.shortage_inbox:
+            # Production already has both reads in Automation. Give the
+            # auditor only those same two reads there, for personal state.
+            policy["principals"][users["auditor"]]["grants"].append({
+                "tenant_id": tenant, "organization_id": neighbor,
+                "permissions": workspace_shortage.EVIDENCE_READ,
+            })
+            [timber] = [company["organization"] for company in catalog["companies"] if company["prefix"] == "NM2-TIM"]
+            shortage_scope = workspace_shortage.prepare_evidence(
+                backend, tenant, neighbor, timber, users, preview["OTHER"][0], joined=True,
+            )
+            self.shortage = workspace_shortage.ShortageFixture(work, shortage_scope)
+            env.update(self.shortage.environment(work, backend, self.backend_revision))
         write_json(policy_path, policy)
         oidc = {
             "workspaceOrigin": WORKSPACE_ORIGIN, "issuer": HTTPS_ISSUER, "clientId": "erp4us-workspace",
@@ -82,6 +102,8 @@ class SourceWorkspaceHttps:
         # exposes model administration through its verified grant.
         if self.model_routing and not self.documents:
             oidc["workspaceAssistant"] = True
+        if self.shortage_inbox:
+            oidc["workspaceNotifications"] = True
         write_json(work / "demo-oidc.json", oidc)
 
         env = env | {
@@ -108,6 +130,8 @@ class SourceWorkspaceHttps:
             # Compose replaces the edge's server config by mount target. The
             # assistant config also includes the Documents routes when mounted.
             overlays.extend((HERE / "compose.workspace-assistant.yaml", HERE / "compose.source-model-routing.yaml"))
+        if self.shortage_inbox:
+            overlays.append(workspace_shortage.RUNTIME_OVERLAY)
         return [*compose, *(arg for overlay in overlays for arg in ("-f", str(overlay)))]
 
     def check_networks(self, compose, env, cwd):
@@ -133,12 +157,20 @@ class SourceWorkspaceHttps:
             or services["registry"].get("network_mode") != "service:registry-peer"
         ):
             raise RuntimeError("Registry and its mock must share a private network namespace")
+        if self.shortage_inbox and (
+            services["shortage-seed"].get("network_mode") != "service:mongo"
+            or any(set(services[name]["networks"]) != {"default"}
+                   for name in ("mongo", "shortage-nats", "inventory-shortage-relay"))
+        ):
+            raise RuntimeError("The shortage fixture, broker and relay must keep their private store boundaries")
 
     def prepare_browser(self, ui):
         for module in self.capabilities:
             module.prepare_browser(ui)
         if self.partial_fulfillment:
             shutil.copyfile(HERE / "source-partial-fulfillment.ts", ui / "tests/platform-source-partial-fulfillment.spec.ts")
+        if self.shortage_inbox:
+            workspace_shortage.prepare_browser(ui)
 
     def rehearse_partial(self, work, ui, env, artifacts, spki, run, serve):
         # Use the owner's physical opening seed for separate, stable warehouse
@@ -170,6 +202,9 @@ class SourceWorkspaceHttps:
         try:
             for service in (*owners, "workspace-ui"):
                 run("build", service, timeout=2400)
+            if self.shortage:
+                run("build", "shortage-seed", timeout=2400)
+                self.shortage.start_broker(compose, env, run)
             run("up", "-d", "--no-build", "preview-identity")
             if self.documents:
                 source_documents.start_store(work, compose, env, backend, run)
@@ -190,12 +225,17 @@ class SourceWorkspaceHttps:
                 wait_https(identity, WORKSPACE_ORIGIN + "/v1/documents", status=401)
             if self.model_routing:
                 wait_registry(identity, compose, env, cwd=backend)
+            if self.shortage:
+                wait_https(identity, WORKSPACE_ORIGIN + workspace_shortage.INBOX, status=401)
+                message = self.shortage.seed(compose, env, run)
 
             services = [*OWNERS, "preview-identity", "mongo", "workspace-ui", "workspace-https", *owners]
             if self.documents:
                 services.append("document-objects")
             if self.model_routing:
                 services.append("registry-peer")
+            if self.shortage:
+                services.extend(("shortage-nats", "inventory-shortage-relay"))
             artifacts.mkdir(parents=True, exist_ok=True)
             receipt = ("source-workspace-images.json" if self.documents else "model-routing-images.json")
             write_json(artifacts / receipt, {
@@ -214,8 +254,16 @@ class SourceWorkspaceHttps:
                 name: value for name, value in env.items()
                 if name not in ("DOCUMENTS_FIXTURE_MONGO_PASSWORD", "DOCUMENTS_STORAGE_KEY_ID",
                                 "ASSISTANT_MONGO_PASSWORD")
+                and not (name.startswith("WORKSPACE_SHORTAGE_") and name.endswith("_PASSWORD"))
             } | {"NODE_EXTRA_CA_CERTS": str(certificate)}
-            browser_args = (work, ui, browser_env, artifacts, b64encode(sha256(spki).digest()).decode())
+            fingerprint = b64encode(sha256(spki).digest()).decode()
+            browser_args = (work, ui, browser_env, artifacts, fingerprint)
+            shortage_browser = None
+            if self.shortage and not serve:
+                shortage_browser = partial(
+                    workspace_shortage.browser, work, ui, browser_env, self.shortage.scope, fingerprint,
+                )
+                shortage_browser("joined")
 
             if self.partial_fulfillment:
                 self.rehearse_partial(*browser_args, run, serve)
@@ -228,7 +276,19 @@ class SourceWorkspaceHttps:
                 run("restart", "mongo", "document-objects", "documents")
                 source_documents.wait_ready(compose, env, backend)
             if self.model_routing:
-                source_model_routing.recreate(identity, compose, env, backend, run, capture)
+                replay = (partial(self.shortage.restart_and_replay, compose, env, run, message)
+                          if shortage_browser else None)
+                source_model_routing.recreate(identity, compose, env, backend, run, capture, before_recreate=replay)
+            if shortage_browser:
+                workspace_shortage.wait_ack(compose, env, self.shortage.passwords, 2)
+                shortage_browser("readback")
+                scope = self.shortage.scope
+                write_json(artifacts / "shortage-evidence.json", {
+                    "fixture_scope": {"tenant": scope["tenant"], "organization": scope["companies"][0]["id"]},
+                    "frozen_evidence": {key: scope[key] for key in ("order", "line", "plan", "notification")},
+                    "jetstream_acknowledged_sequences": [1, 2],
+                })
+            if self.model_routing:
                 source_model_routing.browser(*browser_args, "@restart")
             if self.documents:
                 source_documents.browser(*browser_args, "@readback")
