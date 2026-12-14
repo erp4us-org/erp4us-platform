@@ -168,14 +168,7 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      # images.lock has no published Backend and UI set yet: use the development fallback.
-      - name: Check out Backend main
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: erp4us-org/erp4us
-          ref: main
-          path: backend
-          persist-credentials: false
+      # Backend images come from images.lock; the UI has no published image yet (erp4us-ui#328).
       - name: Check out UI main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -187,7 +180,7 @@ jobs:
       - name: erpctl init and up; Keycloak login, assistant answer and document upload through the TLS proxy
         env:
           TMPDIR: ${{ runner.temp }}
-        run: python3 -B tests/integration/self_host.py --erpctl target/debug/erpctl --backend backend --ui ui
+        run: python3 -B tests/integration/self_host.py --erpctl target/debug/erpctl --ui ui
   quality-gate:
     needs: [impact, erpctl, compose-syntax, mongo-candidate-evidence, restricted-alpha-evidence, local-stack]
     if: ${{ always() }}

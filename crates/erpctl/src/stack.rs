@@ -566,6 +566,7 @@ pub fn up(root: &Path, platform: &Path, options: &UpOptions) -> Result<UpReport,
 
     let mut images = BTreeMap::new();
     let mut builds = Vec::new();
+    let mut pinned = Vec::new();
     let mut missing = Vec::new();
     for (name, profile, source) in IMAGES {
         let selected = profile.is_none_or(|profile| profiles.contains(&profile));
@@ -581,7 +582,12 @@ pub fn up(root: &Path, platform: &Path, options: &UpOptions) -> Result<UpReport,
                 }
                 local_tag(name)
             }
-            (None, Some(reference)) => reference.clone(),
+            (None, Some(reference)) => {
+                if selected {
+                    pinned.push(reference.clone());
+                }
+                reference.clone()
+            }
             (None, None) => {
                 if selected {
                     missing.push(name);
@@ -629,6 +635,15 @@ pub fn up(root: &Path, platform: &Path, options: &UpOptions) -> Result<UpReport,
         "--quiet",
     ]);
     run(command, "pull", PULL_TIMEOUT)?;
+    // With a build overlay, `--ignore-buildable` also skips the services pinned in
+    // images.lock, so pull those by digest explicitly.
+    if selection.build {
+        for reference in &pinned {
+            let mut command = Command::new("docker");
+            command.args(["pull", "--quiet", reference.as_str()]);
+            run(command, "pull", PULL_TIMEOUT)?;
+        }
+    }
     let wait = options.wait_timeout.to_string();
     let mut command = stack.compose(&selection, &sources);
     command.args([
