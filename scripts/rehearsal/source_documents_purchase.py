@@ -71,10 +71,13 @@ def seed(work, compose):
     assert procurement.ok(200, "POST", root + "/purchase-orders", command, subject=issuer, scope=scope) == batch
     [order] = batch["purchase_orders"]
     [line] = order["lines"]
-    assert (batch["state"], order["purchase_order_number"], line["pieces"]) == ("issued", "PO-00000001", "2")
+    saved = procurement.ok(200, "GET", f"/v1/procurement/purchase-orders/{order['purchase_order_id']}",
+                           subject=issuer, scope=scope)
+    assert (saved["state"], saved["purchase_order_number"], line["pieces"]) == ("issued", "PO-00000001", "2")
+    assert (saved["plan_id"], saved["order"]) == (plan, order)
     (work / "documents-purchase.json").write_text(json.dumps({
         "plan": plan, "order": order["purchase_order_id"], "line": line["purchase_line_id"],
-        "number": order["purchase_order_number"], "supplier": order["supplier"], "pieces": line["pieces"],
+        "number": saved["purchase_order_number"], "supplier": order["supplier"], "pieces": line["pieces"],
         "requestedDate": requested_date, "confirmedDate": "2027-03-17", "confirmationCommand": key("confirm"),
     }), encoding="utf-8")
 

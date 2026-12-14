@@ -937,6 +937,12 @@ both for the standard source Workspace.
 Every Documents profile uses the ordinary `services/documents/Dockerfile`
 and the root context from the [reviewed Backend pin][source-documents-backend],
 including the [context allowlist fix][source-documents-build-fix].
+To verify just that image on a machine with headroom, use a clean checkout of
+that Backend revision and run from its root:
+
+```sh
+docker build --platform linux/amd64 -f services/documents/Dockerfile .
+```
 
 For static validation, replace `--qualified-identity` with `--check-config`
 and omit `--serve`. For cross-owner live evidence on the reviewed ref, select

@@ -155,9 +155,14 @@ test('@mail-apply uploads an original, reviews without writes, then explicitly r
         purchase_order_id: purchase.order, purchase_line_id: purchase.line,
         supplier: purchase.supplier, ordered_pieces: purchase.pieces,
       } },
-      extracted: { unrecognized_lines: [], proposed_delivery_date: {
-        status: 'extracted', value: purchase.confirmedDate, source_lines: [5],
-      } },
+      extracted: {
+        unrecognized_lines: [],
+        supplier_code: { status: 'extracted', value: purchase.supplier.code, source_lines: [1] },
+        purchase_order_id: { status: 'extracted', value: purchase.order, source_lines: [2] },
+        purchase_line_id: { status: 'extracted', value: purchase.line, source_lines: [3] },
+        proposed_pieces: { status: 'extracted', value: purchase.pieces, source_lines: [4] },
+        proposed_delivery_date: { status: 'extracted', value: purchase.confirmedDate, source_lines: [5] },
+      },
     },
     current_confirmation: initial,
   });
