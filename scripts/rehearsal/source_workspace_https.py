@@ -133,6 +133,9 @@ class SourceWorkspaceHttps:
                        if (grant["tenant_id"], grant["organization_id"]) == (tenant, LEGACY_ORGANIZATION)]
             for module in self.capabilities:
                 grant["permissions"] = list(dict.fromkeys([*grant["permissions"], *module.GRANTS[role]]))
+            if self.full_joined:
+                # The central list requires a separate grant; linked record reads do not.
+                grant["permissions"].append("documents.directory.read")
             if self.partial_fulfillment:
                 # Only the operator can post an internal transfer. The
                 # auditor's grants are restricted to reads in this scope.

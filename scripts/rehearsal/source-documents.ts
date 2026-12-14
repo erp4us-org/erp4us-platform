@@ -137,7 +137,8 @@ test('@publish the author opens the seeded motor from central search and publish
   const article = new URL(page.url()).pathname.split('/').at(-1)!;
   expect(article).toMatch(new RegExp(`^${uuid}$`));
   expect(await status(page, `/v1/articles/${article}/document-attach-check`, authorization)).toBe(404);
-  expect(await status(page, `${root}/categories`, authorization)).toBe(404);
+  expect(await status(page, `${root}/categories`, authorization)).toBe(200);
+  expect(await status(page, `${root}/categories`, authorization, { method: 'POST' })).toBe(405);
 
   await uploadDatasheet(page, 'A', title);
   await expect(main.getByText('PDF stored.', { exact: false })).toBeVisible();
