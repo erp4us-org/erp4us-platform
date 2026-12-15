@@ -4,7 +4,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use erpctl::backup::{self, BackupError};
 use erpctl::config::{Channel, ConfigError, DeploymentConfig, Profile};
 use erpctl::docker::{self, ProbeError};
-use erpctl::stack::{self, InitOptions, StackError, StackProfile, UpOptions};
+use erpctl::stack::{self, AccessCommand, InitOptions, StackError, StackProfile, UpOptions};
 use serde::Serialize;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -99,6 +99,16 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
         args: Vec<OsString>,
     },
+    /// Add, remove and list the people who sign in (the same as Administration → Users).
+    User {
+        #[command(subcommand)]
+        command: UserCommand,
+    },
+    /// List the roles and their permissions (change them in Administration → Roles).
+    Role {
+        #[command(subcommand)]
+        command: RoleCommand,
+    },
     /// Inspect local deployment configuration, never secrets.
     Config {
         #[command(subcommand)]
@@ -118,6 +128,35 @@ enum BackupCommand {
     Verify { bundle: PathBuf },
     /// Restore a verified backup into an empty deployment of the same images.lock.
     Restore { bundle: PathBuf },
+}
+
+#[derive(Subcommand)]
+enum UserCommand {
+    /// Create a Keycloak account with a first password (shown once) and give it roles.
+    Add {
+        #[arg(long)]
+        email: String,
+        #[arg(long)]
+        first_name: String,
+        #[arg(long)]
+        last_name: String,
+        /// Role ID, e.g. administrator, sales, purchasing, warehouse; repeat for more.
+        #[arg(long = "role")]
+        roles: Vec<String>,
+    },
+    /// Delete the account and its roles. The last user administrator stays.
+    Remove {
+        #[arg(long)]
+        email: String,
+    },
+    /// List every person with roles, status and last sign-in.
+    List,
+}
+
+#[derive(Subcommand)]
+enum RoleCommand {
+    /// List the roles: predefined, changed and the company's own.
+    List,
 }
 
 #[derive(Subcommand)]
@@ -183,6 +222,8 @@ impl CliError {
             Self::Stack(StackError::Io(_)) => ("stack_io", 3),
             Self::Stack(StackError::DockerMissing) => ("docker_missing", 9),
             Self::Stack(StackError::Compose(_) | StackError::Timeout(_)) => ("compose_failed", 9),
+            Self::Stack(StackError::Refused(_)) => ("access_refused", 10),
+            Self::Stack(StackError::RegistryUnavailable) => ("registry_unavailable", 9),
             Self::Stack(_) => ("internal", 1),
             Self::Passthrough(_) => ("compose_failed", 9),
             Self::Backup(BackupError::Integrity(_)) => ("backup_integrity", 4),
@@ -375,6 +416,39 @@ fn run(
                 ),
             )
         }
+        Command::User { command } => {
+            let (command, verb) = match command {
+                UserCommand::Add {
+                    email,
+                    first_name,
+                    last_name,
+                    roles,
+                } => (
+                    AccessCommand::AddUser {
+                        email,
+                        first_name,
+                        last_name,
+                        roles,
+                    },
+                    "add",
+                ),
+                UserCommand::Remove { email } => (AccessCommand::RemoveUser { email }, "remove"),
+                UserCommand::List => (AccessCommand::ListUsers, "list"),
+            };
+            let answer = stack::access(root, platform, &command)?;
+            let text = match verb {
+                "add" => added_user(&answer),
+                "remove" => format!("Removed user {}", answer["removed"].as_str().unwrap_or("")),
+                _ => user_table(&answer),
+            };
+            write_result(output, &answer, format_args!("{text}"))
+        }
+        Command::Role {
+            command: RoleCommand::List,
+        } => {
+            let answer = stack::access(root, platform, &AccessCommand::ListRoles)?;
+            write_result(output, &answer, format_args!("{}", role_table(&answer)))
+        }
         Command::Config { command } => {
             let config = DeploymentConfig::load(root)?;
             match command {
@@ -434,6 +508,87 @@ fn endpoints(endpoints: &[stack::AdminEndpoint]) -> String {
                     stack::KEYCLOAK_ADMIN_PORT
                 )
             }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn text(value: &serde_json::Value) -> &str {
+    value.as_str().unwrap_or("-")
+}
+
+fn roles_of(value: &serde_json::Value) -> String {
+    let roles: Vec<&str> = value
+        .as_array()
+        .map(|roles| roles.iter().filter_map(|role| role.as_str()).collect())
+        .unwrap_or_default();
+    if roles.is_empty() {
+        "no roles".to_owned()
+    } else {
+        roles.join(", ")
+    }
+}
+
+fn added_user(answer: &serde_json::Value) -> String {
+    let user = &answer["user"];
+    format!(
+        "Added {} ({} {}) with {}.\nFirst password (shown only now; Keycloak asks for a new one at the first sign-in): {}\nTakes effect within {} seconds.",
+        text(&user["username"]),
+        text(&user["first_name"]),
+        text(&user["last_name"]),
+        roles_of(&user["roles"]),
+        text(&answer["first_password"]),
+        answer["takes_effect_within_seconds"],
+    )
+}
+
+fn user_table(answer: &serde_json::Value) -> String {
+    let users = answer["users"].as_array().cloned().unwrap_or_default();
+    if users.is_empty() {
+        return "No users".to_owned();
+    }
+    users
+        .iter()
+        .map(|user| {
+            format!(
+                "{}  {} {}  [{}]  {}  last sign-in: {}",
+                text(&user["username"]),
+                text(&user["first_name"]),
+                text(&user["last_name"]),
+                roles_of(&user["roles"]),
+                if user["enabled"].as_bool() == Some(true) {
+                    "enabled"
+                } else {
+                    "disabled"
+                },
+                text(&user["last_sign_in"]),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn role_table(answer: &serde_json::Value) -> String {
+    let roles = answer["roles"].as_array().cloned().unwrap_or_default();
+    roles
+        .iter()
+        .map(|role| {
+            let kind = match (role["predefined"].as_bool(), role["modified"].as_bool()) {
+                (Some(true), Some(true)) => "predefined, changed",
+                (Some(true), _) => "predefined",
+                _ => "own",
+            };
+            let count = |key: &str| role[key].as_array().map_or(0, Vec::len);
+            let new = match count("new_permissions") {
+                0 => String::new(),
+                n => format!(", {n} new in this release"),
+            };
+            format!(
+                "{}  {} ({kind})  {} permissions{new}",
+                text(&role["id"]),
+                text(&role["name"]),
+                count("permissions"),
+            )
         })
         .collect::<Vec<_>>()
         .join("\n")

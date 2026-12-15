@@ -19,7 +19,10 @@ use uuid::Uuid;
 
 use crate::config::{DeploymentConfig, private};
 
+mod access;
 mod generate;
+
+pub use access::AccessCommand;
 
 /// The installation's company scope; the NATS subjects carry the same tenant.
 pub const TENANT: &str = "ddcae139-c1e8-47d2-8b48-349cb6f30ce5";
@@ -81,6 +84,10 @@ pub enum StackError {
     Timeout(&'static str),
     #[error("cannot access the stack files ({0})")]
     Io(io::ErrorKind),
+    #[error("{0}")]
+    Refused(String),
+    #[error("Registry did not answer; start the stack with erpctl up and try again")]
+    RegistryUnavailable,
 }
 
 impl From<io::Error> for StackError {
@@ -891,6 +898,16 @@ pub fn down(root: &Path, platform: &Path, volumes: bool) -> Result<(), StackErro
         command.arg("--volumes");
     }
     run(command, "down", Duration::from_secs(600))
+}
+
+/// Manage users and roles of the installation's company through the running Registry.
+pub fn access(
+    root: &Path,
+    platform: &Path,
+    command: &AccessCommand,
+) -> Result<serde_json::Value, StackError> {
+    let stack = Stack::open(root, platform)?;
+    access::run(&stack, command)
 }
 
 /// Run any `docker compose` subcommand against the stack (logs, ps, exec, ...).

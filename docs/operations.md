@@ -59,6 +59,12 @@ client `erp4us-users` (realm-management `view-users`, `manage-users`, `view-even
 whose secret `KEYCLOAK_USERS_CLIENT_SECRET` is in `compose.env`; `identity-setup` creates
 or updates that client on every start.
 
+For the first administrator and for scripts, the same works on the command line while
+the stack runs: `erpctl user add --email E --first-name F --last-name L --role purchasing`
+(prints the first password once), `erpctl user remove --email E`, `erpctl user list` and
+`erpctl role list`. They run Registry's own checks inside its container, so the last user
+administrator cannot be removed there either (exit status 10).
+
 The assistant uses a deterministic test model until a provider is configured: copy
 `infrastructure/local-services/models.provider.example.yaml` outside Git, then set
 `ERP4US_MODEL_GATEWAY_CONFIG` (the copy), `ERP4US_MODEL_PROVIDER_KEY_FILE` (a file with

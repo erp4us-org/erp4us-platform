@@ -18,7 +18,8 @@ Usage:
             find the administrator, the article and the document again.
         (f) after (a): add a warehouse user through the users API, sign in as that user,
             change its roles and see the change apply, refuse to disable the last
-            administrator, then remove the user.
+            administrator, then remove the user; and the same with `erpctl user` and
+            `erpctl role`.
         (e) before (d): with the diagnostics profile and `erpctl agent`, list the service
             releases, restart Master Data and let an update to a broken image roll back,
             all through the admin API.
@@ -221,6 +222,29 @@ def users_and_roles(stack, call, article):
           "kept the last administrator, removed the user", flush=True)
 
 
+def command_line(erpctl, stack):
+    """`erpctl user` and `erpctl role` run Registry's own checks inside its container."""
+    base = [erpctl, "--root", stack.parent, "--platform-dir", PLATFORM, "--output", "json"]
+    json_of = lambda *args: json.loads(subprocess.check_output([*base, *args], timeout=120))
+    roles = {role["id"] for role in json_of("role", "list")["roles"]}
+    if not {"administrator", "sales", "purchasing", "warehouse"} <= roles:
+        raise RuntimeError(f"erpctl role list misses predefined roles: {sorted(roles)}")
+    email = f"mia.muster.{uuid4().hex[:8]}@example.com"
+    added = json_of("user", "add", "--email", email, "--first-name", "Mia", "--last-name", "Muster",
+                    "--role", "purchasing")
+    sign_in(Site(stack / "tls/ca.pem"), email, added["first_password"])
+    listed = {user["username"]: user for user in json_of("user", "list")["users"]}
+    if listed.get(email, {}).get("roles") != ["purchasing"]:
+        raise RuntimeError(f"erpctl user list does not show the new user: {sorted(listed)}")
+    json_of("user", "remove", "--email", email)
+    refused = subprocess.run([*base, "user", "remove", "--email", f"admin@{HOST}"],
+                             capture_output=True, timeout=120)
+    if refused.returncode != 10 or json.loads(refused.stderr)["code"] != "access_refused":
+        raise RuntimeError(f"erpctl must not remove the last administrator: {refused.stderr!r}")
+    print("    erpctl user add/list/remove and role list through Registry; the last administrator stays",
+          flush=True)
+
+
 def prove(erpctl, stack):
     site = Site(stack / "tls/ca.pem")
     status, _, index = site.request("GET", "/")
@@ -249,6 +273,7 @@ def prove(erpctl, stack):
     article = call.ok(201, "POST", "/v1/articles:register", {"sku": "NM-MOTOR", "name": "Servo motor"})
     print(f"    Master Data accepted the Keycloak token: Article {article['id']}", flush=True)
     users_and_roles(stack, call, article["id"])
+    command_line(erpctl, stack)
 
     answer = call.ok(200, "POST", "/v1/workspace/goals",
                      {"text": "Which parts mention Servo motor?", "mode": "assistant_v1", "allow_model": True})
