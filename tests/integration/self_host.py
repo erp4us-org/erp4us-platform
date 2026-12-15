@@ -184,6 +184,44 @@ def eventually(check, seconds):
     return True
 
 
+DIAGNOSE_USERS_CLIENT = r"""
+import base64, json, os, urllib.error, urllib.parse, urllib.request
+def req(path, data=None, token=None, host=None):
+    headers = {"Accept": "application/json"}
+    if token: headers["Authorization"] = "Bearer " + token
+    if host: headers["Host"] = host
+    if data: headers["Content-Type"] = "application/x-www-form-urlencoded"
+    r = urllib.request.Request("http://keycloak:8080" + path, data=data, headers=headers)
+    try:
+        with urllib.request.urlopen(r, timeout=10) as resp: return resp.status, resp.read()
+    except urllib.error.HTTPError as e: return e.code, e.read()
+form = urllib.parse.urlencode({"grant_type": "client_credentials", "client_id": "erp4us-users",
+    "client_secret": os.environ["USERS_CLIENT_SECRET"].strip()}).encode()
+for host in (None, "127.0.0.1:8180"):
+    status, body = req("/realms/erp4us/protocol/openid-connect/token", form, host=host)
+    print("token", host, status)
+    if status != 200: print(body[:300]); continue
+    token = json.loads(body)["access_token"]
+    claims = json.loads(base64.urlsafe_b64decode(token.split(".")[1] + "=="))
+    print("iss", claims.get("iss"), "roles", claims.get("resource_access", {}).get("realm-management"))
+    for path in ("/admin/realms/erp4us/users?briefRepresentation=true&first=0&max=1000", "/admin/realms/erp4us/events?type=LOGIN&max=1"):
+        status, body = req(path, token=token, host=host)
+        print(path.split("?")[0], host, status, body[:300])
+"""
+
+
+def diagnose_users_client(stack):
+    """Temporary: why Registry's Keycloak client is refused (status codes only, no secret)."""
+    subprocess.run([ERPCTL_FOR_DIAGNOSIS[0], "--root", stack.parent, "--platform-dir", PLATFORM,
+                    "compose", "--", "run", "--rm", "--no-deps", "identity-setup",
+                    "python", "-c", DIAGNOSE_USERS_CLIENT], timeout=120)
+    subprocess.run([ERPCTL_FOR_DIAGNOSIS[0], "--root", stack.parent, "--platform-dir", PLATFORM,
+                    "compose", "--", "logs", "registry", "keycloak", "--tail", "40"], timeout=120)
+
+
+ERPCTL_FOR_DIAGNOSIS = []
+
+
 def users_and_roles(stack, call, article):
     """Users and roles through Registry, applied by every owner without a new token."""
     areas = {area["id"]: area for area in call.ok(200, "GET", "/v1/admin/permissions")["areas"]}
@@ -193,7 +231,10 @@ def users_and_roles(stack, call, article):
     roles = {role["id"]: role for role in call.ok(200, "GET", "/v1/admin/roles")["roles"]}
     if not {"administrator", "sales", "purchasing", "warehouse"} <= roles.keys():
         raise RuntimeError(f"The predefined roles are missing: {sorted(roles)}")
-    users = call.ok(200, "GET", "/v1/admin/users")
+    status, users = call("GET", "/v1/admin/users")
+    if status != 200:
+        diagnose_users_client(stack)
+        raise RuntimeError(f"GET /v1/admin/users: HTTP {status} {users!r:.300}")
     admin = next(user for user in users["users"] if user["username"] == "admin")
     if admin["roles"] != ["administrator"]:
         raise RuntimeError(f"The first administrator must hold the Administrator role: {admin}")
@@ -222,6 +263,7 @@ def users_and_roles(stack, call, article):
 
 
 def prove(erpctl, stack):
+    ERPCTL_FOR_DIAGNOSIS[:] = [erpctl]
     site = Site(stack / "tls/ca.pem")
     status, _, index = site.request("GET", "/")
     if status != 200 or b"<html" not in index.lower():
