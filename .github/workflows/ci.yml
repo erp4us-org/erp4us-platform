@@ -15,7 +15,6 @@ jobs:
     timeout-minutes: 5
     outputs:
       mongo: ${{ steps.changed.outputs.mongo }}
-      restricted: ${{ steps.changed.outputs.restricted }}
       local: ${{ steps.changed.outputs.local }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -30,12 +29,6 @@ jobs:
           test "$(git rev-parse HEAD^1)" = "$BASE"
           git diff --name-only --no-renames "$BASE" HEAD -- infrastructure/mongo-candidate/ \
             > "$RUNNER_TEMP/mongo-changes"
-          git diff --name-only --no-renames "$BASE" HEAD -- .github/workflows/ci.yml \
-            infrastructure/alpha/restricted-development-alpha.json \
-            infrastructure/alpha/restricted-compose.json infrastructure/alpha/product-intake-94.json \
-            scripts/restricted-alpha-evidence.py scripts/plan-alpha-candidate.py \
-            scripts/alpha_product.py scripts/alpha_domain.py scripts/alpha3_candidate.py \
-            > "$RUNNER_TEMP/restricted-changes"
           git diff --name-only --no-renames "$BASE" HEAD -- .github/workflows/ci.yml compose.yaml \
             compose.build.yaml images.lock infrastructure/local-services/ infrastructure/proxy/ \
             infrastructure/identity/ infrastructure/keycloak/ infrastructure/compose/init-databases.sh \
@@ -43,7 +36,7 @@ jobs:
             infrastructure/compose/article-nats.conf crates/erpctl/src/stack.rs crates/erpctl/src/stack/ \
             crates/erpctl/src/main.rs tests/integration/self_host.py \
             > "$RUNNER_TEMP/local-changes"
-          for lane in mongo restricted local; do
+          for lane in mongo local; do
             selected=false
             if test -s "$RUNNER_TEMP/$lane-changes"; then selected=true; fi
             printf '%s=%s\n' "$lane" "$selected" >> "$GITHUB_OUTPUT"
@@ -64,20 +57,6 @@ jobs:
       - run: cargo build --locked -p erpctl
       - name: Generate a self-hosted stack and check its Compose model
         run: python3 -B tests/integration/self_host.py --erpctl target/debug/erpctl --check-config
-      - name: Offline signing with disposable keys
-        run: python3 tests/integration/erpctl_signing.py --erpctl target/debug/erpctl
-      - name: Verify alpha bundle bindings and deny unsafe Compose models
-        run: |
-          python3 tests/integration/erpctl_alpha_bundle.py --erpctl target/debug/erpctl
-          python3 -B tests/integration/erpctl_development_candidate.py --erpctl target/debug/erpctl
-      - name: Rehearse read-only reset preflight on an isolated synthetic demo
-        env:
-          COMPOSE_PROJECT_NAME: erp4us-demo-reset-${{ github.run_id }}-${{ github.run_attempt }}
-        run: python3 tests/integration/erpctl_demo_reset.py --erpctl target/debug/erpctl
-      - name: Rehearse authenticated single-service restart on the local daemon
-        env:
-          COMPOSE_PROJECT_NAME: erp4us-restart-agent-${{ github.run_id }}-${{ github.run_attempt }}
-        run: python3 tests/integration/erpctl_restart_agent.py --erpctl target/debug/erpctl
       - name: Require committed standalone lock (no implicit lock changes)
         if: always()
         run: git diff --exit-code -- Cargo.lock
@@ -114,9 +93,6 @@ jobs:
           python3 -B -m unittest discover -s tests/integration -p test_alpha_model_profile.py
       - name: Validate partial product intake boundaries
         run: |
-          python3 -B -m unittest discover -s tests/integration -p test_alpha_intake.py
-          python3 -B -m unittest discover -s tests/integration -p test_restricted_alpha_planner.py
-          bash -n scripts/restricted-alpha-host.sh
           node --check scripts/domain-alpha-browser.cjs
       - name: Rehearse public demo edge, limits and retained fixture data
         env:
@@ -175,7 +151,7 @@ jobs:
           TMPDIR: ${{ runner.temp }}
         run: python3 -B tests/integration/self_host.py --erpctl target/debug/erpctl
   quality-gate:
-    needs: [impact, erpctl, compose-syntax, mongo-candidate-evidence, restricted-alpha-evidence, local-stack]
+    needs: [impact, erpctl, compose-syntax, mongo-candidate-evidence, local-stack]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -184,7 +160,6 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           MONGO: ${{ needs.impact.outputs.mongo }}
-          RESTRICTED: ${{ needs.impact.outputs.restricted }}
           LOCAL: ${{ needs.impact.outputs.local }}
           RESULTS: ${{ toJSON(needs) }}
         run: |
@@ -198,7 +173,6 @@ jobs:
           expected = {"erpctl": "success", "compose-syntax": "success",
                       "impact": "success" if pr else "skipped"}
           for job, flag in (("mongo-candidate-evidence", "MONGO"),
-                            ("restricted-alpha-evidence", "RESTRICTED"),
                             ("local-stack", "LOCAL")):
               selected = os.environ[flag]
               if pr and selected not in ("true", "false"):
@@ -209,26 +183,3 @@ jobs:
               raise SystemExit(f"Expected {expected}; got {actual}")
           print(f"Verified CI results: {actual}")
           PY
-  restricted-alpha-evidence:
-    needs: impact
-    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || needs.impact.outputs.restricted == 'true') }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - name: Replay public scan evidence and exact manifest metadata without running images
-        env:
-          TMPDIR: ${{ runner.temp }}
-          REVIEWED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |
-          python3 -B scripts/restricted-alpha-evidence.py --out "$RUNNER_TEMP/restricted-evidence" \
-            --platform-sha "$REVIEWED_SHA" --candidate "$GITHUB_RUN_ID"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: restricted-alpha-public-evidence
-          path: ${{ runner.temp }}/restricted-evidence/
-          if-no-files-found: error
-          retention-days: 7

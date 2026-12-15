@@ -40,7 +40,7 @@ path of a login file (accounts `production`, `auditor`, …) when serving.
 
 | Script | What it rehearses | Called by |
 |---|---|---|
-| `runtime.sh [--check-config \| --erpctl PATH]` | Builds the seven owner images at the pinned Backend, runs the upstream integration tests and the UI's manual-purchase browser test on Platform Compose, then `tests/integration/erpctl_install.py` (signed install, update, recovery, backup). `--erpctl` reuses a prebuilt CLI. | `runtime-rehearsal.yml` (`pinned-runtime`) |
+| `runtime.sh [--check-config \| --erpctl PATH]` | Builds the seven owner images at the pinned Backend, runs the upstream integration tests and the UI's manual-purchase browser test on Platform Compose, `--erpctl` is accepted for compatibility and unused. | `runtime-rehearsal.yml` (`pinned-runtime`) |
 | `classified_catalog.py [--check-config]` | Classified NovaMotion catalog with scoped OIDC. | `pinned-runtime` |
 | `exact_plan_grants.py` | NATS subject, durable and grant checks across restart. | `exact-plan-grants` (every run) |
 | `material_allocation.py --qualified-identity [options]` | Order → material plan → purchase → receipt, quotes, Article search, v2 catalogs, and the joined source Workspace (`--source-workspace DIR`). `--check-config` renders only. | `material-allocation` lanes (nightly, dispatch) |
@@ -60,15 +60,14 @@ browser tests and overlays used by these launchers.
 `runtime-rehearsal.yml` runs `exact-plan-grants` on every PR and push. Nightly
 (or dispatched with `full_rehearsal=true`) it runs all material-allocation
 lanes plus `pinned-runtime`, `reset-reseed`, `operator-entry` and
-`alpha-bundle` (`tests/integration/erpctl_alpha_bundle.py`,
-`tests/integration/alpha_model_fixture.sh`). Other dispatch inputs
+`alpha-bundle` (`tests/integration/alpha_model_fixture.sh`). Other dispatch inputs
 (`source_*`, `article_pim`, `workspace_assistant`, `workspace_shortage`,
 `numbered_purchase`) select focused lanes. The `rehearsal` job is the required
 check that verifies the expected results and skips.
 
 ## Run locally
 
-Base rehearsal (builds its own `erpctl` unless `--erpctl` is given):
+Base rehearsal:
 
 ```sh
 bash scripts/rehearsal/runtime.sh

@@ -31,7 +31,7 @@ case "$variant" in
             "$HOME/contracts/bin/python" -B tests/contracts/test_article_reader.py -v
         else
             cargo build --locked -p erpctl
-            python3 tests/integration/erpctl_signing.py --erpctl target/debug/erpctl
+            python3 -B tests/integration/self_host.py --erpctl target/debug/erpctl --check-config
             docker --version
             docker compose version
             docker buildx version

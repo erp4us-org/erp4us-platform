@@ -1,7 +1,7 @@
 # erp4us Platform
 
 Installation and operation of [erp4us](https://github.com/erp4us-org/erp4us): Docker Compose
-files, the `erpctl` command-line tool, signed release manifests and cross-repository
+files, the `erpctl` command-line tool, the release manifest `images.lock` and cross-repository
 integration tests.
 
 > **Status: early development.** There is no production release yet. `erpctl up` runs the
@@ -36,7 +36,7 @@ Settings, a real model provider and users: [docs/operations.md](docs/operations.
 |---|---|
 | `compose.yaml` | The stack: core services plus the profiles `sales`, `purchasing`, `inventory`, `manufacturing`, `diagnostics` |
 | `images.lock` | erp4us image digests that `erpctl up` uses; `compose.build.yaml` is the development fallback |
-| `crates/erpctl` | Initialize, start and stop the stack; install, upgrade, back up and verify signed releases |
+| `crates/erpctl` | Initialize, start and stop the stack from `images.lock` |
 | `infrastructure` | MongoDB, NATS, Keycloak, Caddy and model gateway configuration |
 | `scripts/rehearsal` | Start the full stack from pinned Backend and UI revisions and run end-to-end checks |
 | `tests/integration` | Integration tests for `erpctl` and the stack |
@@ -49,7 +49,6 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 cargo build --locked -p erpctl
-python3 tests/integration/erpctl_signing.py --erpctl target/debug/erpctl
 python3 -B tests/integration/self_host.py --erpctl target/debug/erpctl --check-config
 ```
 

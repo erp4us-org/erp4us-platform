@@ -534,7 +534,7 @@ fn run(mut command: Command, operation: &'static str, timeout: Duration) -> Resu
             };
         }
         if started.elapsed() > timeout {
-            crate::compose::kill_process_group(&mut child)?;
+            crate::docker::kill_process_group(&mut child)?;
             child.wait()?;
             return Err(StackError::Timeout(operation));
         }
