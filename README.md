@@ -4,8 +4,8 @@ Installation and operation of [erp4us](https://github.com/erp4us-org/erp4us): Do
 files, the `erpctl` command-line tool, signed release manifests and cross-repository
 integration tests.
 
-> **Status: early development.** There is no production release yet, and the Backend and
-> UI images are not published as a pinned set yet (see [`images.lock`](images.lock)).
+> **Status: early development.** There is no production release yet. `erpctl up` runs the
+> Backend and UI images pinned by digest in [`images.lock`](images.lock).
 
 ## Quickstart
 
@@ -24,8 +24,7 @@ password in `.erp4us/stack/admin-password`; Keycloak then asks for a new one. Im
 `erpctl up --profile all` adds sales, purchasing, inventory, manufacturing and
 diagnostics; `erpctl down` stops the stack and keeps the data.
 
-Until `images.lock` lists published images, `erpctl up` names the missing ones. For
-development, build them from checkouts of
+For development, build the images from checkouts of
 [erp4us](https://github.com/erp4us-org/erp4us) and
 [erp4us-ui](https://github.com/erp4us-org/erp4us-ui):
 `erpctl up --build-from ../erp4us --ui-from ../erp4us-ui`.

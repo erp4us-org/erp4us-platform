@@ -24,6 +24,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import socket
 import ssl
 import subprocess
@@ -252,7 +253,13 @@ def check_config(erpctl, root):
     for path in ("compose.env", "admin-password"):
         if (stack / path).stat().st_mode & 0o077:
             raise SystemExit(f"{path} must be private")
-    denied = subprocess.run([erpctl, "--root", root, "--platform-dir", PLATFORM, "--output", "json", "up"],
+    # A platform copy whose images.lock lacks the UI image: up must refuse it.
+    unpublished = root.parent / "unpublished-platform"
+    shutil.copytree(PLATFORM, unpublished, ignore=shutil.ignore_patterns(".git", "target"))
+    lock = unpublished / "images.lock"
+    lock.write_text("".join("ui=\n" if line.startswith("ui=") else line
+                            for line in lock.read_text().splitlines(keepends=True)))
+    denied = subprocess.run([erpctl, "--root", root, "--platform-dir", unpublished, "--output", "json", "up"],
                             capture_output=True, timeout=60)
     if denied.returncode != 5 or json.loads(denied.stderr)["code"] != "images_unpublished":
         raise SystemExit(f"up must refuse unpublished images without a build: {denied.stderr!r}")
@@ -274,14 +281,14 @@ def main():
         if args.check_config:
             check_config(erpctl, root)
             return
-        if not args.ui:
-            parser.error("--ui is required without --check-config")
         base = [erpctl, "--root", root, "--platform-dir", PLATFORM]
         started = monotonic()
         try:
-            # Backend images come from images.lock unless --backend builds them from a checkout.
+            # Images come from images.lock unless --backend/--ui build them from a checkout.
             build = ["--build-from", args.backend.resolve()] if args.backend else []
-            subprocess.run([*base, "up", *build, "--ui-from", args.ui.resolve()],
+            if args.ui:
+                build += ["--ui-from", args.ui.resolve()]
+            subprocess.run([*base, "up", *build],
                            check=True, timeout=5400)
             print(f"erpctl up finished in {monotonic() - started:.0f} s", flush=True)
             prove(erpctl, root / "stack")
