@@ -204,8 +204,5 @@ failover); one NATS with JetStream carries events.
 | `manufacturing` | Products, BOMs, production runs | `manufacturing` | — |
 | `diagnostics` | Health/runtime reads | `diagnostics` | — |
 
-The rehearsals in `scripts/rehearsal` still run the former per-service overlays from a
-Backend checkout; they live in `infrastructure/compose/legacy/` until the rehearsals move
-to `compose.yaml` ([#258](https://github.com/erp4us-org/erp4us-platform/issues/258),
-[#259](https://github.com/erp4us-org/erp4us-platform/issues/259)). Validate without starting:
+Validate without starting:
 `python3 -B tests/integration/self_host.py --erpctl target/debug/erpctl --check-config`.

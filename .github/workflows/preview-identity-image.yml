@@ -1,5 +1,5 @@
 name: Preview identity image
-# Build the patched Keycloak once and publish it, so rehearsals pull it instead of
+# Build the patched Keycloak once and publish it, so the stack and the theme test pull it instead of
 # compiling Keycloak with Maven on every run. The tag is derived from the Dockerfile
 # and patch, so a changed recipe never reuses an old image.
 on:
