@@ -1,7 +1,0 @@
-# Enrich the verified fixture actor in Master Data; this file grants no access.
-services:
-  master-data:
-    environment:
-      MASTER_DATA_SESSION_DISPLAY_NAMES: /etc/erp4us/session-display-names.json
-    volumes:
-      - ${DOCUMENTS_WORK:?}/session-display-names.json:/etc/erp4us/session-display-names.json:ro
