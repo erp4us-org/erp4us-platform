@@ -229,9 +229,10 @@ def check_config(erpctl, root):
             raise SystemExit(f"Network {name} must be internal by default")
     erp4us = {"master-data", "registry", "documents", "delivery-init", "article-relay", "article-receipts",
               "article-replay", "article-config-reader", "registry-ledger", "ui", "sales", "sales-relay",
-              "procurement", "procurement-consumer-init", "procurement-worker", "inventory",
-              "inventory-consumer-init", "inventory-worker", "inventory-plan-relay", "manufacturing",
-              "diagnostics"}
+              "procurement", "procurement-consumer-init", "procurement-worker", "procurement-relay",
+              "procurement-purchase-receipts", "inventory", "inventory-consumer-init", "inventory-worker",
+              "inventory-plan-relay", "inventory-purchase-worker", "inventory-purchase-relay",
+              "manufacturing", "diagnostics"}
     for name, service in services.items():
         image = service["image"]
         if name in erp4us:

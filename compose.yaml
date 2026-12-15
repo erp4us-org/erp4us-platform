@@ -110,7 +110,9 @@ services:
       DEV_NATS_SALES_RELAY_PASSWORD: "\"${NATS_SALES_RELAY_PASSWORD:?Run erpctl init}\""
       DEV_NATS_INVENTORY_PASSWORD: "\"${NATS_INVENTORY_PASSWORD:?Run erpctl init}\""
       DEV_NATS_INVENTORY_PLAN_PASSWORD: "\"${NATS_INVENTORY_PLAN_PASSWORD:?Run erpctl init}\""
+      DEV_NATS_INVENTORY_RELAY_PASSWORD: "\"${NATS_INVENTORY_RELAY_PASSWORD:?Run erpctl init}\""
       DEV_NATS_PROCUREMENT_PASSWORD: "\"${NATS_PROCUREMENT_PASSWORD:?Run erpctl init}\""
+      DEV_NATS_PROCUREMENT_RELAY_PASSWORD: "\"${NATS_PROCUREMENT_RELAY_PASSWORD:?Run erpctl init}\""
     volumes:
       - ./infrastructure/compose/article-nats.conf:/etc/nats/article-nats.conf:ro
       - jetstream-data:/data
@@ -564,6 +566,38 @@ services:
         condition: service_completed_successfully
       procurement-consumer-init:
         condition: service_completed_successfully
+  # Publishes issued and cancelled purchase orders so Inventory can receive against them.
+  procurement-relay:
+    <<: *hardened
+    profiles: [purchasing]
+    image: *procurement
+    command: ["relay"]
+    restart: unless-stopped
+    environment:
+      <<: *procurement-scope
+      PROCUREMENT_MONGO_URI: *procurement-db
+      NATS_PASSWORD: ${NATS_PROCUREMENT_RELAY_PASSWORD}
+    depends_on:
+      mongo-users:
+        condition: service_completed_successfully
+      delivery-init:
+        condition: service_completed_successfully
+  # Tracks received quantities on purchase orders from Inventory's goods receipts.
+  procurement-purchase-receipts:
+    <<: *hardened
+    profiles: [purchasing]
+    image: *procurement
+    command: ["consume-purchase-receipts"]
+    restart: unless-stopped
+    environment:
+      <<: *procurement-scope
+      PROCUREMENT_MONGO_URI: *procurement-db
+      NATS_PASSWORD: ${NATS_PROCUREMENT_PASSWORD}
+    depends_on:
+      mongo-users:
+        condition: service_completed_successfully
+      procurement-consumer-init:
+        condition: service_completed_successfully
 
   # --- inventory: stock, reservations, receipts, shipments ----------------------------
   inventory:
@@ -619,6 +653,38 @@ services:
       <<: *warehouse
       INVENTORY_MONGO_URI: *inventory-db
       NATS_PASSWORD: ${NATS_INVENTORY_PLAN_PASSWORD}
+    depends_on:
+      mongo-users:
+        condition: service_completed_successfully
+      delivery-init:
+        condition: service_completed_successfully
+  # Learns issued purchase orders so goods can be received against them.
+  inventory-purchase-worker:
+    <<: *hardened
+    profiles: [inventory]
+    image: *inventory
+    command: ["consume-purchase-orders"]
+    restart: unless-stopped
+    environment:
+      <<: *warehouse
+      INVENTORY_MONGO_URI: *inventory-db
+      NATS_PASSWORD: ${NATS_INVENTORY_PASSWORD}
+    depends_on:
+      mongo-users:
+        condition: service_completed_successfully
+      inventory-consumer-init:
+        condition: service_completed_successfully
+  # Publishes recorded goods receipts back to Procurement.
+  inventory-purchase-relay:
+    <<: *hardened
+    profiles: [inventory]
+    image: *inventory
+    command: ["relay-purchase-receipts"]
+    restart: unless-stopped
+    environment:
+      <<: *warehouse
+      INVENTORY_MONGO_URI: *inventory-db
+      NATS_PASSWORD: ${NATS_INVENTORY_RELAY_PASSWORD}
     depends_on:
       mongo-users:
         condition: service_completed_successfully
