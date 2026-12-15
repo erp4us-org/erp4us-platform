@@ -96,6 +96,8 @@
     "registry.observer.manage",
     "registry.workspace-model.admin",
     "registry.workspace-model.policy.write",
+    "sales.order.cancel",
+    "sales.order.change",
     "sales.order.confirm",
     "sales.order.dispatch",
     "sales.order.draft.create",
