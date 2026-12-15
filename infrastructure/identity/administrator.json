@@ -110,6 +110,7 @@
     "sales.order.dispatch",
     "sales.order.draft.create",
     "sales.order.read",
+    "sales.order.service-done",
     "sales.quotation.convert",
     "sales.quotation.draft.write",
     "sales.quotation.issue",
