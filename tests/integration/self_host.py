@@ -274,14 +274,14 @@ def main():
         if args.check_config:
             check_config(erpctl, root)
             return
-        if not args.ui:
-            parser.error("--ui is required without --check-config")
         base = [erpctl, "--root", root, "--platform-dir", PLATFORM]
         started = monotonic()
         try:
-            # Backend images come from images.lock unless --backend builds them from a checkout.
+            # Images come from images.lock unless --backend/--ui build them from a checkout.
             build = ["--build-from", args.backend.resolve()] if args.backend else []
-            subprocess.run([*base, "up", *build, "--ui-from", args.ui.resolve()],
+            if args.ui:
+                build += ["--ui-from", args.ui.resolve()]
+            subprocess.run([*base, "up", *build],
                            check=True, timeout=5400)
             print(f"erpctl up finished in {monotonic() - started:.0f} s", flush=True)
             prove(erpctl, root / "stack")
