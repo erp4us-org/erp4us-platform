@@ -43,12 +43,6 @@ FORMAT = ('{{.ID}}\t{{.Label "com.docker.compose.project"}}'
 SERVICE = re.compile(r"[a-z0-9][a-z0-9_.-]{0,62}")
 CONTAINER_ID = re.compile(r"[a-f0-9]{64}")
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}")
-SOURCE_REVISION = re.compile(r"[a-f0-9]{40}")
-COMPONENT_VERSION = re.compile(r"[a-zA-Z0-9.+-]{1,128}")
-IMAGE_MANIFEST_TYPES = {
-    "application/vnd.oci.image.manifest.v1+json",
-    "application/vnd.docker.distribution.manifest.v2+json",
-}
 IMAGE_REF = re.compile(
     r"(?:[a-z0-9.-]+(?::[0-9]{1,5})?/)?"
     r"(?:[a-z0-9]+(?:[._-]+[a-z0-9]+)*/)*[a-z0-9]+(?:[._-]+[a-z0-9]+)*"
@@ -70,9 +64,6 @@ REPLICA_FORMAT = ('[{{json .ID}},{{json (.Label "com.docker.compose.project")}},
 INSPECT_FORMAT = ('{{.State.Status}}\t{{.State.StartedAt}}\t{{.RestartCount}}\t'
                   '{{json .Config.Image}}\t{{.Image}}\t'
                   '{{range .Mounts}}{{if eq .Type "volume"}}v{{end}}{{end}}')
-MANIFEST_DESCRIPTOR_FORMAT = ('\t{{with index . "ImageManifestDescriptor"}}'
-                              '[{{json (index . "mediaType")}},{{json (index . "digest")}}]'
-                              '{{else}}null{{end}}')
 
 
 class ObservationFailed(Exception):
@@ -241,16 +232,15 @@ def resource_metrics(identifier, deadline):
             measured_count(working_set), measured_count(memory.get("limit")))
 
 
-def observe_instance(replica, identifier, deadline, writable_size, provenance=None):
+def observe_instance(replica, identifier, deadline, writable_size):
     inspected_at = now_ms()
-    inspect_format = INSPECT_FORMAT if provenance is None else INSPECT_FORMAT + MANIFEST_DESCRIPTOR_FORMAT
     fields = docker(
-        ["container", "inspect", "--format", inspect_format, identifier], 4096,
+        ["container", "inspect", "--format", INSPECT_FORMAT, identifier], 4096,
         deadline=deadline,
     ).decode("ascii").removesuffix("\n").split("\t")
-    if len(fields) != (6 if provenance is None else 7):
+    if len(fields) != 6:
         raise ObservationFailed
-    state, wire_start, restarts, image, image_id, volumes = fields[:6]
+    state, wire_start, restarts, image, image_id, volumes = fields
     if not re.fullmatch(r"v{0,256}", volumes):
         raise ObservationFailed
     started = timestamp_ms(wire_start.encode("ascii"))
@@ -286,7 +276,7 @@ def observe_instance(replica, identifier, deadline, writable_size, provenance=No
             size = measure("unavailable")
     ref_without_digest = ref.partition("@")[0] if ref else ""
     _, tag_separator, tag = ref_without_digest.rsplit("/", 1)[-1].partition(":")
-    instance = {
+    return {
         "replica": replica, "state": state, "observed_at_unix_ms": inspected_at,
         "started_at_unix_ms": started,
         "uptime_ms": (inspected_at - started) if state == "running" and started is not None else None,
@@ -297,71 +287,30 @@ def observe_instance(replica, identifier, deadline, writable_size, provenance=No
         "memory_limit_bytes": limit, "writable_layer_bytes": size,
         "volume_mount_count": len(volumes), "volume_used_bytes": measure("unsupported"),
     }
-    if provenance is not None:
-        descriptor = json.loads(fields[6])
-        project_build(instance, descriptor, provenance, deadline)
-    return instance
 
-
-def project_build(instance, descriptor, recorded, deadline):
-    observed_manifest = None
-    if isinstance(descriptor, list) and len(descriptor) == 2:
-        media_type, digest = descriptor
-        if (isinstance(media_type, str) and media_type in IMAGE_MANIFEST_TYPES
-                and isinstance(digest, str) and DIGEST.fullmatch(digest)):
-            observed_manifest = digest
-    build = recorded.get("build")
-    config = instance["image_config_digest"]
-    if build and config == build["config_digest"]:
-        # Older stores omit the descriptor. Confirm the daemon associates this
-        # config with the signed single-manifest pin. An index pin or a tag
-        # cannot establish which manifest the container selected.
-        if descriptor is None and (ref := instance["configured_image"]):
-            pin = ref.partition("@")[2]
-            if pin == build["manifest_digest"] == recorded["image"].partition("@")[2]:
-                try:
-                    references = json.loads(docker(
-                        ["image", "inspect", "--format", "{{json .RepoDigests}}", config],
-                        4096, deadline=deadline,
-                    ))
-                    if any(isinstance(item, str) and item.partition("@")[2] == pin
-                           for item in (references or [])):
-                        observed_manifest = pin
-                except (ObservationFailed, OSError, ValueError, TypeError):
-                    pass
-        if observed_manifest == build["manifest_digest"]:
-            instance["component_build"] = {
-                "state": "verified", "version": recorded["version"],
-                "source_revision": build["source_revision"], "built_at": build["built_at"],
-            }
-    instance.setdefault("component_build", {"state": "unknown"})
-    instance["image_manifest_digest"] = observed_manifest
-
-
-def observe_service(replicas, deadline, writable_size, provenance):
+def observe_service(replicas, deadline, writable_size):
     if replicas is None:
         return {"state": "unavailable", "instances": []}
     instances = []
     for replica, identifier in sorted(replicas.items()):
         try:
-            instances.append(observe_instance(replica, identifier, deadline, writable_size, provenance))
+            instances.append(observe_instance(replica, identifier, deadline, writable_size))
         except (ObservationFailed, OSError, ValueError):
             instances.append({"replica": replica, "state": "unavailable"})
     return {"state": "present" if replicas else "absent", "instances": instances}
 
 
-def runtime_inventory(project, services, writable_size, provenance=None):
+def runtime_inventory(project, services, writable_size):
     now = now_ms()
     deadline = time.monotonic() + 12
-    report = {"version": 2 if provenance is None else 3, "project": project, "state": "unavailable",
+    report = {"version": 2, "project": project, "state": "unavailable",
               "observed_at_unix_ms": None, "expires_at_unix_ms": None, "services": None}
     try:
         sources = configured_inventory(project, services, deadline)
     except (ObservationFailed, OSError, ValueError, TypeError, AttributeError):
         return report, None
     with ThreadPoolExecutor(max_workers=8) as pool:
-        samples = {service: pool.submit(observe_service, replicas, deadline, writable_size,
-                                        None if provenance is None else provenance.get(service, {}))
+        samples = {service: pool.submit(observe_service, replicas, deadline, writable_size)
                    for service, replicas in sources.items()}
         report.update(state="fresh", observed_at_unix_ms=now, expires_at_unix_ms=now + FRESH_MS,
                       services={service: sample.result() for service, sample in samples.items()})
@@ -628,90 +577,11 @@ def configured_sample(args, services, feeds):
     # Keep a log watermark at the start of the poll so the next interval can
     # collect lines emitted while this poll was inspecting other containers.
     now = now_ms()
-    versions = None
-    provenance = None
-    if args.component_provenance:
-        versions = release_versions(args, provenance=True)
-        provenance = versions.get("installed", {}).get("components") or {}
-    report, sources = runtime_inventory(args.project, services, args.writable_layer_size, provenance)
+    report, sources = runtime_inventory(args.project, services, args.writable_layer_size)
     report["logs"] = feeds.poll(sources or {}, now)
-    report["versions"] = versions if versions is not None else release_versions(args)
+    # Release versions came from erpctl's removed signed-manifest flow; images.lock is the release now.
+    report["versions"] = {"state": "not_configured"}
     return report
-
-
-def component_identities(components):
-    if components is None:
-        return None
-    if not isinstance(components, dict) or set(components) != {"master-data", "mongo"}:
-        raise ValueError("Invalid recorded components")
-    result = {}
-    for service, component in components.items():
-        version, image = component["version"], component["image"]
-        if (not COMPONENT_VERSION.fullmatch(version) or len(image) > 255 or
-                not IMAGE_REF.fullmatch(image) or not DIGEST.fullmatch(image.partition("@")[2])):
-            raise ValueError("Invalid component identity")
-        build = component["build"]
-        if build is not None:
-            manifest, config = build["manifest_digest"], build["config_digest"]
-            revision, built_at = build["source_revision"], build["built_at"]
-            if (not DIGEST.fullmatch(manifest) or not DIGEST.fullmatch(config) or
-                    not SOURCE_REVISION.fullmatch(revision)):
-                raise ValueError("Invalid component build")
-            if built_at is not None:
-                # The CLI validated RFC 3339; project only a bounded UTC timestamp.
-                if built_at.endswith("+00:00"):
-                    built_at = built_at.removesuffix("+00:00") + "Z"
-                if not STAMP.fullmatch(built_at.encode("ascii")):
-                    raise ValueError("Invalid component build timestamp")
-            build = {"manifest_digest": manifest, "config_digest": config,
-                     "source_revision": revision, "built_at": built_at}
-        result[service] = {"version": version, "image": image, "build": build}
-    return result
-
-
-def release_identity(record, provenance):
-    version = record["platform_version"]
-    digest = record["manifest_sha256"]
-    if (not re.fullmatch(r"[a-zA-Z0-9.-]{1,128}", version)
-            or not CONTAINER_ID.fullmatch(digest)):
-        raise ValueError("Invalid release identity")
-    identity = {"platform_version": version, "manifest_sha256": digest}
-    if provenance:
-        identity["components"] = component_identities(record.get("components"))
-    return identity
-
-
-def release_versions(args, provenance=False):
-    if args.erpctl_root is None:
-        return {"state": "not_configured"}
-    command = [args.erpctl, "--root", args.erpctl_root, "--output", "json",
-               "runtime-versions", "--project", args.project]
-    if args.candidate:
-        manifest, signature, policy, trust_pin = args.candidate
-        command.extend(["candidate", "--manifest", manifest, "--signature", signature,
-                        "--trust-policy", policy, "--trust-sha256", trust_pin])
-    try:
-        report = json.loads(bounded_command(command, 4096))
-        if report["project"] != args.project:
-            raise ObservationFailed
-        installed = release_identity(report["installed"], provenance)
-        supplied = report["candidate"]
-        if supplied["state"] == "verified" and supplied["relation"] in {
-            "older", "newer", "same", "version_conflict",
-        }:
-            candidate = dict(release_identity(supplied, provenance), state="verified", relation=supplied["relation"])
-            if provenance:
-                compatible = (supplied["relation"] in {"newer", "same"} and
-                              supplied.get("compatibility") == "compatible")
-                candidate["compatibility"] = "compatible" if compatible else "unknown"
-        elif supplied["state"] in {"not_configured", "unavailable"}:
-            candidate = {"state": supplied["state"]}
-        else:
-            raise ObservationFailed
-    except (ObservationFailed, OSError, ValueError, TypeError, KeyError, AttributeError):
-        return {"state": "unavailable"}
-    return {"state": "available", "observed_at_unix_ms": now_ms(), "installed": installed,
-            "candidate": candidate}
 
 
 def observe_configured(args, services, feeds, filename, temporary_name):
@@ -731,14 +601,8 @@ def main():
     parser.add_argument("--compose-env-file", default="/dev/null")
     parser.add_argument("--compose-profile", action="append", default=[])
     parser.add_argument("--event-catalog", type=Path, help="reviewed v2 event code policy")
-    parser.add_argument("--erpctl", default="erpctl", help="trusted local erpctl binary")
-    parser.add_argument("--erpctl-root", type=Path, help="registered development deployment for version metadata")
-    parser.add_argument("--candidate", nargs=4, metavar=("MANIFEST", "SIGNATURE", "POLICY", "TRUST_SHA256"),
-                        help="read-only candidate verification for --erpctl-root")
     parser.add_argument("--writable-layer-size", action="store_true",
                          help="opt in to Docker writable-layer size queries for v2")
-    parser.add_argument("--component-provenance", action="store_true",
-                         help="select the v3 artifact with verified component build identity")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--directory", type=Path)
     mode.add_argument("--snapshot", action="store_true", help="print one redacted observation")
@@ -757,11 +621,8 @@ def main():
                 or any(not SERVICE.fullmatch(service) for service in services)
                 or (args.compose_file and not services)):
             raise ValueError("Select 1–64 distinct configured service names")
-        if (args.writable_layer_size or args.event_catalog or args.erpctl_root
-                or args.component_provenance) and not services:
+        if (args.writable_layer_size or args.event_catalog) and not services:
             raise ValueError("Configured observation options require --compose-file or --service")
-        if args.candidate and not args.erpctl_root:
-            raise ValueError("--candidate requires --erpctl-root")
         feeds = EventFeeds(services, event_catalog(args.event_catalog, services))
     except (ObservationFailed, OSError, ValueError):
         parser.exit(1, "Observer cannot load a bounded Compose service list or event catalog\n")
@@ -788,8 +649,6 @@ def main():
             signal.signal(signal.SIGTERM, stop)
             filename = "observation-v2.json" if services else "observation-v1.json"
             temporary_name = "observation-v2.next" if services else "observation.next"
-            if args.component_provenance:
-                filename, temporary_name = "observation-v3.json", "observation-v3.next"
             try:
                 if services:
                     observe_configured(args, services, feeds, filename, temporary_name)
