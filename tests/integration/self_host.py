@@ -197,12 +197,19 @@ def req(path, data=None, token=None, host=None):
     except urllib.error.HTTPError as e: return e.code, e.read()
 form = urllib.parse.urlencode({"grant_type": "client_credentials", "client_id": "erp4us-users",
     "client_secret": os.environ["USERS_CLIENT_SECRET"].strip()}).encode()
-for host in (None, "127.0.0.1:8180"):
+master = urllib.parse.urlencode({"grant_type": "password", "client_id": "admin-cli", "username": "admin",
+    "password": os.environ["KEYCLOAK_ADMIN_PASSWORD"]}).encode()
+status, body = req("/realms/master/protocol/openid-connect/token", master)
+mt = json.loads(body)["access_token"]
+mc = json.loads(base64.urlsafe_b64decode(mt.split(".")[1] + "=="))
+print("master iss", mc.get("iss"), "users", req("/admin/realms/erp4us/users?max=1", token=mt)[0])
+for host in (None,):
     status, body = req("/realms/erp4us/protocol/openid-connect/token", form, host=host)
     print("token", host, status)
     if status != 200: print(body[:300]); continue
     token = json.loads(body)["access_token"]
     claims = json.loads(base64.urlsafe_b64decode(token.split(".")[1] + "=="))
+    print({k: claims.get(k) for k in ("typ", "azp", "sid", "aud", "scope")})
     print("iss", claims.get("iss"), "roles", claims.get("resource_access", {}).get("realm-management"))
     for path in ("/admin/realms/erp4us/users?briefRepresentation=true&first=0&max=1000", "/admin/realms/erp4us/events?type=LOGIN&max=1"):
         status, body = req(path, token=token, host=host)
