@@ -356,14 +356,16 @@ services:
         condition: service_completed_successfully
   registry-peer:
     # Registry accepts only literal loopback owners and binds 127.0.0.1; these bridges
-    # give it Master Data, Inventory and the gateway (TLS passes through unchanged).
+    # give it Master Data, Sales, Inventory, Procurement and the gateway (TLS passes through unchanged).
     <<: *python
     command:
       - python
       - -B
       - /opt/erp4us/bridge.py
       - 127.0.0.1:8080=master-data:8080
+      - 127.0.0.1:8092=sales:8092
       - 127.0.0.1:8093=inventory:8093
+      - 127.0.0.1:8094=procurement:8094
       - 127.0.0.1:4000=model-gateway:4000
       - 0.0.0.0:8096=127.0.0.1:8095
     restart: unless-stopped
