@@ -73,6 +73,8 @@
     "master-data.company-profile.read",
     "master-data.company-profile.write",
     "master-data.identity-directory.read",
+    "master-data.import.apply",
+    "master-data.import.check",
     "master-data.partner.addresses.write",
     "master-data.partner.details.write",
     "master-data.partner.read",
