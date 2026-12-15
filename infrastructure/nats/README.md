@@ -12,6 +12,17 @@ policy. Business event, business command, config event and critical
 diagnostic streams expire after 30, 7, 14 and 2 days, with byte caps and
 discard-new. Heartbeats and queries are not stored.
 
+One installation can serve several companies. The tenant is the scope token of
+every business subject (`v1.business.<tenant>.<domain>.event...`); each relay
+reads the outbox of every tenant and publishes each event on its own tenant's
+subject, and its NATS identity may publish only its own event types, for any
+tenant (`v1.business.*.`). Durables filter with a wildcard at the tenant token
+(except Procurement's material plan worker, which serves the configured
+company); provisioning widens an existing single-tenant durable in place,
+keeping its position. A durable is shared by all tenants, so
+a message being retried delays the others until it is acknowledged or
+quarantined.
+
 ## Production notes
 
 - Use a TLS `NATS_URL` with a verified server name and mount
@@ -20,7 +31,9 @@ discard-new. Heartbeats and queries are not stored.
 - Provision streams and grants with a separate operator identity; back up
   JetStream together with MongoDB (receipt/inbox state must match the broker).
 - `article-replay` reads the whole stream: treat it as a privileged operator
-  role. The demo receipt durable filters a single tenant; do not widen it.
+  role. Relay identities are trusted for every tenant of the installation, but
+  only for their own event types; where companies need stronger isolation, use
+  per-tenant grants or separate accounts.
 
 ## Relay heartbeat
 
