@@ -22,7 +22,9 @@ Open <https://erp4us.localhost> and sign in through Keycloak as `admin` with the
 password in `.erp4us/stack/admin-password`; Keycloak then asks for a new one. Import
 `.erp4us/stack/tls/ca.pem` into the browser to trust the local certificate.
 `erpctl up --profile all` adds sales, purchasing, inventory, manufacturing and
-diagnostics; `erpctl down` stops the stack and keeps the data.
+diagnostics; `erpctl down` stops the stack and keeps the data. To update, take a backup
+with `erpctl backup create`, `git pull` and run `erpctl update`
+([backup and restore](docs/operations.md#update-backup-and-restore)).
 
 For development, build the images from checkouts of
 [erp4us](https://github.com/erp4us-org/erp4us) and
@@ -36,7 +38,7 @@ Settings, a real model provider and users: [docs/operations.md](docs/operations.
 |---|---|
 | `compose.yaml` | The stack: core services plus the profiles `sales`, `purchasing`, `inventory`, `manufacturing`, `diagnostics` |
 | `images.lock` | erp4us image digests that `erpctl up` uses; `compose.build.yaml` is the development fallback |
-| `crates/erpctl` | Initialize, start and stop the stack from `images.lock` |
+| `crates/erpctl` | Initialize, start, update, back up and restore the stack from `images.lock` |
 | `infrastructure` | MongoDB, NATS, Keycloak, Caddy and model gateway configuration |
 | `scripts/rehearsal` | Start the full stack from pinned Backend and UI revisions and run end-to-end checks |
 | `tests/integration` | Integration tests for `erpctl` and the stack |

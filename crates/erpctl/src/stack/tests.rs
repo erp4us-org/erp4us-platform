@@ -228,3 +228,55 @@ fn every_compose_variable_is_generated() {
         );
     }
 }
+
+#[test]
+fn refresh_adds_missing_settings_and_the_release_permissions_and_keeps_the_rest() {
+    let (_parent, root) = root();
+    init(&root, &InitOptions::default()).unwrap();
+    let dir = root.join(STATE);
+    let install = read_install(&dir).unwrap().unwrap();
+    let env = fs::read_to_string(dir.join("compose.env")).unwrap();
+    // An installation from before a release that added a NATS password.
+    let older: String = env
+        .lines()
+        .filter(|line| !line.starts_with("NATS_SALES_RELAY_PASSWORD="))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    fs::write(dir.join("compose.env"), &older).unwrap();
+    let mut policy: Value =
+        serde_json::from_slice(&fs::read(dir.join("identity-policy.json")).unwrap()).unwrap();
+    let admin = install.admin_subject.to_string();
+    policy["principals"][&admin]["grants"][0]["permissions"] =
+        serde_json::json!(["sales.order.read"]);
+    policy["principals"]["4d8e2f6a-1c3b-4e5d-9a7f-0b2c4d6e8f10"] =
+        serde_json::json!({"actor_id": "4d8e2f6a-1c3b-4e5d-9a7f-0b2c4d6e8f10", "grants": []});
+    fs::write(dir.join("identity-policy.json"), policy.to_string()).unwrap();
+
+    let administrator = include_bytes!("../../../../infrastructure/identity/administrator.json");
+    let refreshed = generate::refresh(&dir, &install, administrator).unwrap();
+    assert_eq!(refreshed.added, ["NATS_SALES_RELAY_PASSWORD"]);
+    assert!(refreshed.policy_updated);
+    let env = fs::read_to_string(dir.join("compose.env")).unwrap();
+    assert!(env.starts_with(&older), "existing values stay");
+    assert_eq!(env.lines().count(), older.lines().count() + 1);
+    assert_eq!(mode(&dir.join("compose.env")), 0o600);
+    let policy: Value =
+        serde_json::from_slice(&fs::read(dir.join("identity-policy.json")).unwrap()).unwrap();
+    let permissions = policy["principals"][&admin]["grants"][0]["permissions"]
+        .as_array()
+        .unwrap();
+    assert!(
+        permissions
+            .iter()
+            .any(|p| p == "inventory.stock-correction.write")
+    );
+    assert_eq!(
+        policy["principals"]["4d8e2f6a-1c3b-4e5d-9a7f-0b2c4d6e8f10"]["grants"],
+        serde_json::json!([])
+    );
+    assert_eq!(mode(&dir.join("identity-policy.json")), 0o644);
+
+    // A second refresh has nothing to do.
+    let again = generate::refresh(&dir, &install, administrator).unwrap();
+    assert!(again.added.is_empty() && !again.policy_updated);
+}

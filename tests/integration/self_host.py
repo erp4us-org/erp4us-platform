@@ -11,7 +11,10 @@ Usage:
             (authorization code + PKCE, as the Workspace does) and call the owners with
             that access token through the TLS proxy,
         (b) ask the Registry assistant, answered through LiteLLM and the test model,
-        (c) upload a document to Documents (Garage) and download it unchanged.
+        (c) upload a document to Documents (Garage) and download it unchanged,
+        (d) `erpctl backup create` and `backup verify`, refuse a damaged copy, run
+            `erpctl update`, then `down` and `backup restore` into a new deployment and
+            find the administrator, the article and the document again.
 """
 
 import argparse
@@ -213,6 +216,47 @@ def prove(erpctl, stack):
     if after["documents"] <= before["documents"]:
         raise RuntimeError(f"The document did not land in Garage: {before} -> {after}")
     print(f"(c) Document of {len(data)} bytes stored in Garage and downloaded unchanged", flush=True)
+    return {"password": changed or password, "article": article["id"], "document": document_id,
+            "data": data}
+
+
+def restored(erpctl, root, proof):
+    """Back up the running stack, update it, then restore the backup into a new deployment."""
+    base = [erpctl, "--root", root, "--platform-dir", PLATFORM, "--output", "json"]
+    bundle = Path(json.loads(subprocess.check_output([*base, "backup", "create"], timeout=1800))["bundle"])
+    subprocess.run([*base, "backup", "verify", bundle], check=True, timeout=600)
+    damaged = root.parent / "damaged-backup"
+    shutil.copytree(bundle, damaged)
+    with (damaged / "stack.tar").open("r+b") as archive:
+        archive.seek(100)
+        archive.write(b"X")
+    denied = subprocess.run([*base, "backup", "verify", damaged], capture_output=True, timeout=600)
+    if denied.returncode != 4 or json.loads(denied.stderr)["code"] != "backup_integrity":
+        raise RuntimeError(f"verify must refuse a damaged backup: {denied.stderr!r}")
+    update = json.loads(subprocess.check_output([*base, "update"], timeout=3600))
+    if update["added_settings"] or update["changed_images"]:
+        raise RuntimeError(f"update of an unchanged release must change nothing: {update}")
+    print(f"(d) Backup {bundle.name} verified, a damaged copy refused, update recreated the stack",
+          flush=True)
+
+    subprocess.run([*base, "down"], check=True, timeout=600)
+    second = root.parent / "restored"
+    again = [erpctl, "--root", second, "--platform-dir", PLATFORM, "--output", "json"]
+    try:
+        subprocess.run([*again, "backup", "restore", bundle], check=True, timeout=3600)
+        site = Site(second / "stack/tls/ca.pem")
+        token, _ = sign_in(site, "admin", proof["password"])
+        call = Api(site, token)
+        article = call.ok(200, "GET", f"/v1/articles/{proof['article']}")
+        if article.get("sku") != "NM-MOTOR":
+            raise RuntimeError(f"The restored article differs: {article}")
+        grant = call.ok(201, "POST", f"/v1/documents/{proof['document']}/versions/1/download-grants")
+        if call.ok(200, "POST", grant["redeem_path"], {"grant": grant["grant"]}) != proof["data"]:
+            raise RuntimeError("The restored document differs from the upload")
+        print("    Restored into a new deployment: same administrator password, article and document",
+              flush=True)
+    finally:
+        subprocess.run([*again, "down", "--volumes"], timeout=600)
 
 
 def check_config(erpctl, root):
@@ -291,7 +335,8 @@ def main():
             subprocess.run([*base, "up", *build],
                            check=True, timeout=5400)
             print(f"erpctl up finished in {monotonic() - started:.0f} s", flush=True)
-            prove(erpctl, root / "stack")
+            proof = prove(erpctl, root / "stack")
+            restored(erpctl, root, proof)
         except (KeyError, RuntimeError, ValueError, OSError, subprocess.CalledProcessError,
                 subprocess.TimeoutExpired):
             subprocess.run([*base, "compose", "--", "ps", "-a"], timeout=120)

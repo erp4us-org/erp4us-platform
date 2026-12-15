@@ -390,10 +390,13 @@ pub struct UpOptions {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Selection {
+pub(crate) struct Selection {
     images: BTreeMap<String, String>,
     build: bool,
-    profiles: Vec<String>,
+    pub(crate) profiles: Vec<String>,
+    /// The checkouts of a development build, so that `update` builds from them again.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    sources: BTreeMap<String, PathBuf>,
 }
 
 #[derive(Serialize)]
@@ -406,15 +409,15 @@ pub struct UpReport {
     pub ca_certificate: PathBuf,
 }
 
-struct Stack {
-    dir: PathBuf,
+pub(crate) struct Stack {
+    pub(crate) dir: PathBuf,
     install: Install,
-    project: String,
-    platform: PathBuf,
+    pub(crate) project: String,
+    pub(crate) platform: PathBuf,
 }
 
 impl Stack {
-    fn open(root: &Path, platform: &Path) -> Result<Self, StackError> {
+    pub(crate) fn open(root: &Path, platform: &Path) -> Result<Self, StackError> {
         let config = DeploymentConfig::load(root).map_err(|_| StackError::NotInitialized)?;
         let root = DeploymentConfig::normalize_root(root).map_err(|_| StackError::UnsafeState)?;
         if ["installed.release", "install.intent"]
@@ -440,17 +443,22 @@ impl Stack {
         })
     }
 
-    fn lock(&self) -> Result<BTreeMap<&'static str, Option<String>>, StackError> {
+    /// The text of images.lock, the release manifest.
+    pub(crate) fn lock_text(&self) -> Result<String, StackError> {
         let mut text = String::new();
         File::open(self.platform.join("images.lock"))?
             .take(LOCK_LIMIT)
             .read_to_string(&mut text)
             .map_err(|_| StackError::InvalidLock(0))?;
-        parse_lock(&text)
+        Ok(text)
+    }
+
+    fn lock(&self) -> Result<BTreeMap<&'static str, Option<String>>, StackError> {
+        parse_lock(&self.lock_text()?)
     }
 
     /// The image selection of the last `up`, or the lock with local placeholders.
-    fn selection(&self) -> Result<Selection, StackError> {
+    pub(crate) fn selection(&self) -> Result<Selection, StackError> {
         if let Some(data) = read_private(&self.dir.join("selection.json"), 16 * 1024)? {
             return serde_json::from_slice(&data).map_err(|_| StackError::UnsafeState);
         }
@@ -463,10 +471,11 @@ impl Stack {
             images,
             build: false,
             profiles: Vec::new(),
+            sources: BTreeMap::new(),
         })
     }
 
-    fn compose(&self, selection: &Selection, sources: &[(&str, &Path)]) -> Command {
+    pub(crate) fn compose(&self, selection: &Selection) -> Command {
         let mut command = Command::new("docker");
         for (name, _) in std::env::vars_os() {
             if name.to_string_lossy().starts_with("COMPOSE_") {
@@ -490,7 +499,7 @@ impl Stack {
             .arg("--env-file")
             .arg(self.dir.join("compose.env"))
             .envs(&selection.images)
-            .envs(sources.iter().copied());
+            .envs(&selection.sources);
         for profile in &selection.profiles {
             command.args(["--profile", profile]);
         }
@@ -510,7 +519,11 @@ fn checkout(path: &Path, marker: &str, repository: &'static str) -> Result<PathB
 }
 
 /// Run a Compose command with its output shown to the operator on standard error.
-fn run(mut command: Command, operation: &'static str, timeout: Duration) -> Result<(), StackError> {
+pub(crate) fn run(
+    mut command: Command,
+    operation: &'static str,
+    timeout: Duration,
+) -> Result<(), StackError> {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -546,6 +559,12 @@ fn run(mut command: Command, operation: &'static str, timeout: Duration) -> Resu
 /// from checkouts), and wait until every service with a health check is healthy.
 pub fn up(root: &Path, platform: &Path, options: &UpOptions) -> Result<UpReport, StackError> {
     let stack = Stack::open(root, platform)?;
+    start(&stack, options, false)
+}
+
+/// Pull or build the selected images and start them; `recreate` also replaces running
+/// containers whose image did not change, so that changed bind-mounted files apply.
+fn start(stack: &Stack, options: &UpOptions, recreate: bool) -> Result<UpReport, StackError> {
     let lock = stack.lock()?;
     let backend = options
         .backend
@@ -600,18 +619,19 @@ pub fn up(root: &Path, platform: &Path, options: &UpOptions) -> Result<UpReport,
     if !missing.is_empty() {
         return Err(StackError::Unpublished(missing.join(", ")));
     }
+    let mut sources = BTreeMap::new();
+    if let Some(path) = &backend {
+        sources.insert("ERP4US_BACKEND_DIR".to_owned(), path.clone());
+    }
+    if let Some(path) = &ui {
+        sources.insert("ERP4US_UI_DIR".to_owned(), path.clone());
+    }
     let selection = Selection {
         images,
         build: !builds.is_empty(),
         profiles: profiles.iter().map(|p| p.name().to_owned()).collect(),
+        sources,
     };
-    let mut sources = Vec::new();
-    if let Some(path) = &backend {
-        sources.push(("ERP4US_BACKEND_DIR", path.as_path()));
-    }
-    if let Some(path) = &ui {
-        sources.push(("ERP4US_UI_DIR", path.as_path()));
-    }
     let data = serde_json::to_vec_pretty(&selection).map_err(|_| StackError::Encode)?;
     let pending = tempfile::NamedTempFile::new_in(&stack.dir)?;
     fs::write(pending.path(), data)?;
@@ -620,13 +640,13 @@ pub fn up(root: &Path, platform: &Path, options: &UpOptions) -> Result<UpReport,
         .map_err(|error| StackError::from(error.error))?;
 
     if !builds.is_empty() {
-        let mut command = stack.compose(&selection, &sources);
+        let mut command = stack.compose(&selection);
         command.arg("build").args(&builds);
         run(command, "build", BUILD_TIMEOUT)?;
     }
     // Locally built images are shared by services without their own `build:` (for
     // example registry-ledger), so pull only what is not present yet.
-    let mut command = stack.compose(&selection, &sources);
+    let mut command = stack.compose(&selection);
     command.args([
         "pull",
         "--ignore-buildable",
@@ -644,24 +664,7 @@ pub fn up(root: &Path, platform: &Path, options: &UpOptions) -> Result<UpReport,
             run(command, "pull", PULL_TIMEOUT)?;
         }
     }
-    let wait = options.wait_timeout.to_string();
-    let mut command = stack.compose(&selection, &sources);
-    command.args([
-        "up",
-        "--detach",
-        "--no-build",
-        "--pull",
-        "never",
-        "--remove-orphans",
-        "--wait",
-        "--wait-timeout",
-        &wait,
-    ]);
-    run(
-        command,
-        "up",
-        Duration::from_secs(options.wait_timeout.saturating_add(300)),
-    )?;
+    stack.start_selected(&selection, options.wait_timeout, recreate)?;
     Ok(UpReport {
         url: origin(&stack.install.host, stack.install.port),
         profiles,
@@ -673,11 +676,135 @@ pub fn up(root: &Path, platform: &Path, options: &UpOptions) -> Result<UpReport,
 }
 
 /// Stop and remove the containers of every profile; data volumes stay unless `volumes`.
+impl Stack {
+    /// `docker compose up` of an already pulled or built selection, waiting for health.
+    pub(crate) fn start_selected(
+        &self,
+        selection: &Selection,
+        wait_timeout: u64,
+        recreate: bool,
+    ) -> Result<(), StackError> {
+        let wait = wait_timeout.to_string();
+        let mut command = self.compose(selection);
+        command.args([
+            "up",
+            "--detach",
+            "--no-build",
+            "--pull",
+            "never",
+            "--remove-orphans",
+            "--wait",
+            "--wait-timeout",
+            &wait,
+        ]);
+        if recreate {
+            command.arg("--force-recreate");
+        }
+        run(
+            command,
+            "up",
+            Duration::from_secs(wait_timeout.saturating_add(300)),
+        )
+    }
+}
+
+/// What `update` changed: generated values it added, whether the administrator's
+/// permissions changed, and the images that now differ from the last start.
+#[derive(Serialize)]
+pub struct UpdateReport {
+    pub added_settings: Vec<&'static str>,
+    pub administrator_permissions_updated: bool,
+    pub changed_images: Vec<String>,
+    pub up: UpReport,
+}
+
+/// Bring an installation to the platform checkout it runs from: add generated settings a
+/// newer compose.yaml needs (existing ones stay), give the administrator the permissions of
+/// the current release, then start the remembered profiles from images.lock (or the
+/// remembered checkouts) and recreate every container so changed configuration applies.
+pub fn update(root: &Path, platform: &Path, wait_timeout: u64) -> Result<UpdateReport, StackError> {
+    let stack = Stack::open(root, platform)?;
+    let previous = stack.selection()?;
+    let administrator = stack
+        .platform
+        .join("infrastructure/identity/administrator.json");
+    let administrator = read_limited(&administrator, 64 * 1024)?.ok_or(
+        StackError::MissingPlatformFile("infrastructure/identity/administrator.json"),
+    )?;
+    let refreshed = generate::refresh(&stack.dir, &stack.install, &administrator)?;
+    let up = start(
+        &stack,
+        &remembered(&previous, &previous.profiles, wait_timeout),
+        true,
+    )?;
+    let current = stack.selection()?;
+    let changed_images = current
+        .images
+        .iter()
+        .filter(|(name, reference)| previous.images.get(*name) != Some(*reference))
+        .map(|(name, _)| {
+            name.trim_start_matches("ERP4US_IMAGE_")
+                .to_ascii_lowercase()
+                .replace('_', "-")
+        })
+        .collect();
+    Ok(UpdateReport {
+        added_settings: refreshed.added,
+        administrator_permissions_updated: refreshed.policy_updated,
+        changed_images,
+        up,
+    })
+}
+
+/// The options of the last start: its checkouts and the given profile names.
+fn remembered(selection: &Selection, profiles: &[String], wait_timeout: u64) -> UpOptions {
+    UpOptions {
+        profiles: profiles
+            .iter()
+            .filter_map(|name| {
+                StackProfile::BUSINESS
+                    .into_iter()
+                    .find(|profile| profile.name() == name)
+            })
+            .collect(),
+        backend: selection.sources.get("ERP4US_BACKEND_DIR").cloned(),
+        ui: selection.sources.get("ERP4US_UI_DIR").cloned(),
+        wait_timeout,
+    }
+}
+
+/// Start a restored stack with the profiles it was backed up with.
+pub(crate) fn start_profiles(
+    stack: &Stack,
+    profiles: &[String],
+    wait_timeout: u64,
+) -> Result<UpReport, StackError> {
+    let selection = stack.selection()?;
+    start(
+        stack,
+        &remembered(&selection, profiles, wait_timeout),
+        false,
+    )
+}
+
+fn read_limited(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, StackError> {
+    let mut data = Vec::new();
+    match File::open(path) {
+        Ok(file) => file.take(limit + 1).read_to_end(&mut data)?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    if data.len() as u64 > limit {
+        return Err(StackError::UnsafeState);
+    }
+    Ok(Some(data))
+}
+
 pub fn down(root: &Path, platform: &Path, volumes: bool) -> Result<(), StackError> {
     let stack = Stack::open(root, platform)?;
     let mut selection = stack.selection()?;
     selection.profiles = vec!["*".to_owned()];
-    let mut command = stack.compose(&selection, &[]);
+    let mut command = stack.compose(&selection);
     command.args(["down", "--remove-orphans"]);
     if volumes {
         command.arg("--volumes");
@@ -693,7 +820,7 @@ pub fn passthrough(
 ) -> Result<ExitStatus, StackError> {
     let stack = Stack::open(root, platform)?;
     let selection = stack.selection()?;
-    let mut command = stack.compose(&selection, &[]);
+    let mut command = stack.compose(&selection);
     command.args(args);
     command.status().map_err(|error| match error.kind() {
         io::ErrorKind::NotFound => StackError::DockerMissing,

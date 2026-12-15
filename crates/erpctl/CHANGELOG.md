@@ -9,6 +9,15 @@ Documentation-only changes do not require a bump. Existing compatibility and
 release approvals still apply; a version bump does not create a tag or publish
 an artifact. See the [component versioning decision][policy].
 
+## 0.5.0
+
+- Add `erpctl update`: bring an installation to the checked-out `images.lock`, add
+  newly generated settings, give `admin` the release's permissions and recreate the
+  remembered profiles.
+- Add `erpctl backup create`, `backup verify` and `backup restore`: one bundle with the
+  stack directory, every volume and SHA-256 digests; restore only into an empty
+  deployment of the same `images.lock`.
+
 ## 0.4.0
 
 - `images.lock` is the release manifest. Remove the signed-manifest and bundle
