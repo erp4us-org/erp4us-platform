@@ -52,7 +52,6 @@ path of a login file (accounts `production`, `auditor`, …) when serving.
 | `operator_smoke_ci.py` | Times and smokes the ordinary Preview launcher. | `operator-entry` (nightly) |
 | `operator_preflight.py --backend DIR (--ui DIR \| --running \| --sample PHASE)` | Read-only host and pin checks before/after starting the default Preview. | manual |
 | `reset_preflight.py --backend DIR --project NAME --profile NAME` | Read-only reset scope inspection for the default Preview. | manual, `test_reset_preflight.py` |
-| `scan_qualified_identity.py` | Rescans the qualified Keycloak digest with fresh advisory data. | `qualified-identity-scan.yml` (daily) |
 
 The remaining `*.py`, `*.ts`, `*.conf` and `compose.*.yaml` files are phases,
 browser tests and overlays used by these launchers.
