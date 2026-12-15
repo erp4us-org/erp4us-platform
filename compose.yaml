@@ -289,12 +289,15 @@ services:
       DOCUMENTS_STORAGE_ACCESS_KEY_ID: ${DOCUMENTS_S3_KEY_ID}
       DOCUMENTS_STORAGE_SECRET_ACCESS_KEY_FILE: /run/erp4us/s3-key
       DOCUMENTS_MAX_BYTES: "10485760"
+      # Company mailboxes (IMAP/SMTP) with their passwords; empty means mail is off.
+      ERP4US_DOCUMENTS_MAIL_FILE: /run/erp4us/mail.json
     volumes:
       - *policy
       - *principals
       - *jwks
       - ./infrastructure/local-services/documents-entity-owners.json:/etc/erp4us/entity-owners.json:ro
       - ${ERP4US_STATE}/secrets/documents-s3-key:/run/erp4us/s3-key:ro
+      - ${ERP4US_DOCUMENTS_MAIL_FILE:-${ERP4US_STATE}/secrets/mail.json}:/run/erp4us/mail.json:ro
     healthcheck: *owner-health
     depends_on:
       <<: *owner-ready
