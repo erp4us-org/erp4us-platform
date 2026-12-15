@@ -214,6 +214,18 @@ print("service account", {k: account.get(k) for k in ("username", "enabled", "re
 client.setdefault("attributes", {})["client_credentials.use_refresh_token"] = "true"
 print("update", req(f"/admin/realms/erp4us/clients/{client['id']}", token=mt, method="PUT", js=client)[0])
 attempt("with session")
+# The same client in the master realm, holding erp4us-realm roles.
+wantedm = {"clientId": "diag-users", "enabled": True, "publicClient": False, "serviceAccountsEnabled": True,
+    "standardFlowEnabled": False, "secret": "diagnostic-secret-only-for-ci"}
+print("create master client", req("/admin/realms/master/clients", token=mt, js=wantedm)[0])
+mid = json.loads(req("/admin/realms/master/clients?clientId=diag-users", token=mt)[1])[0]["id"]
+macct = json.loads(req(f"/admin/realms/master/clients/{mid}/service-account-user", token=mt)[1])["id"]
+rc = json.loads(req("/admin/realms/master/clients?clientId=erp4us-realm", token=mt)[1])[0]["id"]
+roles = [json.loads(req(f"/admin/realms/master/clients/{rc}/roles/{n}", token=mt)[1]) for n in ("view-users", "manage-users", "view-events")]
+print("map", req(f"/admin/realms/master/users/{macct}/role-mappings/clients/{rc}", token=mt, js=roles)[0])
+f2 = urllib.parse.urlencode({"grant_type": "client_credentials", "client_id": "diag-users", "client_secret": "diagnostic-secret-only-for-ci"}).encode()
+t2 = json.loads(req("/realms/master/protocol/openid-connect/token", f2)[1])["access_token"]
+print("master client users", req("/admin/realms/erp4us/users?max=1", token=t2)[0], "events", req("/admin/realms/erp4us/events?max=1", token=t2)[0])
 """
 
 
@@ -223,7 +235,7 @@ def diagnose_users_client(stack):
                     "compose", "--", "run", "--rm", "--no-deps", "identity-setup",
                     "python", "-c", DIAGNOSE_USERS_CLIENT], timeout=120)
     subprocess.run([ERPCTL_FOR_DIAGNOSIS[0], "--root", stack.parent, "--platform-dir", PLATFORM,
-                    "compose", "--", "logs", "registry", "keycloak", "--tail", "40"], timeout=120)
+                    "compose", "--", "logs", "keycloak", "--tail", "120"], timeout=120)
 
 
 ERPCTL_FOR_DIAGNOSIS = []
