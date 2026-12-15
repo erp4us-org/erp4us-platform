@@ -1,0 +1,99 @@
+"""Run the Backend's synthetic seed for `erpctl demo-data` on the stack's private network.
+
+erpctl copies the seed out of the Master Data image to /opt/erp4us/seed and creates a
+temporary administrator in Registry; this runner adds a temporary Keycloak client that may
+sign that user in, takes one access token, runs the seed against Master Data, Inventory and
+Sales, and deletes the client again. Standard input: one JSON line with username, password,
+profile, tenant and organization. Standard output: the seed's JSON summary. Exit status 3:
+the company already has data of its own. Environment (from identity-setup): KEYCLOAK_URL,
+KEYCLOAK_ADMIN_PASSWORD. Prints no secret.
+"""
+
+import json
+import os
+import secrets
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+sys.path.insert(0, "/opt/erp4us/seed")
+import seed_master_data  # noqa: E402
+
+KEYCLOAK = os.environ["KEYCLOAK_URL"].rstrip("/")
+REALM = "erp4us"
+MASTER_DATA = "http://master-data:8080"
+
+
+def call(method, url, token=None, body=None, form=None, headers=None):
+    headers = {"Accept": "application/json", **(headers or {})}
+    data = None
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    if body is not None:
+        data, headers["Content-Type"] = json.dumps(body).encode(), "application/json"
+    if form is not None:
+        data = urllib.parse.urlencode(form).encode()
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+    request = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            status, text = response.status, response.read()
+    except urllib.error.HTTPError as error:
+        status, text = error.code, error.read()
+    return status, (json.loads(text) if text and text[:1] in b"[{" else None)
+
+
+def ok(result, what):
+    status, body = result
+    if status >= 300:
+        sys.exit(f"demo-data: {what} answered HTTP {status}")
+    return body
+
+
+def main():
+    config = json.loads(sys.stdin.readline())
+    admin = ok(call("POST", f"{KEYCLOAK}/realms/master/protocol/openid-connect/token", form={
+        "grant_type": "password", "client_id": "admin-cli", "username": "admin",
+        "password": os.environ["KEYCLOAK_ADMIN_PASSWORD"]}), "Keycloak sign-in")["access_token"]
+    clients = f"{KEYCLOAK}/admin/realms/{REALM}/clients"
+    client_id = "erpctl-seed-" + secrets.token_hex(4)
+    ok(call("POST", clients, admin, {
+        "clientId": client_id, "name": "erpctl demo-data (temporary)", "protocol": "openid-connect",
+        "enabled": True, "publicClient": True, "standardFlowEnabled": False,
+        "implicitFlowEnabled": False, "directAccessGrantsEnabled": True,
+        "attributes": {"access.token.lifespan": "3600"},
+        "protocolMappers": [{
+            "name": "erp4us audience", "protocol": "openid-connect",
+            "protocolMapper": "oidc-audience-mapper",
+            "config": {"included.custom.audience": "erp4us", "access.token.claim": "true",
+                       "id.token.claim": "false"}}],
+    }), "creating the temporary client")
+    created = ok(call("GET", f"{clients}?clientId={client_id}", admin), "finding the temporary client")
+    try:
+        token = ok(call("POST", f"{KEYCLOAK}/realms/{REALM}/protocol/openid-connect/token", form={
+            "grant_type": "password", "client_id": client_id, "username": config["username"],
+            "password": config["password"]}), "the temporary sign-in")["access_token"]
+        # Registry's role assignment reaches every owner within seconds.
+        scope = {"X-Erp4us-Tenant": config["tenant"], "X-Erp4us-Organization": config["organization"]}
+        deadline = time.monotonic() + 60
+        while call("GET", f"{MASTER_DATA}/v1/company-profile", token, headers=scope)[0] not in (200, 404):
+            if time.monotonic() > deadline:
+                sys.exit("demo-data: the temporary administrator got no permissions")
+            time.sleep(1)
+        os.environ["ERP4US_SEED_TOKEN"] = token
+        seed_master_data.main([
+            "--base-url", MASTER_DATA, "--inventory-url", "http://inventory:8093",
+            "--sales-url", "http://sales:8092", "--tenant", config["tenant"],
+            "--organization", config["organization"], "--profile", config["profile"],
+            "--into-empty-company", "--json"])
+    finally:
+        admin = ok(call("POST", f"{KEYCLOAK}/realms/master/protocol/openid-connect/token", form={
+            "grant_type": "password", "client_id": "admin-cli", "username": "admin",
+            "password": os.environ["KEYCLOAK_ADMIN_PASSWORD"]}), "Keycloak sign-in")["access_token"]
+        call("DELETE", f"{clients}/{created[0]['id']}", admin)
+
+
+if __name__ == "__main__":
+    main()

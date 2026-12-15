@@ -35,7 +35,7 @@ jobs:
             infrastructure/compose/start-mongo.sh infrastructure/compose/init-replica-set.sh \
             infrastructure/compose/article-nats.conf crates/erpctl/src/stack.rs crates/erpctl/src/stack/ \
             crates/erpctl/src/main.rs crates/erpctl/src/backup.rs crates/erpctl/src/agent.rs \
-            crates/erpctl/src/agent/ tests/integration/self_host.py \
+            crates/erpctl/src/agent/ infrastructure/seed/ tests/integration/self_host.py \
             > "$RUNNER_TEMP/local-changes"
           for lane in mongo local; do
             selected=false

@@ -20,9 +20,11 @@ use uuid::Uuid;
 use crate::config::{DeploymentConfig, private};
 
 mod access;
+mod demo;
 mod generate;
 
 pub use access::AccessCommand;
+pub use demo::{Applied, DemoReport, SeedProfile, demo_data};
 
 /// The installation's company scope; the NATS subjects carry the same tenant.
 pub const TENANT: &str = "ddcae139-c1e8-47d2-8b48-349cb6f30ce5";
@@ -88,6 +90,20 @@ pub enum StackError {
     Refused(String),
     #[error("Registry did not answer; start the stack with erpctl up and try again")]
     RegistryUnavailable,
+    #[error(
+        "the company already has data of its own; demo data is loaded only into an empty company"
+    )]
+    CompanyNotEmpty,
+    #[error("demo data needs Sales and Inventory; start them with erpctl up --profile all")]
+    ProfilesMissing,
+    #[error("users file: {0}")]
+    UsersFile(String),
+    #[error(
+        "reset deletes every database and document, so it works only on a deployment created with erpctl init --disposable; this one is not"
+    )]
+    NotDisposable,
+    #[error("reset not confirmed: the host name was not typed; nothing was deleted")]
+    NotConfirmed,
 }
 
 impl From<io::Error> for StackError {
@@ -898,6 +914,45 @@ pub fn down(root: &Path, platform: &Path, volumes: bool) -> Result<(), StackErro
         command.arg("--volumes");
     }
     run(command, "down", Duration::from_secs(600))
+}
+
+/// Whether `reset` may go on: only on a disposable deployment, and there either with `yes`
+/// or after the operator typed the host name (`ask` is called only then).
+pub fn confirm_reset(
+    disposable: bool,
+    yes: bool,
+    host: &str,
+    ask: impl FnOnce() -> Option<String>,
+) -> Result<(), StackError> {
+    if !disposable {
+        return Err(StackError::NotDisposable);
+    }
+    if yes {
+        return Ok(());
+    }
+    match ask() {
+        Some(typed) if typed.trim() == host => Ok(()),
+        _ => Err(StackError::NotConfirmed),
+    }
+}
+
+/// The host name users open; `reset` asks the operator to type it.
+pub fn host(root: &Path, platform: &Path) -> Result<String, StackError> {
+    Ok(Stack::open(root, platform)?.install.host)
+}
+
+/// Delete the data volumes of a disposable deployment and start the remembered profiles
+/// again on empty data; `.erp4us/` (settings, secrets, TLS, deployment ID) stays. The caller
+/// checks [`confirm_reset`] first.
+pub fn reset(root: &Path, platform: &Path, wait_timeout: u64) -> Result<UpReport, StackError> {
+    let config = DeploymentConfig::load(root).map_err(|_| StackError::NotInitialized)?;
+    if !config.disposable() {
+        return Err(StackError::NotDisposable);
+    }
+    let stack = Stack::open(root, platform)?;
+    let selection = stack.selection()?;
+    down(root, platform, true)?;
+    start_profiles(&stack, &selection.profiles, wait_timeout)
 }
 
 /// Manage users and roles of the installation's company through the running Registry.

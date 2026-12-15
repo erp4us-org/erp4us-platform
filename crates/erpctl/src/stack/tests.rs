@@ -335,3 +335,31 @@ fn keycloak_admin_console_stays_on_loopback_unless_exposed() {
     let caddy = include_str!("../../../../infrastructure/proxy/Caddyfile");
     assert!(caddy.contains("@identity path /realms/* /resources/*\n"));
 }
+
+#[test]
+fn reset_needs_a_disposable_deployment_and_the_typed_host() {
+    let host = "demo.example.com";
+    let never = || -> Option<String> { panic!("must not ask") };
+    // Not disposable: refused whatever the flags, without asking.
+    assert!(matches!(
+        confirm_reset(false, true, host, never),
+        Err(StackError::NotDisposable)
+    ));
+    assert!(matches!(
+        confirm_reset(false, false, host, never),
+        Err(StackError::NotDisposable)
+    ));
+    // Disposable: --yes skips the question; otherwise the host name must be typed.
+    assert!(confirm_reset(true, true, host, never).is_ok());
+    assert!(confirm_reset(true, false, host, || Some(format!("{host}\n"))).is_ok());
+    for typed in [
+        Some("yes".to_owned()),
+        Some("demo.example".to_owned()),
+        None,
+    ] {
+        assert!(matches!(
+            confirm_reset(true, false, host, || typed),
+            Err(StackError::NotConfirmed)
+        ));
+    }
+}

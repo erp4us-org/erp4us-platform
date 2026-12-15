@@ -62,7 +62,7 @@ const PRINCIPALS_FILE: &str = "/etc/erp4us/principals/principals.json";
 const MOUNTED: u32 = 0o644;
 const PRIVATE: u32 = 0o600;
 
-fn random_hex(bytes: usize) -> Result<String, StackError> {
+pub(super) fn random_hex(bytes: usize) -> Result<String, StackError> {
     let mut buffer = vec![0; bytes];
     getrandom::fill(&mut buffer).map_err(|_| StackError::Random)?;
     Ok(hex::encode(buffer))

@@ -23,6 +23,11 @@ Usage:
         (e) before (d): with the diagnostics profile and `erpctl agent`, list the service
             releases, restart Master Data and let an update to a broken image roll back,
             all through the admin API.
+        (g) after (d), on the disposable deployment with Sales, Purchasing and Inventory:
+            `demo-data` refuses the company with data, `reset` refuses a wrong host name
+            and `reset --yes` empties it; `demo-data --users` loads the seed with stock and
+            open quotations and a user whose role writes everywhere but only reads in
+            Administration; that user signs in and works; a second run changes nothing.
 """
 
 import argparse
@@ -461,6 +466,64 @@ def restored(erpctl, root, proof):
         subprocess.run([*again, "down", "--volumes"], timeout=600)
 
 
+def demo(erpctl, root):
+    """Demo data, a user from an operator file and one reset (the deployment is disposable)."""
+    base = [erpctl, "--root", root, "--platform-dir", PLATFORM, "--output", "json"]
+    subprocess.run([*base, "up", "--profile", "sales", "--profile", "purchasing", "--profile", "inventory"],
+                   check=True, timeout=1800)
+    refused = subprocess.run([*base, "demo-data"], capture_output=True, timeout=1800)
+    if refused.returncode != 12 or json.loads(refused.stderr.splitlines()[-1])["code"] != "company_not_empty":
+        raise RuntimeError(f"demo-data must refuse a company with data: {refused.stderr[-300:]!r}")
+    wrong = subprocess.run([*base, "reset"], input=b"not-the-host\n", capture_output=True, timeout=120)
+    if wrong.returncode != 11:
+        raise RuntimeError(f"reset must ask for the host name: {wrong.stderr[-300:]!r}")
+    subprocess.run([*base, "reset", "--yes"], check=True, timeout=1800)
+
+    files = root.parent / "demo-users"
+    files.mkdir()
+    password = secrets.token_urlsafe(18)
+    (files / "visitor-password").write_text(password + "\n")
+    (files / "visitor-password").chmod(0o600)
+    (files / "users.json").write_text(json.dumps({
+        "roles": [{"name": "Visitor", "areas": {"*": "all", "administration": "read"}}],
+        "users": [{"email": "vera.visitor@example.com", "first_name": "Vera", "last_name": "Visitor",
+                   "roles": ["Visitor"], "password_file": "visitor-password"}]}))
+    loaded = json.loads(subprocess.check_output([*base, "demo-data", "--users", files / "users.json"],
+                                                timeout=1800))
+    seed = loaded["seed"]
+    if (loaded["state"] != "loaded" or seed["articles_created"] != seed["articles"] or not seed["stock_booked"]
+            or seed["quotations_issued"] != 2 or loaded["users"] != [
+                {"name": "vera.visitor@example.com", "outcome": "created"}]):
+        raise RuntimeError(f"Unexpected demo-data result: {json.dumps(loaded)[:600]}")
+    roles = {role["name"]: role for role in json.loads(subprocess.check_output([*base, "role", "list"],
+                                                                               timeout=120))["roles"]}
+    granted = set(roles["Visitor"]["permissions"])
+    if "registry.users.manage" in granted or not {"platform.logs.read", "sales.quotation.issue"} <= granted:
+        raise RuntimeError(f"The Visitor role must only read in Administration: {sorted(granted)}")
+
+    site = Site(root / "stack/tls/ca.pem")
+    token, changed = sign_in(site, "vera.visitor@example.com", password)
+    if changed:
+        raise RuntimeError("A password from the users file must not need a change")
+    call = Api(site, token)
+    if not eventually(lambda: call("GET", "/v1/articles?limit=1")[0] == 200, 30):
+        raise RuntimeError("The demo user cannot read articles")
+    quotations = call.ok(200, "GET", "/v1/sales/quotations")["items"]
+    if sorted(quotation["status"] for quotation in quotations) != ["issued", "issued"]:
+        raise RuntimeError(f"Expected two open quotations: {quotations!r:.400}")
+    status, _ = call("POST", "/v1/admin/users", {"first_name": "No", "last_name": "Body",
+                                                 "email": "no.body@example.com", "roles": []})
+    if status != 403:
+        raise RuntimeError(f"The demo user must not change users: HTTP {status}")
+    again = json.loads(subprocess.check_output([*base, "demo-data", "--users", files / "users.json"],
+                                               timeout=1800))
+    if again["state"] != "already_loaded" or again["users"][0]["outcome"] != "exists":
+        raise RuntimeError(f"A second demo-data run must change nothing: {json.dumps(again)[:400]}")
+    print(f"(g) demo-data refused a used company, reset emptied it, the seed loaded {seed['articles']} articles, "
+          f"stock and {seed['quotations_issued']} open quotations; the file's user works and only reads "
+          "in Administration; a second run changed nothing", flush=True)
+
+
 def check_config(erpctl, root):
     stack = root / "stack"
     compose = [erpctl, "--root", root, "--platform-dir", PLATFORM, "compose", "--"]
@@ -529,7 +592,7 @@ def main():
     erpctl = args.erpctl.resolve()
     with TemporaryDirectory(prefix="erp4us-self-host-") as directory:
         root = Path(directory) / "deployment"
-        subprocess.run([erpctl, "--root", root, "init"], check=True, timeout=120)
+        subprocess.run([erpctl, "--root", root, "init", "--disposable"], check=True, timeout=120)
         if args.check_config:
             check_config(erpctl, root)
             return
@@ -546,6 +609,7 @@ def main():
             proof = prove(erpctl, root / "stack")
             panel(erpctl, root, proof)
             restored(erpctl, root, proof)
+            demo(erpctl, root)
         except (KeyError, RuntimeError, ValueError, OSError, subprocess.CalledProcessError,
                 subprocess.TimeoutExpired):
             subprocess.run([*base, "compose", "--", "ps", "-a"], timeout=120)

@@ -78,6 +78,10 @@ pub enum ConfigError {
     UnsafeFile,
     #[error("deployment is already initialized with a different profile or channel")]
     Conflict,
+    #[error(
+        "this deployment was not initialized as disposable; --disposable is accepted only when a deployment is created"
+    )]
+    DisposableLater,
     #[error("production deployments must use the stable channel")]
     ProductionChannel,
     #[error("unsupported deployment configuration schema")]
@@ -107,6 +111,9 @@ pub struct DeploymentConfig {
     deployment_id: Uuid,
     profile: Profile,
     channel: Channel,
+    /// Set once by `erpctl init --disposable`: `erpctl reset` may delete this deployment's data.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    disposable: bool,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -123,6 +130,7 @@ pub struct InitResult {
     pub profile: Profile,
     pub channel: Channel,
     pub deployment_id: Option<Uuid>,
+    pub disposable: bool,
 }
 
 impl InitAction {
@@ -144,17 +152,21 @@ impl DeploymentConfig {
         }
     }
 
+    /// Create the deployment, or confirm an existing one with the same profile and channel.
+    /// `disposable` is recorded only when the deployment is created; asking for it later is
+    /// refused, so that no repeated command makes a real installation resettable.
     pub fn init(
         root: &Path,
         profile: Profile,
         channel: Channel,
+        disposable: bool,
         dry_run: bool,
     ) -> Result<InitResult, ConfigError> {
         profile.check_channel(channel)?;
         let root = Self::normalize_root(root)?;
         let exists = check_root(&root)?;
         if exists && let Some(config) = read_config(&root)? {
-            return config.repeat_init(profile, channel);
+            return config.repeat_init(profile, channel, disposable);
         }
         let parent = root.parent().ok_or(ConfigError::UnsafeRoot)?;
         if !exists {
@@ -173,6 +185,7 @@ impl DeploymentConfig {
                 profile,
                 channel,
                 deployment_id: None,
+                disposable,
             });
         }
         if !exists {
@@ -186,6 +199,7 @@ impl DeploymentConfig {
             deployment_id: Uuid::new_v4(),
             profile,
             channel,
+            disposable,
         };
         let temp = NamedTempFile::new_in(&root)?;
         serde_json::to_writer_pretty(temp.as_file(), &config).map_err(|error| {
@@ -200,7 +214,7 @@ impl DeploymentConfig {
                 Ok(config.result(InitAction::Created))
             }
             Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
-                Self::load(&root)?.repeat_init(profile, channel)
+                Self::load(&root)?.repeat_init(profile, channel, disposable)
             }
             Err(error) => Err(ConfigError::from(error.error)),
         }
@@ -227,18 +241,32 @@ impl DeploymentConfig {
         self.deployment_id
     }
 
+    /// Whether `erpctl reset` may delete this deployment's data.
+    pub fn disposable(&self) -> bool {
+        self.disposable
+    }
+
     fn result(&self, action: InitAction) -> InitResult {
         InitResult {
             action,
             profile: self.profile,
             channel: self.channel,
             deployment_id: Some(self.deployment_id),
+            disposable: self.disposable,
         }
     }
 
-    fn repeat_init(&self, profile: Profile, channel: Channel) -> Result<InitResult, ConfigError> {
+    fn repeat_init(
+        &self,
+        profile: Profile,
+        channel: Channel,
+        disposable: bool,
+    ) -> Result<InitResult, ConfigError> {
         if (self.profile, self.channel) != (profile, channel) {
             return Err(ConfigError::Conflict);
+        }
+        if disposable && !self.disposable {
+            return Err(ConfigError::DisposableLater);
         }
         Ok(self.result(InitAction::Unchanged))
     }

@@ -88,14 +88,7 @@ fn milestone_and_channel_flags_are_gone() {
     }
     assert!(!root.exists());
     failure(run(&root, &["config", "validate"]), 7, "not_initialized");
-    for removed in [
-        "install",
-        "alpha",
-        "release",
-        "reset",
-        "runtime-versions",
-        "status",
-    ] {
+    for removed in ["install", "alpha", "release", "runtime-versions", "status"] {
         assert_eq!(run(&root, &[removed]).status.code(), Some(2), "{removed}");
     }
 }
@@ -183,4 +176,53 @@ fn doctor_uses_the_local_daemon_and_redacts_process_output() {
         "docker_daemon_unavailable",
     );
     assert!(!error.to_string().contains("synthetic secret"));
+}
+
+#[test]
+fn reset_works_only_on_deployments_created_disposable() {
+    let (_parent, root) = target();
+    result(run(&root, &["init"]));
+    // Not disposable: refused with and without --yes, before anything is asked or touched.
+    for args in [&["reset", "--yes"][..], &["reset"][..]] {
+        failure(run(&root, args), 11, "reset_refused");
+    }
+    // --disposable cannot be added to an existing deployment.
+    failure(
+        run(&root, &["init", "--disposable"]),
+        8,
+        "deployment_conflict",
+    );
+    assert_eq!(result(run(&root, &["config", "show"]))["disposable"], false);
+
+    let (_parent, demo) = target();
+    assert_eq!(
+        result(run(&demo, &["init", "--disposable"]))["disposable"],
+        true
+    );
+    assert_eq!(result(run(&demo, &["init"]))["action"], "unchanged");
+    assert_eq!(result(run(&demo, &["config", "show"]))["disposable"], true);
+    // Without --yes the host name must be typed; a wrong answer deletes nothing.
+    let mut child = cli(&demo)
+        .args([
+            "--platform-dir",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../.."),
+            "reset",
+        ])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    use std::io::Write;
+    writeln!(child.stdin.take().unwrap(), "not-the-host").unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(11));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.starts_with("This deletes every database"),
+        "{stderr}"
+    );
+    let last = stderr.lines().last().unwrap();
+    let error: Value = serde_json::from_str(&last[last.find('{').unwrap()..]).unwrap();
+    assert_eq!(error["code"], "reset_refused");
 }
