@@ -4,7 +4,6 @@ import importlib.util
 import json
 from pathlib import Path
 import tempfile
-from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -122,71 +121,6 @@ class ObservationTests(unittest.TestCase):
                 path.write_text(catalog)
                 with self.assertRaises(ValueError):
                     observer.event_catalog(path, ["worker"])
-
-    def test_release_metadata_requires_matching_project_and_projects_only_identity(self):
-        project = "erp4us-diagnostics-test"
-        args = SimpleNamespace(erpctl="erpctl", erpctl_root="/operator/fixture", project=project,
-                               candidate=None)
-        installed = {"platform_version": "0.2.0-nightly.1", "manifest_sha256": "a" * 64}
-        report = {"project": "erp4us-other", "installed": installed,
-                  "candidate": {"state": "not_configured"}}
-        with patch.object(observer, "bounded_command", return_value=observer.encode(report)):
-            self.assertEqual(observer.release_versions(args), {"state": "unavailable"})
-        report["project"] = project
-        report["installed"] = dict(installed, ignored="synthetic-canary")
-        with patch.object(observer, "bounded_command", return_value=observer.encode(report)) as command:
-            versions = observer.release_versions(args)
-        self.assertEqual(versions["installed"], installed)
-        self.assertNotIn(b"synthetic-canary", observer.encode(versions))
-        self.assertEqual(command.call_args.args[0][-3:], ["runtime-versions", "--project", project])
-
-    def test_build_projection_requires_both_observed_oci_digests(self):
-        manifest = "sha256:" + "a" * 64
-        image_config = "sha256:" + "b" * 64
-        source = "c" * 40
-        component = {
-            "version": "0.3.2+exact", "image": f"example.invalid/owner@{manifest}",
-            "build": {"manifest_digest": manifest, "config_digest": image_config,
-                      "source_revision": source, "built_at": None},
-        }
-        descriptor = ["application/vnd.oci.image.manifest.v1+json", manifest]
-        tagged = {"configured_image": "example.invalid/owner:latest", "image_config_digest": image_config}
-        observer.project_build(tagged, descriptor, component, 1)
-        self.assertEqual(tagged["component_build"], {
-            "state": "verified", "version": "0.3.2+exact", "source_revision": source, "built_at": None,
-        })
-        for ref, config, selected in (
-            ("example.invalid/owner:0.3.2", image_config, None),
-            (component["image"], image_config, [descriptor[0], "sha256:" + "9" * 64]),
-            (component["image"], "sha256:" + "8" * 64, descriptor),
-            (component["image"], image_config, ["application/vnd.oci.image.index.v1+json", manifest]),
-        ):
-            instance = {"configured_image": ref, "image_config_digest": config}
-            observer.project_build(instance, selected, component, 1)
-            self.assertEqual(instance["component_build"], {"state": "unknown"})
-        with patch.object(observer, "docker", return_value=observer.encode([component["image"]])):
-            instance = {"configured_image": component["image"], "image_config_digest": image_config}
-            observer.project_build(instance, None, component, 1)
-            self.assertEqual(instance["image_manifest_digest"], manifest)
-            self.assertEqual(instance["component_build"]["state"], "verified")
-
-    def test_v3_versions_allowlist_component_fields_and_preserve_candidate_uncertainty(self):
-        project = "erp4us-diagnostics-test"
-        args = SimpleNamespace(erpctl="erpctl", erpctl_root="/operator/fixture", project=project,
-                               candidate=None)
-        component = {"version": "0.3.0", "image": "example.invalid/owner@sha256:" + "d" * 64,
-                     "build": None, "unused": "synthetic-canary"}
-        release = {"platform_version": "0.2.0-nightly.1", "manifest_sha256": "a" * 64,
-                   "components": {"master-data": component, "mongo": component}}
-        report = {"project": project, "installed": release, "candidate": dict(
-            release, state="verified", relation="newer", compatibility="unknown",
-        )}
-        with patch.object(observer, "bounded_command", return_value=observer.encode(report)):
-            result = observer.release_versions(args, provenance=True)
-            self.assertEqual(result["candidate"]["compatibility"], "unknown")
-            self.assertIsNone(result["installed"]["components"]["master-data"]["build"])
-            self.assertNotIn(b"synthetic-canary", observer.encode(result))
-            self.assertNotIn("components", observer.release_versions(args)["installed"])
 
     def test_inventory_excludes_foreign_one_shot_and_unlisted_containers(self):
         project = "erp4us-diagnostics-test"

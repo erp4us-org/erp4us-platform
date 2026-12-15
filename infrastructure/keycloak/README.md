@@ -1,15 +1,16 @@
-# Opt-in Keycloak login theme
+# Keycloak login theme
 
-`themes/erp4us-v1` is a Keycloak login theme with the ERP4US mark and, on wide
+`themes/erp4us-v1` is the Keycloak login theme with the ERP4US mark and, on wide
 screens, a decorative process illustration. It inherits `keycloak.v2` and only
 adds local CSS, SVGs and EN/DE brand titles; Keycloak supplies the templates,
 translations, recovery and required-action screens. It contains no
 authentication configuration.
 
-The theme is not enabled anywhere by default. The Backend realm generator
-leaves the login theme unset; adopting it in the real provider is a Backend
-task (package it, select it in the realm, retest the flows with the exact
-image and UI, and keep a rollback to the default theme).
+It is the default for every `erpctl init` installation: `compose.yaml` mounts
+it into Keycloak, and the realm that `erpctl init` writes
+(`crates/erpctl/src/stack/generate.rs`) sets `loginTheme: erp4us-v1`. To go
+back to Keycloak's own theme, choose `keycloak.v2` under Realm settings →
+Themes in the Keycloak admin console.
 
 The files come from the erp4us repository
 ([`e6cbbd1`](https://github.com/erp4us-org/erp4us/tree/e6cbbd1b7d1e3123eae76d59e3f5396799d10f54/infrastructure/keycloak/themes/erp4us-v1))

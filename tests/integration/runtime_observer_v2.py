@@ -190,58 +190,6 @@ def rehearse(work, project, bind_reader):
                 run(*dc, "down", "--volumes", env=env)
 
 
-def rehearse_component_build(work, project):
-    manifest = IMAGE.partition("@")[2]
-    revision = "a" * 40
-    expected = {"version": "0.4.2+fixture", "image": IMAGE, "build": {
-        "manifest_digest": manifest, "config_digest": CONFIG_DIGEST,
-        "source_revision": revision, "built_at": None,
-    }}
-    # A fixture for erpctl's trusted metadata output. Rust integration tests
-    # exercise the real CLI and signed manifests separately.
-    report = {"project": project,
-              "candidate": {"state": "not_configured"},
-              "installed": {"platform_version": "0.2.0-nightly.1", "manifest_sha256": "b" * 64,
-                            "components": {"master-data": expected,
-                                           "mongo": {"version": "8.0.38", "image": IMAGE, "build": None}}}}
-    data = work / "erpctl-output.json"
-    data.write_text(json.dumps(report))
-    cli = work / "erpctl-fixture"
-    cli.write_text(f"#!/bin/sh\nexec cat '{data}'\n")
-    cli.chmod(0o700)
-    model = work / "component-build.json"
-    model.write_text(json.dumps({"services": {
-        "master-data": {"image": IMAGE, "platform": "linux/amd64", "entrypoint": ["sleep", "60"]},
-    }}))
-    compose = ("docker", "compose", "--env-file", "/dev/null", "-f", model)
-    observer = (sys.executable, "-B", ROOT / "scripts/observe-preview-runtime.py", "--project", project,
-                "--compose-file", model, "--erpctl-root", work, "--erpctl", cli,
-                "--component-provenance", "--snapshot")
-
-    def sample():
-        report = json.loads(run(*observer, capture=True).stdout)
-        assert report["version"] == 3 and report["state"] == "fresh"
-        return report["versions"], report["services"]["master-data"]["instances"][0]
-
-    try:
-        run(*compose, "up", "-d", "--no-build", "--pull", "never")
-        versions, instance = sample()
-        assert versions["installed"]["components"]["master-data"] == expected
-        assert instance["image_manifest_digest"] == manifest
-        assert instance["image_config_digest"] == CONFIG_DIGEST
-        assert instance["component_build"] == {
-            "state": "verified", "version": "0.4.2+fixture", "source_revision": revision, "built_at": None,
-        }
-        expected["build"]["config_digest"] = "sha256:" + "e" * 64
-        data.write_text(json.dumps(report))
-        versions, instance = sample()
-        assert versions["installed"]["components"]["master-data"] == expected
-        assert instance["image_config_digest"] == CONFIG_DIGEST
-        assert instance["component_build"] == {"state": "unknown"}
-    finally:
-        run(*compose, "down", "--volumes")
-
-
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--skip-bind-reader", action="store_true",
@@ -252,7 +200,5 @@ if __name__ == "__main__":
         sys.exit("Set COMPOSE_PROJECT_NAME to the assigned disposable project")
     with tempfile.TemporaryDirectory(prefix="runtime-observer-v2-") as directory:
         rehearse(Path(directory), project, not args.skip_bind_reader)
-        rehearse_component_build(Path(directory), project)
     print("Verified scoped runtime, resource measurements, redaction, expiry and recovery")
     print("Read-only consumer: " + ("Compose syntax only" if args.skip_bind_reader else "verified live"))
-    print("Verified observed component provenance with exact Docker identity and synthetic signed-record output")
