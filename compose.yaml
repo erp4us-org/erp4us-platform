@@ -754,7 +754,7 @@ services:
     environment:
       <<: *identity-env
       ERP4US_BIND: 0.0.0.0:8091
-      ERP4US_HEALTH: 8091/health/ready
+      ERP4US_HEALTH: 8091/health/live
       NATS_URL: nats://nats:4222
       # Fixed JetStream metadata reads and Article Relay heartbeat/interval observation only.
       NATS_PASSWORD: ${NATS_DIAGNOSTICS_PASSWORD}
