@@ -26,7 +26,7 @@ the erp4us-platform directory. `init` writes everything into `.erp4us/` (git-ign
 | `admin-password` (`0600`) | First-login password of the Keycloak user `admin` (temporary) |
 | `secrets/` | Garage, model gateway and TLS keys, the Keycloak realm with `admin` |
 | `tls/ca.pem` | Local CA of the site and gateway certificates; its key is not kept |
-| `identity-policy.json` | Permissions of each Keycloak user (`admin`: all, company `ddcae139…`) |
+| `identity-policy.json` | Issuer, the first administrator `admin` (company `ddcae139…`) and `principals_file`, where Registry keeps everyone's roles |
 | `workspace-models.json`, `approval.json`, `demo-oidc.json` | Assistant, observer and Workspace sign-in settings |
 
 Files mounted into containers are `0644` inside the private directory because the
@@ -48,8 +48,22 @@ not served there: it is at `https://HOST:8444/admin/`, published on 127.0.0.1 on
 `admin`, password `KEYCLOAK_ADMIN_PASSWORD` in `compose.env`). From another machine, open
 an SSH tunnel (`ssh -L 8444:127.0.0.1:8444 SERVER`) and let HOST resolve to 127.0.0.1 there.
 `erpctl up --expose-keycloak-admin` publishes it on the listen address instead; `update`
-keeps the choice of the last `up`. A new Keycloak user also needs an entry in `identity-policy.json`
-(its Keycloak user ID as subject, with grants) before the owners accept it.
+keeps the choice of the last `up`.
+
+Users and roles are managed in the Workspace (Administration → Users and Roles) or with
+the users API of Registry (`/v1/admin/users`, `/v1/admin/roles`). Keycloak keeps the
+accounts; Registry keeps who has which role and writes the effective grants to the
+`identity-principals` volume, which every owner re-reads within seconds. On its first
+start Registry gives `admin` the Administrator role. Registry reaches Keycloak with the
+client `erp4us-users` (realm-management `view-users`, `manage-users`, `view-events`),
+whose secret `KEYCLOAK_USERS_CLIENT_SECRET` is in `compose.env`; `identity-setup` creates
+or updates that client on every start.
+
+For the first administrator and for scripts, the same works on the command line while
+the stack runs: `erpctl user add --email E --first-name F --last-name L --role purchasing`
+(prints the first password once), `erpctl user remove --email E`, `erpctl user list` and
+`erpctl role list`. They run Registry's own checks inside its container, so the last user
+administrator cannot be removed there either (exit status 10).
 
 The assistant uses a deterministic test model until a provider is configured: copy
 `infrastructure/local-services/models.provider.example.yaml` outside Git, then set

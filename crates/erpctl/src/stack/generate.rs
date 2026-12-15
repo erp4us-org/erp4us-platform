@@ -26,7 +26,7 @@ const ADMINISTRATOR: &str = include_str!("../../../../infrastructure/identity/ad
 /// Observer bundle that the local Registry approval names (as in the former local overlay).
 const OBSERVER_BUNDLE: &str = "2a1d0ad7b8ab85dd26e00d6f8123eedf2fedf7f39501bc9f2298a64be491e65f";
 /// Owner passwords and broker credentials, all random and only in compose.env.
-const PASSWORDS: [&str; 24] = [
+const PASSWORDS: [&str; 25] = [
     "MONGO_ROOT_PASSWORD",
     "MASTER_DATA_DB_PASSWORD",
     "REGISTRY_DB_PASSWORD",
@@ -51,7 +51,12 @@ const PASSWORDS: [&str; 24] = [
     "NATS_PROCUREMENT_RELAY_PASSWORD",
     "KEYCLOAK_ADMIN_PASSWORD",
     "KEYCLOAK_DB_PASSWORD",
+    // Registry's Keycloak client for user management; identity-setup gives it to Keycloak.
+    "KEYCLOAK_USERS_CLIENT_SECRET",
 ];
+/// Where Registry writes each user's roles as principals; every owner reads it (see
+/// erp4us-identity `principals_file`).
+const PRINCIPALS_FILE: &str = "/etc/erp4us/principals/principals.json";
 /// Containers run as other users and read their bind-mounted files directly; the
 /// private (0700) stack directory keeps them from other local users.
 const MOUNTED: u32 = 0o644;
@@ -123,8 +128,9 @@ pub(super) struct Refreshed {
 
 /// Bring an existing stack directory to this release: append the generated settings that
 /// compose.env lacks (existing values stay) and give the generated administrator the
-/// permissions of `administrator` (the release's administrator.json). Other principals of
-/// the identity policy stay as they are.
+/// permissions of `administrator` (the release's administrator.json) and name the managed
+/// principals file. Other principals of the identity policy stay as they are; once Registry
+/// has written the managed file, it replaces them.
 pub(super) fn refresh(
     dir: &Path,
     install: &Install,
@@ -165,10 +171,13 @@ pub(super) fn refresh(
         return Err(StackError::UnsafeState);
     }
     let policy_updated = principal["grants"][0]["permissions"] != permissions
-        || principal["platform_permissions"] != platform;
+        || principal["platform_permissions"] != platform
+        || policy["principals_file"] != PRINCIPALS_FILE;
     if policy_updated {
+        let principal = &mut policy["principals"][install.admin_subject.to_string()];
         principal["grants"][0]["permissions"] = permissions;
         principal["platform_permissions"] = platform;
+        policy["principals_file"] = Value::from(PRINCIPALS_FILE);
         let mut data = serde_json::to_vec_pretty(&policy).map_err(|_| StackError::Encode)?;
         data.push(b'\n');
         replace(dir, "identity-policy.json", &data, MOUNTED)?;
@@ -410,6 +419,7 @@ fn identity_policy(install: &Install, origin: &str) -> Result<Value, StackError>
         "issuer": format!("{origin}/realms/{REALM}"),
         "audience": AUDIENCE,
         "principals": principals,
+        "principals_file": PRINCIPALS_FILE,
     }))
 }
 

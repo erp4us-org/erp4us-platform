@@ -96,6 +96,10 @@ fn init_writes_a_private_complete_stack_once() {
         serde_json::from_slice(&fs::read(dir.join("identity-policy.json")).unwrap()).unwrap();
     assert_eq!(policy["issuer"], "https://erp4us.localhost/realms/erp4us");
     assert_eq!(policy["audience"], AUDIENCE);
+    assert_eq!(
+        policy["principals_file"],
+        "/etc/erp4us/principals/principals.json"
+    );
     let admin = &policy["principals"][install.admin_subject.to_string()];
     let permissions = admin["grants"][0]["permissions"].as_array().unwrap();
     for needed in [
@@ -240,10 +244,14 @@ fn refresh_adds_missing_settings_and_the_release_permissions_and_keeps_the_rest(
     let dir = root.join(STATE);
     let install = read_install(&dir).unwrap().unwrap();
     let env = fs::read_to_string(dir.join("compose.env")).unwrap();
-    // An installation from before a release that added a NATS password.
+    // An installation from before the releases that added a NATS password and the user
+    // management client.
     let older: String = env
         .lines()
-        .filter(|line| !line.starts_with("NATS_SALES_RELAY_PASSWORD="))
+        .filter(|line| {
+            !line.starts_with("NATS_SALES_RELAY_PASSWORD=")
+                && !line.starts_with("KEYCLOAK_USERS_CLIENT_SECRET=")
+        })
         .map(|line| format!("{line}\n"))
         .collect();
     fs::write(dir.join("compose.env"), &older).unwrap();
@@ -252,17 +260,21 @@ fn refresh_adds_missing_settings_and_the_release_permissions_and_keeps_the_rest(
     let admin = install.admin_subject.to_string();
     policy["principals"][&admin]["grants"][0]["permissions"] =
         serde_json::json!(["sales.order.read"]);
+    policy.as_object_mut().unwrap().remove("principals_file");
     policy["principals"]["4d8e2f6a-1c3b-4e5d-9a7f-0b2c4d6e8f10"] =
         serde_json::json!({"actor_id": "4d8e2f6a-1c3b-4e5d-9a7f-0b2c4d6e8f10", "grants": []});
     fs::write(dir.join("identity-policy.json"), policy.to_string()).unwrap();
 
     let administrator = include_bytes!("../../../../infrastructure/identity/administrator.json");
     let refreshed = generate::refresh(&dir, &install, administrator).unwrap();
-    assert_eq!(refreshed.added, ["NATS_SALES_RELAY_PASSWORD"]);
+    assert_eq!(
+        refreshed.added,
+        ["NATS_SALES_RELAY_PASSWORD", "KEYCLOAK_USERS_CLIENT_SECRET"]
+    );
     assert!(refreshed.policy_updated);
     let env = fs::read_to_string(dir.join("compose.env")).unwrap();
     assert!(env.starts_with(&older), "existing values stay");
-    assert_eq!(env.lines().count(), older.lines().count() + 1);
+    assert_eq!(env.lines().count(), older.lines().count() + 2);
     assert_eq!(mode(&dir.join("compose.env")), 0o600);
     let policy: Value =
         serde_json::from_slice(&fs::read(dir.join("identity-policy.json")).unwrap()).unwrap();
@@ -274,6 +286,12 @@ fn refresh_adds_missing_settings_and_the_release_permissions_and_keeps_the_rest(
             .iter()
             .any(|p| p == "inventory.stock-correction.write")
     );
+    // Registry's managed principals take over once it has written them.
+    assert_eq!(
+        policy["principals_file"],
+        "/etc/erp4us/principals/principals.json"
+    );
+    assert!(permissions.iter().any(|p| p == "registry.users.manage"));
     assert_eq!(
         policy["principals"]["4d8e2f6a-1c3b-4e5d-9a7f-0b2c4d6e8f10"]["grants"],
         serde_json::json!([])
