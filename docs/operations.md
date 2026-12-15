@@ -39,13 +39,16 @@ require a new directory.
 `up [--profile sales|purchasing|inventory|manufacturing|diagnostics|all]` pulls the
 images in `images.lock`, starts the core (MongoDB, NATS, Keycloak with PostgreSQL,
 Master Data, Registry with the model gateway, Documents with Garage, Workspace UI, Caddy)
-plus the profiles and waits until every health check passes. Only Caddy publishes a
-port. `down` stops everything and keeps the data; `down --volumes` deletes it.
+plus the profiles and waits until every health check passes. Only Caddy publishes
+ports, and `up` prints the administration endpoints and whether they are exposed. `down` stops everything and keeps the data; `down --volumes` deletes it.
 `compose -- ARGS` runs any Compose subcommand, e.g. `erpctl compose -- logs keycloak`.
 
-Users sign in through Keycloak at `https://HOST/`; the administration console is at
-`https://HOST/admin/` (user `admin`, password `KEYCLOAK_ADMIN_PASSWORD` in
-`compose.env`). A new Keycloak user also needs an entry in `identity-policy.json`
+Users sign in through Keycloak at `https://HOST/`. The Keycloak administration console is
+not served there: it is at `https://HOST:8444/admin/`, published on 127.0.0.1 only (user
+`admin`, password `KEYCLOAK_ADMIN_PASSWORD` in `compose.env`). From another machine, open
+an SSH tunnel (`ssh -L 8444:127.0.0.1:8444 SERVER`) and let HOST resolve to 127.0.0.1 there.
+`erpctl up --expose-keycloak-admin` publishes it on the listen address instead; `update`
+keeps the choice of the last `up`. A new Keycloak user also needs an entry in `identity-policy.json`
 (its Keycloak user ID as subject, with grants) before the owners accept it.
 
 The assistant uses a deterministic test model until a provider is configured: copy

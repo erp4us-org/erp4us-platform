@@ -29,6 +29,10 @@ const REALM: &str = "erp4us";
 const CLIENT: &str = "erp4us-workspace";
 const AUDIENCE: &str = "erp4us";
 const GATEWAY_HOST: &str = "model-gateway.erp4us.internal";
+/// The proxy serves the Keycloak administration console only on this port, published on
+/// loopback unless `erpctl up --expose-keycloak-admin`.
+pub const KEYCLOAK_ADMIN_PORT: u16 = 8444;
+const LOOPBACK: IpAddr = IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
 const STATE: &str = "stack";
 const SCHEMA_VERSION: u32 = 1;
 const LOCK_LIMIT: u64 = 16 * 1024;
@@ -386,6 +390,8 @@ pub struct UpOptions {
     pub backend: Option<PathBuf>,
     pub ui: Option<PathBuf>,
     pub wait_timeout: u64,
+    /// Publish the Keycloak administration console on the listen address, not only on loopback.
+    pub expose_keycloak_admin: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -400,6 +406,9 @@ pub(crate) struct Selection {
     /// The checkouts of a development build, so that `update` builds from them again.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     sources: BTreeMap<String, PathBuf>,
+    /// The last `up` published the Keycloak administration console on the listen address.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) expose_keycloak_admin: bool,
 }
 
 #[derive(Serialize)]
@@ -410,6 +419,36 @@ pub struct UpReport {
     pub admin_user: &'static str,
     pub admin_password_file: PathBuf,
     pub ca_certificate: PathBuf,
+    /// Administration endpoints outside the Workspace and where they are reachable.
+    pub admin_endpoints: Vec<AdminEndpoint>,
+}
+
+/// An administration endpoint the stack publishes.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct AdminEndpoint {
+    pub name: &'static str,
+    pub url: String,
+    /// The address its port is bound to.
+    pub listen: IpAddr,
+    /// Reachable from other hosts (bound to a non-loopback address).
+    pub exposed: bool,
+}
+
+impl Install {
+    /// Where the Keycloak administration console port is bound for this selection.
+    fn keycloak_admin_listen(&self, expose: bool) -> IpAddr {
+        if expose { self.listen } else { LOOPBACK }
+    }
+
+    pub(crate) fn admin_endpoints(&self, expose_keycloak_admin: bool) -> Vec<AdminEndpoint> {
+        let listen = self.keycloak_admin_listen(expose_keycloak_admin);
+        vec![AdminEndpoint {
+            name: "Keycloak administration console",
+            url: format!("{}/admin/", origin(&self.host, KEYCLOAK_ADMIN_PORT)),
+            listen,
+            exposed: !listen.is_loopback(),
+        }]
+    }
 }
 
 pub(crate) struct Stack {
@@ -504,6 +543,7 @@ impl Stack {
             profiles: Vec::new(),
             previous: BTreeMap::new(),
             sources: BTreeMap::new(),
+            expose_keycloak_admin: false,
         })
     }
 
@@ -533,6 +573,12 @@ impl Stack {
             // Diagnostics checks the host agent's deployment and user.
             .env("ERP4US_DEPLOYMENT_ID", self.deployment_id.to_string())
             .env("ERP4US_OPERATOR_UID", operator_uid().to_string())
+            .env(
+                "ERP4US_KEYCLOAK_ADMIN_LISTEN",
+                self.install
+                    .keycloak_admin_listen(selection.expose_keycloak_admin)
+                    .to_string(),
+            )
             .envs(&selection.images)
             .envs(&selection.sources);
         for profile in &selection.profiles {
@@ -667,6 +713,7 @@ fn start(stack: &Stack, options: &UpOptions, recreate: bool) -> Result<UpReport,
         profiles: profiles.iter().map(|p| p.name().to_owned()).collect(),
         previous: BTreeMap::new(),
         sources,
+        expose_keycloak_admin: options.expose_keycloak_admin,
     };
     stack.save(&selection)?;
 
@@ -703,6 +750,7 @@ fn start(stack: &Stack, options: &UpOptions, recreate: bool) -> Result<UpReport,
         admin_user: "admin",
         admin_password_file: stack.dir.join("admin-password"),
         ca_certificate: stack.dir.join("tls/ca.pem"),
+        admin_endpoints: stack.install.admin_endpoints(options.expose_keycloak_admin),
     })
 }
 
@@ -802,6 +850,7 @@ fn remembered(selection: &Selection, profiles: &[String], wait_timeout: u64) -> 
         backend: selection.sources.get("ERP4US_BACKEND_DIR").cloned(),
         ui: selection.sources.get("ERP4US_UI_DIR").cloned(),
         wait_timeout,
+        expose_keycloak_admin: selection.expose_keycloak_admin,
     }
 }
 

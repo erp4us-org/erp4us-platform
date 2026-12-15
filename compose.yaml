@@ -5,7 +5,8 @@
 # Registry assistant behind its model gateway, Documents on Garage, the Workspace UI and
 # the TLS proxy. Profiles add the business owners: sales, purchasing, inventory,
 # manufacturing, diagnostics (`erpctl up --profile all` selects all of them).
-# Only the proxy publishes a port; every other service stays on private networks.
+# Only the proxy publishes ports (the Workspace, and the Keycloak administration console on
+# loopback); every other service stays on private networks.
 
 x-hardened: &hardened
   read_only: true
@@ -179,6 +180,8 @@ services:
       - start
       - --import-realm
       - --hostname=${ERP4US_ORIGIN:?Run erpctl init}
+      # The administration console lives on the proxy's separate admin port (loopback by default).
+      - --hostname-admin=https://${ERP4US_HOST:?Run erpctl init}:8444
       - --http-enabled=true
       - --proxy-headers=xforwarded
       - --health-enabled=true
@@ -483,6 +486,9 @@ services:
       ERP4US_HOST: ${ERP4US_HOST:?Run erpctl init}
     ports:
       - "${ERP4US_LISTEN:-127.0.0.1}:${ERP4US_PORT:-443}:8443"
+      # Keycloak administration console; erpctl binds it to 127.0.0.1 unless
+      # `erpctl up --expose-keycloak-admin`.
+      - "${ERP4US_KEYCLOAK_ADMIN_LISTEN:-127.0.0.1}:8444:8444"
     tmpfs:
       - /data
       - /config

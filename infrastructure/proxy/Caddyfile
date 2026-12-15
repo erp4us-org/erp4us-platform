@@ -1,4 +1,4 @@
-# TLS entry point of the self-hosted stack. The only published port; everything else
+# TLS entry point of the self-hosted stack. The only published ports; everything else
 # stays on private Compose networks. erpctl init issues the certificate.
 {
 	admin off
@@ -16,10 +16,15 @@
 		-Server
 	}
 
-	# Keycloak: login pages, OIDC endpoints and the administration console.
-	@identity path /realms/* /resources/* /admin/*
+	# Keycloak: login pages and OIDC endpoints. Its administration console is served only
+	# on the admin port below.
+	@identity path /realms/* /resources/*
 	handle @identity {
 		reverse_proxy keycloak:8080
+	}
+	@keycloak_admin path /admin /admin/*
+	handle @keycloak_admin {
+		respond 404
 	}
 
 	# Owners the Workspace image does not route itself.
@@ -36,6 +41,19 @@
 	handle {
 		reverse_proxy ui:8080
 	}
+}
+
+# Keycloak administration console. Compose publishes this port on 127.0.0.1 unless
+# `erpctl up --expose-keycloak-admin`.
+{$ERP4US_HOST}:8444 {
+	tls /etc/erp4us/tls/site.pem /run/erp4us/site.key
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	reverse_proxy keycloak:8080
 }
 
 # Container health only; not published.

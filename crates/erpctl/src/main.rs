@@ -66,6 +66,11 @@ enum Command {
         /// Seconds to wait for health after starting the containers.
         #[arg(long, default_value_t = 600)]
         wait_timeout: u64,
+        /// Publish the Keycloak administration console on the listen address. Without it, the
+        /// console is reachable only on 127.0.0.1 (for example through an SSH tunnel).
+        /// `update` keeps the choice of the last `up`.
+        #[arg(long)]
+        expose_keycloak_admin: bool,
     },
     /// Bring the installation to this platform checkout: add new generated settings, give
     /// the administrator the release's permissions, pull images.lock and recreate the
@@ -219,6 +224,7 @@ fn run(
             build_from,
             ui_from,
             wait_timeout,
+            expose_keycloak_admin,
         } => {
             let result = stack::up(
                 root,
@@ -228,6 +234,7 @@ fn run(
                     backend: build_from,
                     ui: ui_from,
                     wait_timeout,
+                    expose_keycloak_admin,
                 },
             )?;
             write_result(
@@ -235,11 +242,12 @@ fn run(
                 &result,
                 format_args!(
                     "erp4us is running at {}\nSign in as {}; the first-login password is in {} \
-                     (Keycloak asks you to replace it).\nTo avoid browser warnings, trust {}.",
+                     (Keycloak asks you to replace it).\nTo avoid browser warnings, trust {}.\n{}",
                     result.url,
                     result.admin_user,
                     result.admin_password_file.display(),
                     result.ca_certificate.display(),
+                    endpoints(&result.admin_endpoints),
                 ),
             )
         }
@@ -249,7 +257,7 @@ fn run(
                 output,
                 &result,
                 format_args!(
-                    "erp4us is updated and running at {}\nNew settings: {}\nAdministrator permissions {}\nChanged images: {}",
+                    "erp4us is updated and running at {}\nNew settings: {}\nAdministrator permissions {}\nChanged images: {}\n{}",
                     result.up.url,
                     list(result.added_settings.iter()),
                     if result.administrator_permissions_updated {
@@ -258,6 +266,7 @@ fn run(
                         "unchanged"
                     },
                     list(result.changed_images.iter()),
+                    endpoints(&result.up.admin_endpoints),
                 ),
             )
         }
@@ -405,6 +414,29 @@ fn run(
             )
         }
     }
+}
+
+/// One line per administration endpoint: where it is and who can reach it.
+fn endpoints(endpoints: &[stack::AdminEndpoint]) -> String {
+    endpoints
+        .iter()
+        .map(|endpoint| {
+            if endpoint.exposed {
+                format!(
+                    "{}: {} (EXPOSED on {}; run erpctl up without --expose-keycloak-admin to restrict it to loopback)",
+                    endpoint.name, endpoint.url, endpoint.listen
+                )
+            } else {
+                format!(
+                    "{}: {} (loopback only; from another machine use an SSH tunnel to port {})",
+                    endpoint.name,
+                    endpoint.url,
+                    stack::KEYCLOAK_ADMIN_PORT
+                )
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn list<T: std::fmt::Display>(items: impl Iterator<Item = T>) -> String {
