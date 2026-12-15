@@ -27,6 +27,13 @@
 		respond 404
 	}
 
+	# The running release for the Workspace footer; erpctl sets it from the release tag.
+	handle /release.json {
+		header Content-Type application/json
+		header Cache-Control no-store
+		respond `{"release":"{$ERP4US_RELEASE}"}` 200
+	}
+
 	# Owners the Workspace image does not route itself.
 	@documents path /v1/documents /v1/documents/*
 	handle @documents {

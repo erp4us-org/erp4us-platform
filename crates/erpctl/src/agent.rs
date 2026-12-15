@@ -10,6 +10,7 @@ use std::{
     },
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -18,7 +19,10 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::stack::{self, IMAGES, Selection, Stack, StackError};
+use crate::{
+    release,
+    stack::{self, IMAGES, Selection, Stack, StackError},
+};
 
 /// The user of the Diagnostics image; only it may talk to the agent.
 pub const DIAGNOSTICS_UID: u32 = 10001;
@@ -30,6 +34,8 @@ const PREVIEW_MS: u64 = 60_000;
 const WAIT_TIMEOUT: u64 = 300;
 const PULL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const MODEL_TIMEOUT: Duration = Duration::from_secs(60);
+/// How often the agent fetches platform main to look for a newer release.
+const RELEASE_CHECK: Duration = Duration::from_secs(60 * 60);
 
 /// The services offered one at a time, named like their image in images.lock. Diagnostics
 /// (which would replace itself), Keycloak and the one-shot jobs follow `erpctl update`.
@@ -154,6 +160,14 @@ struct Release {
     installed: String,
     available: Option<String>,
     previous: Option<String>,
+    differs_from_release: bool,
+}
+
+/// A third-party part of the stack and its version.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+struct Component {
+    id: &'static str,
+    version: String,
 }
 
 /// One operation the agent ran, kept for the admin panel.
@@ -176,6 +190,11 @@ enum Reply {
     Releases {
         services: Vec<Release>,
         history: Vec<Record>,
+        release: Option<String>,
+        /// A newer release on platform main; absent when the host could not check.
+        available_release: Option<String>,
+        whats_new: Vec<release::Notes>,
+        components: Vec<Component>,
     },
     Progress {
         state: &'static str,
@@ -186,6 +205,8 @@ enum Reply {
 struct Agent {
     root: PathBuf,
     platform: PathBuf,
+    /// The newest release on platform main at the last check; none if it failed.
+    latest: Arc<Mutex<Option<String>>>,
 }
 
 /// The services of one image and what the agent knows about them.
@@ -207,9 +228,21 @@ impl Agent {
         match request {
             Request::Releases {} => {
                 let (stack, selection) = self.open()?;
+                let latest = self.latest.lock().ok().and_then(|latest| latest.clone());
+                let installed = selection.release.clone();
+                let available_release =
+                    latest.filter(|latest| release::newer(latest, installed.as_deref()));
                 Ok(Reply::Releases {
                     services: releases(&stack, &selection)?,
                     history: history(&stack),
+                    whats_new: release::notes(
+                        &stack.platform,
+                        installed.as_deref(),
+                        available_release.as_deref(),
+                    ),
+                    components: components(&stack, &selection),
+                    release: installed,
+                    available_release,
                 })
             }
             Request::Snapshot { target } => {
@@ -319,6 +352,7 @@ fn offered(selection: &Selection) -> impl Iterator<Item = &'static str> + '_ {
 
 fn releases(stack: &Stack, selection: &Selection) -> Result<Vec<Release>, Reason> {
     let lock = stack.lock().map_err(|_| Reason::HostUnavailable)?;
+    let deviations = stack::deviations(&stack.platform, selection);
     offered(selection)
         .map(|service| {
             let variable = stack::variable(service);
@@ -331,9 +365,62 @@ fn releases(stack: &Stack, selection: &Selection) -> Result<Vec<Release>, Reason
                     .ok_or(Reason::HostUnavailable)?,
                 available: lock.get(service).cloned().flatten(),
                 previous: selection.previous.get(&variable).cloned(),
+                differs_from_release: deviations.contains(&service),
             })
         })
         .collect()
+}
+
+/// Keycloak from its image label, MongoDB and NATS from their tags in compose.yaml.
+fn components(stack: &Stack, selection: &Selection) -> Vec<Component> {
+    let compose = fs::read_to_string(stack.platform.join("compose.yaml")).unwrap_or_default();
+    let tagged = |image: &str| {
+        compose.lines().find_map(|line| {
+            let (_, rest) = line.split_once(&format!(" {image}:"))?;
+            let version: String = rest
+                .chars()
+                .take_while(|c| c.is_ascii_digit() || *c == '.')
+                .collect();
+            (!version.is_empty()).then_some(version)
+        })
+    };
+    let keycloak = selection
+        .images
+        .get(&stack::variable("keycloak"))
+        .and_then(|reference| {
+            let output = Command::new("docker")
+                .args([
+                    "image",
+                    "inspect",
+                    "--format",
+                    "{{index .Config.Labels \"org.opencontainers.image.version\"}}",
+                    reference,
+                ])
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .output()
+                .ok()?;
+            let label = String::from_utf8(output.stdout).ok()?;
+            let version = label.trim().split('-').next()?.to_owned();
+            (output.status.success()
+                && !version.is_empty()
+                && version.len() <= 32
+                && version.bytes().all(|b| b.is_ascii_digit() || b == b'.'))
+            .then_some(version)
+        });
+    [
+        ("keycloak", keycloak),
+        ("mongodb", tagged("mongo")),
+        ("nats", tagged("nats")),
+    ]
+    .into_iter()
+    .filter_map(|(id, version)| {
+        Some(Component {
+            id,
+            version: version?,
+        })
+    })
+    .collect()
 }
 
 impl Subject {
@@ -561,6 +648,28 @@ fn read_request(stream: &mut UnixStream) -> Result<Request, Reason> {
 /// Serve Diagnostics (connections from `peer_uid` only) on `ROOT/stack/agent/agent.sock`
 /// until the process ends.
 pub fn serve(root: &Path, platform: &Path, peer_uid: u32) -> Result<(), StackError> {
+    listen(root, platform, peer_uid, true)
+}
+
+/// Check platform main for a newer release now and then every hour, in the background.
+fn check_releases(platform: PathBuf, latest: Arc<Mutex<Option<String>>>) {
+    std::thread::spawn(move || {
+        loop {
+            let found = release::fetch_latest(&platform);
+            if let Ok(mut latest) = latest.lock() {
+                *latest = found;
+            }
+            std::thread::sleep(RELEASE_CHECK);
+        }
+    });
+}
+
+fn listen(
+    root: &Path,
+    platform: &Path,
+    peer_uid: u32,
+    check_updates: bool,
+) -> Result<(), StackError> {
     let stack = Stack::open(root, platform)?;
     let socket = stack.agent_dir()?.join(SOCKET);
     match fs::symlink_metadata(&socket) {
@@ -579,7 +688,11 @@ pub fn serve(root: &Path, platform: &Path, peer_uid: u32) -> Result<(), StackErr
     let agent = Agent {
         root: root.to_path_buf(),
         platform: stack.platform.clone(),
+        latest: Arc::default(),
     };
+    if check_updates {
+        check_releases(stack.platform.clone(), Arc::clone(&agent.latest));
+    }
     for connection in listener.incoming() {
         let Ok(mut stream) = connection else {
             continue;

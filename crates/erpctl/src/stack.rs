@@ -432,10 +432,15 @@ pub(crate) struct Selection {
     /// The last `up` published the Keycloak administration console on the listen address.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) expose_keycloak_admin: bool,
+    /// The release (`YYYY.MM.DD.N`) the images came from; none for a development build.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) release: Option<String>,
 }
 
 #[derive(Serialize)]
 pub struct UpReport {
+    /// The running release; none for a development build or a checkout between releases.
+    pub release: Option<String>,
     pub url: String,
     pub profiles: Vec<StackProfile>,
     pub built: Vec<&'static str>,
@@ -567,6 +572,7 @@ impl Stack {
             previous: BTreeMap::new(),
             sources: BTreeMap::new(),
             expose_keycloak_admin: false,
+            release: None,
         })
     }
 
@@ -602,6 +608,8 @@ impl Stack {
                     .keycloak_admin_listen(selection.expose_keycloak_admin)
                     .to_string(),
             )
+            // The proxy answers /release.json with it, for every signed-in user.
+            .env("ERP4US_RELEASE", selection.release.as_deref().unwrap_or(""))
             .envs(&selection.images)
             .envs(&selection.sources);
         for profile in &selection.profiles {
@@ -731,6 +739,10 @@ fn start(stack: &Stack, options: &UpOptions, recreate: bool) -> Result<UpReport,
         sources.insert("ERP4US_UI_DIR".to_owned(), path.clone());
     }
     let selection = Selection {
+        release: builds
+            .is_empty()
+            .then(|| crate::release::checkout(&stack.platform))
+            .flatten(),
         images,
         build: !builds.is_empty(),
         profiles: profiles.iter().map(|p| p.name().to_owned()).collect(),
@@ -767,6 +779,7 @@ fn start(stack: &Stack, options: &UpOptions, recreate: bool) -> Result<UpReport,
     }
     stack.start_selected(&selection, options.wait_timeout, recreate)?;
     Ok(UpReport {
+        release: selection.release,
         url: origin(&stack.install.host, stack.install.port),
         profiles,
         built: builds,
@@ -856,6 +869,61 @@ pub fn update(root: &Path, platform: &Path, wait_timeout: u64) -> Result<UpdateR
         administrator_permissions_updated: refreshed.policy_updated,
         changed_images,
         up,
+    })
+}
+
+/// The images that run another reference than their release names: services updated or
+/// rolled back on their own from the admin panel. Empty when the release is unknown.
+pub(crate) fn deviations(platform: &Path, selection: &Selection) -> Vec<&'static str> {
+    let Some(lock) = selection
+        .release
+        .as_deref()
+        .and_then(|name| crate::release::lock_text(platform, name))
+    else {
+        return Vec::new();
+    };
+    let Ok(lock) = parse_lock(&lock) else {
+        return Vec::new();
+    };
+    lock.into_iter()
+        .filter(|(name, reference)| {
+            reference.as_ref().is_some_and(|reference| {
+                selection
+                    .images
+                    .get(&variable(name))
+                    .is_some_and(|installed| installed != reference)
+            })
+        })
+        .map(|(name, _)| name)
+        .collect()
+}
+
+/// What `status` shows: the running release and what differs from it.
+#[derive(Serialize)]
+pub struct StatusReport {
+    pub url: String,
+    /// The release the stack was started with; none for a development build.
+    pub release: Option<String>,
+    /// The release of the platform checkout when it differs: `erpctl update` installs it.
+    pub checkout_release: Option<String>,
+    pub profiles: Vec<String>,
+    pub development_build: bool,
+    /// Images updated or rolled back on their own, so they differ from the release.
+    pub differs_from_release: Vec<&'static str>,
+}
+
+/// The release the installation runs, read without touching the stack or the network.
+pub fn status(root: &Path, platform: &Path) -> Result<StatusReport, StackError> {
+    let stack = Stack::open(root, platform)?;
+    let selection = stack.selection()?;
+    let checkout = crate::release::checkout(&stack.platform);
+    Ok(StatusReport {
+        url: origin(&stack.install.host, stack.install.port),
+        checkout_release: checkout.filter(|name| Some(name) != selection.release.as_ref()),
+        differs_from_release: deviations(&stack.platform, &selection),
+        release: selection.release,
+        profiles: selection.profiles,
+        development_build: selection.build,
     })
 }
 

@@ -512,6 +512,8 @@ services:
     restart: unless-stopped
     environment:
       ERP4US_HOST: ${ERP4US_HOST:?Run erpctl init}
+      # The running release (YYYY.MM.DD.N) for the Workspace footer; empty for a development build.
+      ERP4US_RELEASE: ${ERP4US_RELEASE:-}
     ports:
       - "${ERP4US_LISTEN:-127.0.0.1}:${ERP4US_PORT:-443}:8443"
       # Keycloak administration console; erpctl binds it to 127.0.0.1 unless
@@ -810,6 +812,11 @@ services:
       ERP4US_RESTART_DEPLOYMENT_ID: ${ERP4US_DEPLOYMENT_ID:?Run erpctl up}
       ERP4US_RESTART_AGENT_SOCKET: /run/erp4us-agent/agent.sock
       ERP4US_RESTART_AGENT_UID: ${ERP4US_OPERATOR_UID:?Run erpctl up}
+      # GET /v1/version of every service, for the builds in the Workspace version panel.
+      ERP4US_VERSION_TARGETS: >-
+        master-data=master-data:8080,registry=registry-peer:8096,documents=documents:8100,
+        sales=sales:8092,procurement=procurement:8094,inventory=inventory:8093,
+        manufacturing=manufacturing:8090
     volumes: [*policy, *principals, *jwks, "${ERP4US_STATE}/agent:/run/erp4us-agent"]
     healthcheck: *owner-health
     depends_on:

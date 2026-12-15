@@ -29,6 +29,9 @@ with `erpctl backup create`, `git pull`, download `erpctl` again and run `erpctl
 ([backup and restore](docs/operations.md#update-backup-and-restore)).
 Single services can be restarted and updated from the admin panel while `erpctl agent`
 runs ([details](docs/operations.md#single-services-from-the-admin-panel)).
+Every `images.lock` on `main` is a release named `YYYY.MM.DD.N`: CI tags it with the
+`Changelog:` lines of its pull requests. `erpctl status` shows the running release; the agent
+tells the admin panel when `main` has a newer one.
 `erpctl demo-data` fills an empty installation with synthetic demo data ([details](docs/operations.md#self-hosted-install)).
 
 For development, build the images from checkouts of

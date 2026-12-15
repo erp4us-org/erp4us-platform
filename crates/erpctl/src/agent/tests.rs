@@ -38,7 +38,12 @@ fn the_agent_lists_releases_and_refuses_foreign_or_malformed_requests_without_do
     let uid = stack::operator_uid();
     std::thread::spawn({
         let root = root.clone();
-        move || eprintln!("serve: {:?}", serve(&root, Path::new(PLATFORM), uid))
+        move || {
+            eprintln!(
+                "serve: {:?}",
+                listen(&root, Path::new(PLATFORM), uid, false)
+            )
+        }
     });
     let started = Instant::now();
     while !socket.exists() {
@@ -66,6 +71,14 @@ fn the_agent_lists_releases_and_refuses_foreign_or_malformed_requests_without_do
         .collect();
     assert_eq!(ids, ["master-data", "registry", "documents", "ui"]);
     assert_eq!(releases["history"], json!([]));
+    assert_eq!(releases["available_release"], Value::Null);
+    let components = releases["components"].as_array().unwrap();
+    assert!(components.contains(&json!({"id": "nats", "version": "2.12.15"})));
+    assert!(
+        components
+            .iter()
+            .any(|component| component["id"] == "mongodb")
+    );
     for row in services {
         assert_eq!(row["previous"], Value::Null);
         assert!(row.as_object().unwrap().contains_key("available"));
