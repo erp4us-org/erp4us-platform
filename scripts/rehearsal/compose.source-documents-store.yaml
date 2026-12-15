@@ -1,7 +1,0 @@
-# Add the Documents-only database account on first startup of the disposable replica set.
-services:
-  mongo:
-    environment:
-      DOCUMENTS_FIXTURE_MONGO_PASSWORD: ${DOCUMENTS_FIXTURE_MONGO_PASSWORD:?}
-    volumes:
-      - ${DOCUMENTS_INIT_SCRIPT:?}:/docker-entrypoint-initdb.d/init-documents.sh:ro

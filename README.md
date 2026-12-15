@@ -45,7 +45,6 @@ Settings, a real model provider and users: [docs/operations.md](docs/operations.
 | `images.lock` | erp4us image digests that `erpctl up` uses; `compose.build.yaml` is the development fallback |
 | `crates/erpctl` | Initialize, start, update, back up and restore the stack from `images.lock` |
 | `infrastructure` | MongoDB, NATS, Keycloak, Caddy and model gateway configuration |
-| `scripts/rehearsal` | Start the full stack from pinned Backend and UI revisions and run end-to-end checks |
 | `tests/integration` | Integration tests for `erpctl` and the stack |
 | `docs/operations.md` | Operator guide |
 

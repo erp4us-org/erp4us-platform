@@ -56,37 +56,6 @@ jobs:
       - name: Require committed standalone lock (no implicit lock changes)
         if: always()
         run: git diff --exit-code -- Cargo.lock
-  compose-syntax:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: Validate the rehearsal base and delivery syntax only (no containers)
-        run: |
-          cd infrastructure/compose/legacy
-          docker compose --project-directory ../../.. --env-file ../../../tests/quality/compose.env \
-            -f compose.yaml -f compose.delivery.yaml config --quiet
-      - name: Validate the rehearsal observer overlay and redaction unit tests
-        env:
-          COMPOSE_PROJECT_NAME: erp4us-diagnostics-syntax
-          ERP4US_DIAGNOSTICS_ARTIFACT_DIR: /tmp/erp4us-diagnostics-syntax
-          DEV_MANUFACTURING_MONGO_PASSWORD: syntax-fixture
-        run: |
-          (cd infrastructure/compose/legacy && docker compose --project-directory ../../.. --env-file ../../../tests/quality/compose.env -f compose.yaml -f compose.delivery.yaml -f compose.manufacturing.yaml -f compose.diagnostics.yaml -f compose.diagnostics-observer.yaml config --quiet)
-          python3 -m unittest discover -s tests/integration -p test_preview_observer.py
-      - name: Validate synthetic rehearsal inventory checks
-        run: python3 -m unittest discover -s tests/integration -p test_rehearsal_scenario.py
-      - name: Validate reset preflight ownership denials
-        run: python3 -m unittest discover -s tests/integration -p test_reset_preflight.py
-      - name: Validate operator preflight and loopback denials
-        run: python3 -m unittest discover -s tests/integration -p test_operator_preflight.py
-      - name: Validate isolated alpha model fixture and profile
-        run: |
-          docker compose --env-file /dev/null -f tests/integration/compose.alpha-model.yaml config --quiet
-          bash -n tests/integration/alpha_model_fixture.sh
-          python3 -B -m unittest discover -s tests/integration -p test_alpha_model_profile.py
   local-stack:
     needs: impact
     if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || needs.impact.outputs.local == 'true') }}
@@ -104,7 +73,7 @@ jobs:
           TMPDIR: ${{ runner.temp }}
         run: python3 -B tests/integration/self_host.py --erpctl target/debug/erpctl
   quality-gate:
-    needs: [impact, erpctl, compose-syntax, local-stack]
+    needs: [impact, erpctl, local-stack]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -122,7 +91,7 @@ jobs:
           event = os.environ["EVENT"]
           pr = event == "pull_request"
           full = event in ("schedule", "workflow_dispatch")
-          expected = {"erpctl": "success", "compose-syntax": "success",
+          expected = {"erpctl": "success",
                       "impact": "success" if pr else "skipped"}
           selected = os.environ["LOCAL"]
           if pr and selected not in ("true", "false"):

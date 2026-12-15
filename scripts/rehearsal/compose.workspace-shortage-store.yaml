@@ -1,7 +1,0 @@
-# Include before the first MongoDB startup, including the joined catalog seed.
-services:
-  mongo:
-    environment:
-      INVENTORY_FIXTURE_PASSWORD: ${WORKSPACE_SHORTAGE_SEED_PASSWORD:?}
-    volumes:
-      - ${WORKSPACE_SHORTAGE_CONFIG:?}/init-shortage-db.sh:/docker-entrypoint-initdb.d/init-shortage-db.sh:ro

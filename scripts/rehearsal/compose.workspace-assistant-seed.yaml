@@ -1,6 +1,0 @@
-# Only for the standalone assistant; the joined stack already loads Manufacturing.
-services:
-  master-data-catalog-seed:
-    extends:
-      file: ${ASSISTANT_BACKEND_SOURCE:?}/compose.manufacturing.yaml
-      service: master-data-catalog-seed
