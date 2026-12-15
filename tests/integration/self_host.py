@@ -24,6 +24,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import socket
 import ssl
 import subprocess
@@ -252,7 +253,13 @@ def check_config(erpctl, root):
     for path in ("compose.env", "admin-password"):
         if (stack / path).stat().st_mode & 0o077:
             raise SystemExit(f"{path} must be private")
-    denied = subprocess.run([erpctl, "--root", root, "--platform-dir", PLATFORM, "--output", "json", "up"],
+    # A platform copy whose images.lock lacks the UI image: up must refuse it.
+    unpublished = root.parent / "unpublished-platform"
+    shutil.copytree(PLATFORM, unpublished, ignore=shutil.ignore_patterns(".git", "target"))
+    lock = unpublished / "images.lock"
+    lock.write_text("".join("ui=\n" if line.startswith("ui=") else line
+                            for line in lock.read_text().splitlines(keepends=True)))
+    denied = subprocess.run([erpctl, "--root", root, "--platform-dir", unpublished, "--output", "json", "up"],
                             capture_output=True, timeout=60)
     if denied.returncode != 5 or json.loads(denied.stderr)["code"] != "images_unpublished":
         raise SystemExit(f"up must refuse unpublished images without a build: {denied.stderr!r}")
