@@ -9,11 +9,13 @@ integration tests.
 
 ## Quickstart
 
-On a Linux host with Docker Engine and the Compose plugin, and Rust to build `erpctl`:
+On a Linux x86_64 host with Docker Engine and the Compose plugin. The stack images are
+pulled from ghcr; `erpctl` is a single static file built from `main`:
 
 ```sh
 git clone https://github.com/erp4us-org/erp4us-platform && cd erp4us-platform
-cargo install --locked --path crates/erpctl
+curl -fsSL -o erpctl https://github.com/erp4us-org/erp4us-platform/releases/download/erpctl-latest/erpctl
+sudo install -m 0755 erpctl /usr/local/bin/erpctl   # or: cargo install --locked --path crates/erpctl
 erpctl init     # all secrets, certificates and the first Keycloak user, in .erp4us/
 erpctl up       # core stack: pulls the pinned images, waits until healthy
 ```
@@ -23,7 +25,7 @@ password in `.erp4us/stack/admin-password`; Keycloak then asks for a new one. Im
 `.erp4us/stack/tls/ca.pem` into the browser to trust the local certificate.
 `erpctl up --profile all` adds sales, purchasing, inventory, manufacturing and
 diagnostics; `erpctl down` stops the stack and keeps the data. To update, take a backup
-with `erpctl backup create`, `git pull` and run `erpctl update`
+with `erpctl backup create`, `git pull`, download `erpctl` again and run `erpctl update`
 ([backup and restore](docs/operations.md#update-backup-and-restore)).
 Single services can be restarted and updated from the admin panel while `erpctl agent`
 runs ([details](docs/operations.md#single-services-from-the-admin-panel)).

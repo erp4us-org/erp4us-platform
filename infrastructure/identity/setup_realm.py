@@ -1,9 +1,9 @@
 """Give Registry its Keycloak client for user management, on every start.
 
 Creates or updates the confidential client `erp4us-users` in the erp4us realm with the
-secret from compose.env, gives its service account only the realm-management roles that
-user management needs (view-users, manage-users, view-events) and records sign-in events
-for "last sign-in". New and existing installations take this same path, and running it
+secret from compose.env and the `kc-admin-api` client scope, gives its service account
+only the realm-management roles that user management needs (view-users, manage-users,
+view-events) and records sign-in events for "last sign-in". New and existing installations take this same path, and running it
 again changes nothing. Signs in with the bootstrap Keycloak administrator.
 Environment: KEYCLOAK_URL, KEYCLOAK_ADMIN_PASSWORD, USERS_CLIENT_SECRET. Prints no secret.
 """
@@ -20,6 +20,7 @@ BASE = os.environ["KEYCLOAK_URL"].rstrip("/")
 REALM = "erp4us"
 CLIENT = "erp4us-users"
 ROLES = ("view-users", "manage-users", "view-events")
+ADMIN_API_SCOPE = "kc-admin-api"
 SECRET = os.environ["USERS_CLIENT_SECRET"].strip()
 DEADLINE = time.monotonic() + int(os.environ.get("WAIT_SECONDS", "300"))
 EVENTS_KEPT_SECONDS = 365 * 24 * 60 * 60
@@ -62,6 +63,14 @@ def setup(token):
         call("POST", f"{admin}/clients", token, wanted)
         client = call("GET", f"{admin}/clients?clientId={CLIENT}", token)[0]["id"]
 
+    # Keycloak accepts a token at its Admin API only with the audience that the built-in
+    # `kc-admin-api` client scope adds; without it every call answers 401.
+    scopes = call("GET", f"{admin}/client-scopes", token)
+    admin_api = next(scope["id"] for scope in scopes if scope["name"] == ADMIN_API_SCOPE)
+    defaults = {scope["id"] for scope in call("GET", f"{admin}/clients/{client}/default-client-scopes", token)}
+    if admin_api not in defaults:
+        call("PUT", f"{admin}/clients/{client}/default-client-scopes/{admin_api}", token)
+
     account = call("GET", f"{admin}/clients/{client}/service-account-user", token)["id"]
     management = call("GET", f"{admin}/clients?clientId=realm-management", token)[0]["id"]
     roles = [call("GET", f"{admin}/clients/{management}/roles/{name}", token) for name in ROLES]
@@ -88,7 +97,7 @@ while True:
     try:
         setup(admin_token())
         break
-    except (OSError, ValueError, KeyError, IndexError, urllib.error.HTTPError) as error:
+    except (OSError, ValueError, KeyError, IndexError, StopIteration, urllib.error.HTTPError) as error:
         if time.monotonic() > DEADLINE:
             sys.exit(f"Keycloak user management client not set up: {type(error).__name__}"
                      f"{f' HTTP {error.code}' if isinstance(error, urllib.error.HTTPError) else ''}")
