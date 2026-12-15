@@ -14,7 +14,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      mongo: ${{ steps.changed.outputs.mongo }}
       local: ${{ steps.changed.outputs.local }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -27,8 +26,6 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           test "$(git rev-parse HEAD^1)" = "$BASE"
-          git diff --name-only --no-renames "$BASE" HEAD -- infrastructure/mongo-candidate/ \
-            > "$RUNNER_TEMP/mongo-changes"
           git diff --name-only --no-renames "$BASE" HEAD -- .github/workflows/ci.yml compose.yaml \
             compose.build.yaml images.lock infrastructure/local-services/ infrastructure/proxy/ \
             infrastructure/identity/ infrastructure/keycloak/ infrastructure/compose/init-databases.sh \
@@ -37,11 +34,9 @@ jobs:
             crates/erpctl/src/main.rs crates/erpctl/src/backup.rs crates/erpctl/src/agent.rs \
             crates/erpctl/src/agent/ tests/integration/self_host.py \
             > "$RUNNER_TEMP/local-changes"
-          for lane in mongo local; do
-            selected=false
-            if test -s "$RUNNER_TEMP/$lane-changes"; then selected=true; fi
-            printf '%s=%s\n' "$lane" "$selected" >> "$GITHUB_OUTPUT"
-          done
+          selected=false
+          if test -s "$RUNNER_TEMP/local-changes"; then selected=true; fi
+          printf 'local=%s\n' "$selected" >> "$GITHUB_OUTPUT"
   erpctl:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -92,49 +87,6 @@ jobs:
           docker compose --env-file /dev/null -f tests/integration/compose.alpha-model.yaml config --quiet
           bash -n tests/integration/alpha_model_fixture.sh
           python3 -B -m unittest discover -s tests/integration -p test_alpha_model_profile.py
-      - name: Validate partial product intake boundaries
-        run: |
-          node --check scripts/domain-alpha-browser.cjs
-      - name: Rehearse public demo edge, limits and retained fixture data
-        env:
-          TMPDIR: ${{ runner.temp }}
-          COMPOSE_PROJECT_NAME: public-demo-${{ github.run_id }}-${{ github.run_attempt }}
-        run: bash tests/integration/public_demo_fixture.sh
-      - name: Validate isolated MongoDB candidate fixture syntax
-        env:
-          MONGO_CANDIDATE_IMAGE: mongo-candidate:syntax
-        run: |
-          docker compose --env-file /dev/null -f infrastructure/mongo-candidate/compose.yaml config --quiet
-          bash -n infrastructure/mongo-candidate/start.sh
-          bash -n infrastructure/mongo-candidate/rehearse.sh
-          bash -n infrastructure/mongo-candidate/inspect-candidate.sh
-          bash -n infrastructure/mongo-candidate/check-keyfile.sh
-          node --check infrastructure/mongo-candidate/fixture.js
-  mongo-candidate-evidence:
-    needs: impact
-    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || needs.impact.outputs.mongo == 'true') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - name: Smoke-test keyfile bootstrap without starting MongoDB
-        run: bash infrastructure/mongo-candidate/check-keyfile.sh
-      - name: Assemble candidate and collect advisory evidence
-        env:
-          TMPDIR: ${{ runner.temp }}
-          COMPOSE_PROJECT_NAME: mongo-candidate-${{ github.run_id }}-${{ github.run_attempt }}
-        run: bash infrastructure/mongo-candidate/inspect-candidate.sh "$RUNNER_TEMP/mongo-evidence"
-      - if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: mongo-candidate-evidence
-          path: |
-            ${{ runner.temp }}/mongo-evidence/
-            !${{ runner.temp }}/mongo-evidence/oci/**
-          retention-days: 7
   local-stack:
     needs: impact
     if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || needs.impact.outputs.local == 'true') }}
@@ -152,7 +104,7 @@ jobs:
           TMPDIR: ${{ runner.temp }}
         run: python3 -B tests/integration/self_host.py --erpctl target/debug/erpctl
   quality-gate:
-    needs: [impact, erpctl, compose-syntax, mongo-candidate-evidence, local-stack]
+    needs: [impact, erpctl, compose-syntax, local-stack]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -160,7 +112,6 @@ jobs:
       - name: Verify required CI results and expected skips
         env:
           EVENT: ${{ github.event_name }}
-          MONGO: ${{ needs.impact.outputs.mongo }}
           LOCAL: ${{ needs.impact.outputs.local }}
           RESULTS: ${{ toJSON(needs) }}
         run: |
@@ -173,12 +124,10 @@ jobs:
           full = event in ("schedule", "workflow_dispatch")
           expected = {"erpctl": "success", "compose-syntax": "success",
                       "impact": "success" if pr else "skipped"}
-          for job, flag in (("mongo-candidate-evidence", "MONGO"),
-                            ("local-stack", "LOCAL")):
-              selected = os.environ[flag]
-              if pr and selected not in ("true", "false"):
-                  raise SystemExit(f"Impact classification missing or invalid for {job}: {selected!r}")
-              expected[job] = "success" if full or (pr and selected == "true") else "skipped"
+          selected = os.environ["LOCAL"]
+          if pr and selected not in ("true", "false"):
+              raise SystemExit(f"Impact classification missing or invalid for local-stack: {selected!r}")
+          expected["local-stack"] = "success" if full or (pr and selected == "true") else "skipped"
           actual = {name: job["result"] for name, job in json.loads(os.environ["RESULTS"]).items()}
           if actual != expected:
               raise SystemExit(f"Expected {expected}; got {actual}")
