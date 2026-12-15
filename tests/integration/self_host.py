@@ -16,6 +16,9 @@ Usage:
         (d) `erpctl backup create` and `backup verify`, refuse a damaged copy, run
             `erpctl update`, then `down` and `backup restore` into a new deployment and
             find the administrator, the article and the document again.
+        (f) after (a): add a warehouse user through the users API, sign in as that user,
+            change its roles and see the change apply, refuse to disable the last
+            administrator, then remove the user.
         (e) before (d): with the diagnostics profile and `erpctl agent`, list the service
             releases, restart Master Data and let an update to a broken image roll back,
             all through the admin API.
@@ -37,7 +40,7 @@ import ssl
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from time import monotonic
+from time import monotonic, sleep
 from urllib.parse import parse_qs, urlencode, urlsplit
 from uuid import uuid4
 
@@ -171,6 +174,53 @@ def pdf(label):
                    f"startxref\n{len(body)}\n%%EOF\n").encode()
 
 
+def eventually(check, seconds):
+    """Poll `check` until it returns true; role changes apply within seconds, not at once."""
+    deadline = monotonic() + seconds
+    while not check():
+        if monotonic() > deadline:
+            return False
+        sleep(0.5)
+    return True
+
+
+def users_and_roles(stack, call, article):
+    """Users and roles through Registry, applied by every owner without a new token."""
+    areas = {area["id"]: area for area in call.ok(200, "GET", "/v1/admin/permissions")["areas"]}
+    labels = {p["id"]: p["label"] for p in areas["sales"]["permissions"]}
+    if labels.get("sales.quotation.issue") != "Create and issue quotations":
+        raise RuntimeError(f"Permissions must carry business labels: {labels}")
+    roles = {role["id"]: role for role in call.ok(200, "GET", "/v1/admin/roles")["roles"]}
+    if not {"administrator", "sales", "purchasing", "warehouse"} <= roles.keys():
+        raise RuntimeError(f"The predefined roles are missing: {sorted(roles)}")
+    users = call.ok(200, "GET", "/v1/admin/users")
+    admin = next(user for user in users["users"] if user["username"] == "admin")
+    if admin["roles"] != ["administrator"]:
+        raise RuntimeError(f"The first administrator must hold the Administrator role: {admin}")
+    effect = users["takes_effect_within_seconds"] + 10
+
+    email = f"lena.lager.{uuid4().hex[:8]}@example.com"
+    added = call.ok(201, "POST", "/v1/admin/users", {
+        "first_name": "Lena", "last_name": "Lager", "email": email, "roles": ["warehouse"]})
+    user = added["user"]["id"]
+    token, _ = sign_in(Site(stack / "tls/ca.pem"), email, added["first_password"])
+    worker = Api(call.site, token)
+    if not eventually(lambda: worker("GET", f"/v1/articles/{article}")[0] == 200, effect):
+        raise RuntimeError("The warehouse role does not let the new user read articles")
+    status, _ = worker("POST", "/v1/articles:register", {"sku": "NM-DENIED", "name": "Denied"})
+    if status != 403:
+        raise RuntimeError(f"The warehouse role must not create articles: HTTP {status}")
+    call.ok(200, "PUT", f"/v1/admin/users/{user}/roles", {"roles": []})
+    if not eventually(lambda: worker("GET", f"/v1/articles/{article}")[0] == 403, effect):
+        raise RuntimeError("Taking the role away did not apply to the same token")
+    status, problem = call("POST", f"/v1/admin/users/{admin['id']}/disable")
+    if status != 409:
+        raise RuntimeError(f"The last administrator must not be disabled: HTTP {status} {problem!r:.200}")
+    call.ok(204, "DELETE", f"/v1/admin/users/{user}")
+    print("(f) Users and roles: added a warehouse user, signed in, changed its roles, "
+          "kept the last administrator, removed the user", flush=True)
+
+
 def prove(erpctl, stack):
     site = Site(stack / "tls/ca.pem")
     status, _, index = site.request("GET", "/")
@@ -198,6 +248,7 @@ def prove(erpctl, stack):
         raise RuntimeError(f"Master Data accepted a request without a token: HTTP {status}")
     article = call.ok(201, "POST", "/v1/articles:register", {"sku": "NM-MOTOR", "name": "Servo motor"})
     print(f"    Master Data accepted the Keycloak token: Article {article['id']}", flush=True)
+    users_and_roles(stack, call, article["id"])
 
     answer = call.ok(200, "POST", "/v1/workspace/goals",
                      {"text": "Which parts mention Servo motor?", "mode": "assistant_v1", "allow_model": True})

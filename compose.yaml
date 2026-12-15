@@ -230,6 +230,20 @@ services:
       keycloak:
         condition: service_healthy
 
+  identity-setup:
+    # Creates or updates Registry's user-management client in the realm on every start.
+    <<: *python
+    command: ["python", "-B", "/opt/erp4us/setup_realm.py"]
+    environment:
+      KEYCLOAK_URL: http://keycloak:8080
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
+      USERS_CLIENT_SECRET: ${KEYCLOAK_USERS_CLIENT_SECRET:?Run erpctl update}
+    volumes:
+      - ./infrastructure/identity/setup_realm.py:/opt/erp4us/setup_realm.py:ro
+    depends_on:
+      keycloak:
+        condition: service_healthy
+
   # --- Core owners ----------------------------------------------------------------
   master-data:
     <<: *hardened
@@ -249,6 +263,8 @@ services:
       MASTER_DATA_DOCUMENTS_AUTHORITY: documents:8100
     volumes:
       - &policy ${ERP4US_STATE}/identity-policy.json:/etc/erp4us/identity-policy.json:ro
+      # Registry writes each user's roles here; the owners re-read it within a second.
+      - &principals identity-principals:/etc/erp4us/principals:ro
       - &jwks identity-keys:/etc/erp4us/identity:ro
       - ${ERP4US_STATE}/secrets/article-images-s3-key:/run/erp4us/s3-key:ro
     healthcheck: *owner-health
@@ -275,6 +291,7 @@ services:
       DOCUMENTS_MAX_BYTES: "10485760"
     volumes:
       - *policy
+      - *principals
       - *jwks
       - ./infrastructure/local-services/documents-entity-owners.json:/etc/erp4us/entity-owners.json:ro
       - ${ERP4US_STATE}/secrets/documents-s3-key:/run/erp4us/s3-key:ro
@@ -341,14 +358,15 @@ services:
 
   # --- Registry assistant behind the TLS model gateway -------------------------------
   registry-ledger-owner:
-    # The named volume starts root-owned; hand it to the Registry UID once.
+    # The named volumes start root-owned; hand them to the Registry UID.
     <<: *python
     user: "0:0"
     cap_add: [CHOWN]
-    command: ["python", "-c", "import os; os.chown('/var/lib/erp4us', 10001, 10001)"]
+    command: ["python", "-c", "import os; [os.chown(p, 10001, 10001) for p in ('/var/lib/erp4us', '/var/lib/erp4us-principals')]"]
     network_mode: none
     volumes:
       - registry-ledger:/var/lib/erp4us
+      - identity-principals:/var/lib/erp4us-principals
   registry-ledger:
     <<: *hardened
     image: &registry ${ERP4US_IMAGE_REGISTRY:?Run erpctl up}
@@ -365,7 +383,8 @@ services:
         condition: service_completed_successfully
   registry-peer:
     # Registry accepts only literal loopback owners and binds 127.0.0.1; these bridges
-    # give it Master Data, Manufacturing, Sales, Inventory, Procurement, Documents and the gateway (TLS passes through unchanged).
+    # give it Master Data, Manufacturing, Sales, Inventory, Procurement, Documents, the gateway
+    # (TLS passes through unchanged) and Keycloak's Admin API for user management.
     <<: *python
     command:
       - python
@@ -378,6 +397,7 @@ services:
       - 127.0.0.1:8094=procurement:8094
       - 127.0.0.1:8100=documents:8100
       - 127.0.0.1:4000=model-gateway:4000
+      - 127.0.0.1:8180=keycloak:8080
       - 0.0.0.0:8096=127.0.0.1:8095
     restart: unless-stopped
     networks: [default, model]
@@ -395,9 +415,15 @@ services:
       ERP4US_HEALTH: 8095/health/live
       ERP4US_REGISTRY_MONGO_URI: mongodb://registry_app:${REGISTRY_DB_PASSWORD}@mongo:27017/registry?replicaSet=erp4us&serverSelectionTimeoutMS=3000
       ERP4US_OBSERVER_APPROVAL: /etc/erp4us/approval.json
+      # Users and roles: Keycloak's Admin API through the client identity-setup prepares.
+      ERP4US_REGISTRY_KEYCLOAK: 127.0.0.1:8180
+      ERP4US_REGISTRY_KEYCLOAK_CLIENT: erp4us-users
+      ERP4US_REGISTRY_KEYCLOAK_SECRET: ${KEYCLOAK_USERS_CLIENT_SECRET:?Run erpctl update}
     volumes:
       - *policy
       - *jwks
+      # Registry is the only writer of the managed principals file.
+      - identity-principals:/etc/erp4us/principals
       - ${ERP4US_STATE}/approval.json:/etc/erp4us/approval.json:ro
       - ${ERP4US_STATE}/workspace-models.json:/etc/erp4us/workspace-models.json:ro
       - ${ERP4US_STATE}/tls/ca.der:/etc/erp4us/model-gateway-ca.der:ro
@@ -407,6 +433,8 @@ services:
     depends_on:
       <<: *owner-ready
       registry-ledger:
+        condition: service_completed_successfully
+      identity-setup:
         condition: service_completed_successfully
       registry-peer:
         condition: service_started
@@ -518,7 +546,7 @@ services:
       ERP4US_BIND: 0.0.0.0:8092
       ERP4US_HEALTH: 8092/health/ready
       SALES_MONGODB_URI: &sales-db mongodb://sales_app:${SALES_DB_PASSWORD}@mongo:27017/sales?replicaSet=erp4us&serverSelectionTimeoutMS=3000&w=majority
-    volumes: [*policy, *jwks]
+    volumes: [*policy, *principals, *jwks]
     healthcheck: *owner-health
     depends_on: *owner-ready
   sales-relay:
@@ -578,7 +606,7 @@ services:
       # Order purchasing joins Inventory's stock coverage; without the inventory profile it answers 503.
       ERP4US_PROCUREMENT_INVENTORY_AUTHORITY: inventory:8093
       PROCUREMENT_MONGO_URI: &procurement-db mongodb://procurement_app:${PROCUREMENT_DB_PASSWORD}@mongo:27017/procurement?replicaSet=erp4us&serverSelectionTimeoutMS=3000&w=majority
-    volumes: [*policy, *jwks]
+    volumes: [*policy, *principals, *jwks]
     healthcheck: *owner-health
     depends_on: *owner-ready
   procurement-consumer-init:
@@ -654,7 +682,7 @@ services:
       ERP4US_BIND: 0.0.0.0:8093
       ERP4US_HEALTH: 8093/health/ready
       INVENTORY_MONGO_URI: &inventory-db mongodb://inventory_app:${INVENTORY_DB_PASSWORD}@mongo:27017/inventory?replicaSet=erp4us&serverSelectionTimeoutMS=3000&w=majority
-    volumes: [*policy, *jwks]
+    volumes: [*policy, *principals, *jwks]
     healthcheck: *owner-health
     depends_on: *owner-ready
   inventory-consumer-init:
@@ -745,7 +773,7 @@ services:
       ERP4US_BIND: 0.0.0.0:8090
       ERP4US_HEALTH: 8090/health/ready
       MANUFACTURING_MONGODB_URI: mongodb://manufacturing_app:${MANUFACTURING_DB_PASSWORD}@mongo:27017/manufacturing?replicaSet=erp4us&serverSelectionTimeoutMS=3000&w=majority
-    volumes: [*policy, *jwks]
+    volumes: [*policy, *principals, *jwks]
     healthcheck: *owner-health
     depends_on: *owner-ready
 
@@ -768,7 +796,7 @@ services:
       ERP4US_RESTART_DEPLOYMENT_ID: ${ERP4US_DEPLOYMENT_ID:?Run erpctl up}
       ERP4US_RESTART_AGENT_SOCKET: /run/erp4us-agent/agent.sock
       ERP4US_RESTART_AGENT_UID: ${ERP4US_OPERATOR_UID:?Run erpctl up}
-    volumes: [*policy, *jwks, "${ERP4US_STATE}/agent:/run/erp4us-agent"]
+    volumes: [*policy, *principals, *jwks, "${ERP4US_STATE}/agent:/run/erp4us-agent"]
     healthcheck: *owner-health
     depends_on:
       identity-keys:
@@ -793,4 +821,5 @@ volumes:
   object-data:
   keycloak-db:
   identity-keys:
+  identity-principals:
   registry-ledger:
