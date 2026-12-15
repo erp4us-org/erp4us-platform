@@ -2,3 +2,5 @@ target/
 .dev-local/
 .env
 .erp4us/
+__pycache__/
+*.pyc
