@@ -24,6 +24,7 @@
     "inventory.purchase-receipt.write",
     "inventory.reservation.read",
     "inventory.shipment.write",
+    "inventory.stock-correction.write",
     "inventory.stock-run.post",
     "inventory.stock-run.read",
     "inventory.stock-threshold.read",
