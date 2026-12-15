@@ -243,6 +243,7 @@ services:
       MASTER_DATA_IMAGE_STORAGE_REGION: garage
       MASTER_DATA_IMAGE_STORAGE_ACCESS_KEY_ID: ${ARTICLE_IMAGES_S3_KEY_ID}
       MASTER_DATA_IMAGE_STORAGE_SECRET_ACCESS_KEY_FILE: /run/erp4us/s3-key
+      MASTER_DATA_DOCUMENTS_AUTHORITY: documents:8100
     volumes:
       - &policy ${ERP4US_STATE}/identity-policy.json:/etc/erp4us/identity-policy.json:ro
       - &jwks identity-keys:/etc/erp4us/identity:ro
