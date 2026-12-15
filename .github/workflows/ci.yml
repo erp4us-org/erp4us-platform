@@ -34,7 +34,8 @@ jobs:
             infrastructure/identity/ infrastructure/keycloak/ infrastructure/compose/init-databases.sh \
             infrastructure/compose/start-mongo.sh infrastructure/compose/init-replica-set.sh \
             infrastructure/compose/article-nats.conf crates/erpctl/src/stack.rs crates/erpctl/src/stack/ \
-            crates/erpctl/src/main.rs crates/erpctl/src/backup.rs tests/integration/self_host.py \
+            crates/erpctl/src/main.rs crates/erpctl/src/backup.rs crates/erpctl/src/agent.rs \
+            crates/erpctl/src/agent/ tests/integration/self_host.py \
             > "$RUNNER_TEMP/local-changes"
           for lane in mongo local; do
             selected=false
@@ -146,7 +147,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       # Backend and UI images come from images.lock.
       - run: cargo build --locked -p erpctl
-      - name: erpctl init and up; Keycloak login, assistant answer, document upload, backup, update and restore
+      - name: erpctl init and up; Keycloak login, assistant answer, document upload, panel restart and update, backup, update and restore
         env:
           TMPDIR: ${{ runner.temp }}
         run: python3 -B tests/integration/self_host.py --erpctl target/debug/erpctl

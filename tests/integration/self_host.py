@@ -15,6 +15,9 @@ Usage:
         (d) `erpctl backup create` and `backup verify`, refuse a damaged copy, run
             `erpctl update`, then `down` and `backup restore` into a new deployment and
             find the administrator, the article and the document again.
+        (e) before (d): with the diagnostics profile and `erpctl agent`, list the service
+            releases, restart Master Data and let an update to a broken image roll back,
+            all through the admin API.
 """
 
 import argparse
@@ -220,6 +223,72 @@ def prove(erpctl, stack):
             "data": data}
 
 
+def admin(site, token, method, path, body=None):
+    """A platform call: no company selectors, as the admin panel sends it."""
+    headers = {"Accept": "application/json", "Authorization": "Bearer " + token}
+    if body is not None:
+        body, headers["Content-Type"] = json.dumps(body).encode(), "application/json"
+    status, _, data = site.request(method, path, body, headers)
+    return status, json.loads(data) if data else None
+
+
+def panel(erpctl, root, proof):
+    """Restart and update single services as the admin panel does, through the host agent."""
+    base = [erpctl, "--root", root, "--platform-dir", PLATFORM]
+    subprocess.run([*base, "up", "--profile", "diagnostics"], check=True, timeout=1800)
+    # The agent reads a platform copy whose images.lock names a broken Master Data image.
+    broken = root.parent / "broken-platform"
+    shutil.copytree(PLATFORM, broken, ignore=shutil.ignore_patterns(".git", "target"))
+    lock = (broken / "images.lock").read_text()
+    registry = next(line.split("=", 1)[1] for line in lock.splitlines() if line.startswith("registry="))
+    (broken / "images.lock").write_text("".join(
+        f"master-data={registry}\n" if line.startswith("master-data=") else line
+        for line in lock.splitlines(keepends=True)))
+    agent = subprocess.Popen([erpctl, "--root", root, "--platform-dir", broken, "agent"])
+    try:
+        site = Site(root / "stack/tls/ca.pem")
+        token, _ = sign_in(site, "admin", proof["password"])
+        deadline = monotonic() + 60
+        while (status := admin(site, token, "GET", "/v1/admin/service-releases"))[0] != 200:
+            if monotonic() > deadline:
+                raise RuntimeError(f"No service releases from the agent: {status}")
+        rows = {row["service_id"]: row for row in status[1]["services"]}
+        if not rows["master-data"]["update_available"] or rows["ui"]["update_available"]:
+            raise RuntimeError(f"Unexpected update candidates: {rows}")
+        deployment = json.loads((root / "deployment.json").read_text())["deployment_id"]
+
+        def operate(kind, operation, confirm):
+            target = {"deployment_id": deployment, "service_id": "master-data"}
+            if operation != "restart":
+                target["operation"] = operation
+            status, preview = admin(site, token, "POST", f"/v1/admin/{kind}:preview", target)
+            if status != 200:
+                raise RuntimeError(f"{operation} preview: HTTP {status} {preview}")
+            return admin(site, token, "POST", f"/v1/admin/{kind}:execute",
+                         {"preview_id": preview["preview_id"], "target": target, confirm: True})
+
+        restarted = operate("service-restarts", "restart", "confirm_restart")
+        if restarted != (200, {"state": "restarted", "reason": "restart_verified"}):
+            raise RuntimeError(f"Restart from the panel failed: {restarted}")
+        rolled = operate("service-updates", "update", "confirm_update")
+        if rolled != (503, {"state": "rolled_back", "reason": "rolled_back"}):
+            raise RuntimeError(f"A broken update must roll back: {rolled}")
+        status, after = admin(site, token, "GET", "/v1/admin/service-releases")
+        installed = {row["service_id"]: row["installed"] for row in after["services"]}
+        if installed["master-data"] != rows["master-data"]["installed"]:
+            raise RuntimeError(f"Master Data did not return to its image: {after}")
+        outcomes = [(entry["operation"], entry["outcome"]) for entry in after["history"][:2]]
+        if outcomes != [("update", "rolled_back"), ("restart", "restart_verified")]:
+            raise RuntimeError(f"The panel must show the agent's operations: {after['history']}")
+        call = Api(site, token)
+        call.ok(200, "GET", f"/v1/articles/{proof['article']}")
+        print("(e) Admin API through the host agent: releases listed, Master Data restarted, "
+              "a broken update rolled back", flush=True)
+    finally:
+        agent.terminate()
+        agent.wait(timeout=30)
+
+
 def restored(erpctl, root, proof):
     """Back up the running stack, update it, then restore the backup into a new deployment."""
     base = [erpctl, "--root", root, "--platform-dir", PLATFORM, "--output", "json"]
@@ -292,6 +361,12 @@ def check_config(erpctl, root):
     for name in ("keycloak", "model-gateway"):
         if services[name].get("cap_drop") != ["ALL"]:
             raise SystemExit(f"{name} must drop all capabilities")
+    diagnostics = services["diagnostics"]
+    agent = [volume for volume in diagnostics["volumes"] if volume["target"] == "/run/erp4us-agent"]
+    if (diagnostics.get("user") != "10001:10001" or len(agent) != 1
+            or agent[0]["source"] != str(stack / "agent")
+            or diagnostics["environment"]["ERP4US_RESTART_AGENT_UID"] != str(os.geteuid())):
+        raise SystemExit("Diagnostics must reach the host agent's socket as user 10001")
     if services["registry"].get("network_mode") != "service:registry-peer":
         raise SystemExit("Registry must stay in the bridge's loopback namespace")
     for path in ("compose.env", "admin-password"):
@@ -336,6 +411,7 @@ def main():
                            check=True, timeout=5400)
             print(f"erpctl up finished in {monotonic() - started:.0f} s", flush=True)
             proof = prove(erpctl, root / "stack")
+            panel(erpctl, root, proof)
             restored(erpctl, root, proof)
         except (KeyError, RuntimeError, ValueError, OSError, subprocess.CalledProcessError,
                 subprocess.TimeoutExpired):

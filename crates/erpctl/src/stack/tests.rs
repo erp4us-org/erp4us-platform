@@ -214,6 +214,9 @@ fn every_compose_variable_is_generated() {
         let name = &rest[..end];
         let optional = name.starts_with("ERP4US_MODEL_")
             || name.starts_with("ERP4US_IMAGE_")
+            // Set by erpctl for every Compose call.
+            || name == "ERP4US_DEPLOYMENT_ID"
+            || name == "ERP4US_OPERATOR_UID"
             || name == "ERP4US_HEALTH%%/*"
             || name == "ERP4US_HEALTH#*/";
         assert!(
