@@ -87,6 +87,7 @@
     "procurement.proposal.read",
     "procurement.proposal.terms.write",
     "procurement.purchase-order.confirmation.write",
+    "procurement.purchase-order.draft.write",
     "procurement.purchase-order.issue",
     "procurement.purchase-order.read",
     "procurement.purchase-order.receipt-source.read",
