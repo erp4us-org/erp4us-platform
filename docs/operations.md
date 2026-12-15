@@ -75,6 +75,20 @@ Development fallback: while `images.lock` lacks published images, `up --build-fr
 BACKEND_CHECKOUT --ui-from UI_CHECKOUT` builds them with `compose.build.yaml` as
 `erp4us-local/*:dev`. Never use those images in production.
 
+## Site-specific Compose settings
+
+Keep local service settings out of the checkout's `compose.yaml`. Optionally put a
+trusted Compose overlay in `.erp4us/stack/compose.override.yaml` (regular file, mode
+`0600`, at most 256 KiB). `erpctl` passes it last to Compose, including for updates,
+backup and restore. Relative paths resolve from the Platform checkout; use
+`${ERP4US_STATE}` for files in the private stack directory. Check the merged model
+with `erpctl compose -- config --quiet` before applying it.
+
+An overlay has the same authority as the base Compose file. Review it against each
+release, keep image pins and loopback bindings, and never accept untrusted overlays
+or backup bundles. The backup includes the overlay, not external bind-mounted files.
+Restore those separately before starting the deployment.
+
 ## Update, backup and restore
 
 `images.lock` is the release: a new erp4us-platform checkout (`git pull`) brings new

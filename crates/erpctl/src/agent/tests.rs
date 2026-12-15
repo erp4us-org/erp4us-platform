@@ -147,3 +147,37 @@ fn only_offered_services_of_running_profiles_and_valid_previews_are_accepted() {
         json!({"state": "rolled_back", "reason": "rolled_back"})
     );
 }
+
+#[test]
+fn operator_overlay_is_private_and_applies_to_the_remembered_stack() {
+    let (_parent, root) = deployment();
+    let platform = Path::new(PLATFORM);
+    let overlay = root.join("stack/compose.override.yaml");
+    let files = || {
+        let stack = Stack::open(&root, platform).unwrap();
+        let command = stack.compose(&stack.selection().unwrap());
+        command
+            .get_args()
+            .collect::<Vec<_>>()
+            .windows(2)
+            .filter(|pair| pair[0] == "--file")
+            .map(|pair| PathBuf::from(pair[1]))
+            .collect::<Vec<_>>()
+    };
+    let original = files();
+    assert_eq!(original.len(), 1);
+    fs::write(&overlay, "services: {}\n").unwrap();
+    fs::set_permissions(&overlay, Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(files(), [original[0].clone(), overlay.clone()]);
+    fs::set_permissions(&overlay, Permissions::from_mode(0o644)).unwrap();
+    assert!(matches!(
+        Stack::open(&root, platform),
+        Err(StackError::UnsafeState)
+    ));
+    fs::remove_file(&overlay).unwrap();
+    std::os::unix::fs::symlink("compose.env", &overlay).unwrap();
+    assert!(matches!(
+        Stack::open(&root, platform),
+        Err(StackError::UnsafeState)
+    ));
+}

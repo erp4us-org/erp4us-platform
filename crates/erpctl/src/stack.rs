@@ -460,6 +460,7 @@ impl Install {
 
 pub(crate) struct Stack {
     pub(crate) dir: PathBuf,
+    operator_overlay: Option<PathBuf>,
     install: Install,
     pub(crate) deployment_id: Uuid,
     pub(crate) project: String,
@@ -479,6 +480,8 @@ impl Stack {
         let dir = root.join(STATE);
         let install = read_install(&dir)?.ok_or(StackError::NotInitialized)?;
         read_private(&dir.join("compose.env"), 16 * 1024)?.ok_or(StackError::UnsafeState)?;
+        let overlay = dir.join("compose.override.yaml");
+        let operator_overlay = read_private(&overlay, 256 * 1024)?.map(|_| overlay);
         let platform = absolute(platform)?;
         for name in ["compose.yaml", "compose.build.yaml", "images.lock"] {
             if !platform.join(name).is_file() {
@@ -487,6 +490,7 @@ impl Stack {
         }
         Ok(Self {
             dir,
+            operator_overlay,
             install,
             deployment_id: config.deployment_id(),
             project: format!("erp4us-{}", config.deployment_id().simple()),
@@ -573,6 +577,9 @@ impl Stack {
             command
                 .arg("--file")
                 .arg(self.platform.join("compose.build.yaml"));
+        }
+        if let Some(overlay) = &self.operator_overlay {
+            command.arg("--file").arg(overlay);
         }
         command
             .arg("--env-file")
