@@ -12,7 +12,8 @@ Usage:
             (authorization code + PKCE, as the Workspace does) and call the owners with
             that access token through the TLS proxy,
         (b) ask the Registry assistant, answered through LiteLLM and the test model,
-        (c) upload a document to Documents (Garage) and download it unchanged,
+        (c) upload a document to Documents (Garage) and download it unchanged, then sign
+            out with id_token_hint: no Keycloak confirmation, straight back to /local-access,
         (d) `erpctl backup create` and `backup verify`, refuse a damaged copy, run
             `erpctl update`, then `down` and `backup restore` into a new deployment and
             find the administrator, the article and the document again.
@@ -153,7 +154,34 @@ def sign_in(site, username, password):
                    "redirect_uri": redirect, "code_verifier": verifier}), form_headers)
     if status != 200:
         raise RuntimeError(f"Token exchange failed: HTTP {status} {data[:300]!r}")
-    return json.loads(data)["access_token"], changed
+    tokens = json.loads(data)
+    site.id_token = tokens.get("id_token")
+    return tokens["access_token"], changed
+
+
+def sign_out(site):
+    """Sign out as the Workspace does (erp4us-ui#430): with id_token_hint Keycloak ends the
+    session without its confirmation page and returns to /local-access."""
+    if not getattr(site, "id_token", None):
+        raise RuntimeError("Keycloak returned no ID token for the sign-out hint")
+    back = f"https://{HOST}/local-access"
+    query = urlencode({"client_id": CLIENT, "post_logout_redirect_uri": back,
+                       "id_token_hint": site.id_token})
+    status, headers, page = site.request("GET", f"/realms/erp4us/protocol/openid-connect/logout?{query}")
+    if status != 302 or headers.get("location") != back:
+        raise RuntimeError(f"Sign-out did not return to the access page: HTTP {status} "
+                           f"{headers.get('location')!r} {page[:200]!r}")
+    status, _, page = site.request("GET", "/local-access")
+    if status != 200 or b"<html" not in page.lower():
+        raise RuntimeError(f"The access page after sign-out: HTTP {status}")
+    # The Keycloak session is gone: a silent sign-in now asks for the login form.
+    query = urlencode({"client_id": CLIENT, "redirect_uri": f"https://{HOST}/auth/callback",
+                       "response_type": "code", "scope": "openid", "prompt": "none",
+                       "state": secrets.token_urlsafe(16), "code_challenge_method": "S256",
+                       "code_challenge": secrets.token_urlsafe(32)})
+    status, headers, _ = site.request("GET", f"/realms/erp4us/protocol/openid-connect/auth?{query}")
+    if status != 302 or "error=login_required" not in headers.get("location", ""):
+        raise RuntimeError(f"The Keycloak session survived sign-out: HTTP {status}")
 
 
 class Api:
@@ -357,6 +385,8 @@ def prove(erpctl, stack):
     if after["documents"] <= before["documents"]:
         raise RuntimeError(f"The document did not land in Garage: {before} -> {after}")
     print(f"(c) Document of {len(data)} bytes stored in Garage and downloaded unchanged", flush=True)
+    sign_out(site)
+    print("    Signed out without a Keycloak confirmation, back on /local-access", flush=True)
     return {"password": changed or password, "article": article["id"], "document": document_id,
             "data": data}
 
