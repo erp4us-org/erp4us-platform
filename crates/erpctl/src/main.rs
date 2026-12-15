@@ -1,6 +1,7 @@
 use std::{ffi::OsString, io, net::IpAddr, path::PathBuf, process::ExitCode};
 
 use clap::{Parser, Subcommand, ValueEnum};
+use erpctl::backup::{self, BackupError};
 use erpctl::config::{Channel, ConfigError, DeploymentConfig, Profile};
 use erpctl::docker::{self, ProbeError};
 use erpctl::stack::{self, InitOptions, StackError, StackProfile, UpOptions};
@@ -66,6 +67,19 @@ enum Command {
         #[arg(long, default_value_t = 600)]
         wait_timeout: u64,
     },
+    /// Bring the installation to this platform checkout: add new generated settings, give
+    /// the administrator the release's permissions, pull images.lock and recreate the
+    /// remembered profiles.
+    Update {
+        /// Seconds to wait for health after starting the containers.
+        #[arg(long, default_value_t = 600)]
+        wait_timeout: u64,
+    },
+    /// Back up the whole installation, check a backup, or restore one into an empty deployment.
+    Backup {
+        #[command(subcommand)]
+        command: BackupCommand,
+    },
     /// Stop and remove the stack's containers; data stays unless --volumes.
     Down {
         /// Also delete every database, document and key store. Cannot be undone.
@@ -89,6 +103,16 @@ enum Command {
 }
 
 #[derive(Subcommand)]
+enum BackupCommand {
+    /// Stop the stack briefly and archive its settings, secrets and every volume.
+    Create,
+    /// Check a backup's files against their recorded SHA-256 without Docker.
+    Verify { bundle: PathBuf },
+    /// Restore a verified backup into an empty deployment of the same images.lock.
+    Restore { bundle: PathBuf },
+}
+
+#[derive(Subcommand)]
 enum ConfigCommand {
     /// Validate the local deployment configuration.
     Validate,
@@ -104,10 +128,22 @@ enum CliError {
     Probe(#[from] ProbeError),
     #[error(transparent)]
     Stack(#[from] StackError),
+    #[error(transparent)]
+    Backup(BackupError),
     #[error("docker compose exited with status {0}")]
     Passthrough(i32),
     #[error("cannot write command output")]
     Output,
+}
+
+impl From<BackupError> for CliError {
+    fn from(error: BackupError) -> Self {
+        match error {
+            BackupError::Stack(error) => Self::Stack(error),
+            BackupError::Config(error) => Self::Config(error),
+            error => Self::Backup(error),
+        }
+    }
 }
 
 impl CliError {
@@ -141,6 +177,11 @@ impl CliError {
             Self::Stack(StackError::Compose(_) | StackError::Timeout(_)) => ("compose_failed", 9),
             Self::Stack(_) => ("internal", 1),
             Self::Passthrough(_) => ("compose_failed", 9),
+            Self::Backup(BackupError::Integrity(_)) => ("backup_integrity", 4),
+            Self::Backup(BackupError::DifferentRelease) => ("backup_release_mismatch", 5),
+            Self::Backup(BackupError::TargetNotEmpty(_)) => ("restore_target_not_empty", 8),
+            Self::Backup(BackupError::Io(_)) => ("backup_io", 3),
+            Self::Backup(_) => ("backup_failed", 9),
             Self::Output => ("internal", 1),
         }
     }
@@ -199,6 +240,62 @@ fn run(
                 ),
             )
         }
+        Command::Update { wait_timeout } => {
+            let result = stack::update(root, platform, wait_timeout)?;
+            write_result(
+                output,
+                &result,
+                format_args!(
+                    "erp4us is updated and running at {}\nNew settings: {}\nAdministrator permissions {}\nChanged images: {}",
+                    result.up.url,
+                    list(result.added_settings.iter()),
+                    if result.administrator_permissions_updated {
+                        "updated"
+                    } else {
+                        "unchanged"
+                    },
+                    list(result.changed_images.iter()),
+                ),
+            )
+        }
+        Command::Backup { command } => match command {
+            BackupCommand::Create => {
+                let result = backup::create(root, platform)?;
+                write_result(
+                    output,
+                    &result,
+                    format_args!(
+                        "Backup written to {}\nVolumes: {}",
+                        result.bundle.display(),
+                        list(result.volumes.iter())
+                    ),
+                )
+            }
+            BackupCommand::Verify { bundle } => {
+                let manifest = backup::verify(&bundle)?;
+                write_result(
+                    output,
+                    &serde_json::json!({"valid": true, "created_at": manifest.created_at,
+                                        "volumes": manifest.volumes.keys().collect::<Vec<_>>()}),
+                    format_args!(
+                        "Backup from {} is complete and unchanged",
+                        manifest.created_at
+                    ),
+                )
+            }
+            BackupCommand::Restore { bundle } => {
+                let result = backup::restore(root, platform, &bundle)?;
+                write_result(
+                    output,
+                    &result,
+                    format_args!(
+                        "Restored {} and started erp4us at {}",
+                        list(result.volumes.iter()),
+                        result.up.url
+                    ),
+                )
+            }
+        },
         Command::Down { volumes } => {
             stack::down(root, platform, volumes)?;
             write_result(
@@ -297,6 +394,15 @@ fn run(
                 format_args!("Deployment configuration, Compose and local Docker access are ready"),
             )
         }
+    }
+}
+
+fn list<T: std::fmt::Display>(items: impl Iterator<Item = T>) -> String {
+    let items: Vec<String> = items.map(|item| item.to_string()).collect();
+    if items.is_empty() {
+        "none".to_owned()
+    } else {
+        items.join(", ")
     }
 }
 

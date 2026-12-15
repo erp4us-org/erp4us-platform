@@ -30,8 +30,8 @@ the erp4us-platform directory. `init` writes everything into `.erp4us/` (git-ign
 | `workspace-models.json`, `approval.json`, `demo-oidc.json` | Assistant, observer and Workspace sign-in settings |
 
 Files mounted into containers are `0644` inside the private directory because the
-containers run as other users. Back up `.erp4us/` with the volumes; it is the only copy
-of the secrets. `init --host erp.example.com [--port 443] [--listen 0.0.0.0]` sets the
+containers run as other users. `.erp4us/` is the only copy of the secrets, so back it
+up together with the volumes (see [Update, backup and restore](#update-backup-and-restore)). `init --host erp.example.com [--port 443] [--listen 0.0.0.0]` sets the
 public name; the certificate comes from the local CA, so import `tls/ca.pem` in browsers
 or put a trusted TLS proxy in front. Re-running `init` changes nothing; other settings
 require a new directory.
@@ -58,6 +58,31 @@ Development fallback: while `images.lock` lacks published images, `up --build-fr
 BACKEND_CHECKOUT --ui-from UI_CHECKOUT` builds them with `compose.build.yaml` as
 `erp4us-local/*:dev`. Never use those images in production.
 
+## Update, backup and restore
+
+`images.lock` is the release: a new erp4us-platform checkout (`git pull`) brings new
+image digests, Compose services and administrator permissions. `erpctl update` applies it
+to the installation: it adds settings that the new release generates and the installation
+lacks to `compose.env` (existing values stay), gives the user `admin` the permissions of
+`infrastructure/identity/administrator.json` in `identity-policy.json` (other users stay
+as they are), pulls the images and recreates the remembered profiles, then waits for
+health. It reports the new settings and the changed images. Take a backup first.
+
+`erpctl backup create` stops the stack for the time of the copy, writes
+`.erp4us/backups/TIMESTAMP/` (`0700`) and starts the stack again. The bundle holds
+`stack.tar` (settings, secrets, certificates), one archive per volume (MongoDB, NATS,
+Keycloak's PostgreSQL, Garage, the identity keys), the `images.lock` it ran and
+`backup.json` with the SHA-256 of every file. Copy the directory off the host.
+`erpctl backup verify DIR` checks the files against `backup.json` without Docker.
+
+`erpctl --root NEW backup restore DIR` restores into an empty deployment: it verifies the
+bundle, requires the platform checkout to have the same `images.lock` (check out the
+matching release first, then `update`), creates `NEW` if needed, refuses an existing
+`stack/` or existing volumes, restores the files and volumes and starts the backed-up
+profiles. Users sign in with their passwords from the time of the backup. To restore on
+the same host, `down` the old deployment first; it keeps its data until
+`down --volumes`.
+
 ## erpctl
 
 Build: `cargo build --locked --release -p erpctl`. Global flags: `--root DIR`
@@ -70,10 +95,13 @@ Errors go to stderr as `{code, message}`; check the exit code first.
 | `version`, `doctor` | CLI version; check config, Compose plugin and `/var/run/docker.sock`. |
 | `init [--host --port --listen] [--dry-run]` | Create `deployment.json` (deployment ID) and the stack secrets in `stack/`. |
 | `up [--profile …] [--build-from DIR --ui-from DIR] [--wait-timeout 600]`, `down [--volumes]`, `compose -- ARGS` | Run the self-hosted stack (see above). |
+| `update [--wait-timeout 600]` | Bring the installation to this platform checkout. |
+| `backup create`, `backup verify DIR`, `backup restore DIR` | Back up, check and restore the whole installation. |
 | `config validate`, `config show` | Inspect local metadata. |
 
-Exit codes: `2` usage, `3` I/O, `5` images not published, `6` invalid input,
-`7` not initialized, `8` conflict, `9` Docker or readiness failure. Docker and Compose
+Exit codes: `2` usage, `3` I/O, `4` damaged backup, `5` images not published or backup of
+another release, `6` invalid input, `7` not initialized, `8` conflict (also: restore target
+not empty), `9` Docker or readiness failure. Docker and Compose
 print their own output, so the cause of a failure is on stderr.
 
 ## TLS and public ingress
