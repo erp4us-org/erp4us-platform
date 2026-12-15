@@ -102,6 +102,7 @@
     "procurement.supplier-quote-draft.write",
     "registry.observer.discover",
     "registry.observer.manage",
+    "registry.users.manage",
     "registry.workspace-model.admin",
     "registry.workspace-model.policy.write",
     "sales.order.cancel",
