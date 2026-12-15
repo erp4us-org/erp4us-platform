@@ -185,7 +185,6 @@ services:
       - --http-enabled=true
       - --proxy-headers=xforwarded
       - --health-enabled=true
-      - --log-level=INFO,org.keycloak.services.managers.AuthenticationManager:trace,org.keycloak.services.resources.admin:trace,org.keycloak.services.managers.AppAuthManager:trace,org.keycloak.TokenVerifier:trace
       - --db=postgres
       - --db-url=jdbc:postgresql://keycloak-db:5432/keycloak
       - --db-username=keycloak

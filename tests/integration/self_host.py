@@ -186,41 +186,27 @@ def eventually(check, seconds):
 
 DIAGNOSE_USERS_CLIENT = r"""
 import base64, json, os, urllib.error, urllib.parse, urllib.request
-def req(path, data=None, token=None, method=None, js=None):
+def req(path, data=None, token=None, host=None):
     headers = {"Accept": "application/json"}
     if token: headers["Authorization"] = "Bearer " + token
+    if host: headers["Host"] = host
     if data: headers["Content-Type"] = "application/x-www-form-urlencoded"
-    if js is not None: data, headers["Content-Type"] = json.dumps(js).encode(), "application/json"
-    r = urllib.request.Request("http://keycloak:8080" + path, data=data, headers=headers, method=method)
+    r = urllib.request.Request("http://keycloak:8080" + path, data=data, headers=headers)
     try:
-        with urllib.request.urlopen(r, timeout=10) as resp: return resp.status, resp.read(), dict(resp.headers)
-    except urllib.error.HTTPError as e: return e.code, e.read(), dict(e.headers)
-master = urllib.parse.urlencode({"grant_type": "password", "client_id": "admin-cli", "username": "admin",
-    "password": os.environ["KEYCLOAK_ADMIN_PASSWORD"]}).encode()
-mt = json.loads(req("/realms/master/protocol/openid-connect/token", master)[1])["access_token"]
+        with urllib.request.urlopen(r, timeout=10) as resp: return resp.status, resp.read()
+    except urllib.error.HTTPError as e: return e.code, e.read()
 form = urllib.parse.urlencode({"grant_type": "client_credentials", "client_id": "erp4us-users",
     "client_secret": os.environ["USERS_CLIENT_SECRET"].strip()}).encode()
-def attempt(label):
-    status, body, _ = req("/realms/erp4us/protocol/openid-connect/token", form)
+for host in (None, "127.0.0.1:8180"):
+    status, body = req("/realms/erp4us/protocol/openid-connect/token", form, host=host)
+    print("token", host, status)
+    if status != 200: print(body[:300]); continue
     token = json.loads(body)["access_token"]
     claims = json.loads(base64.urlsafe_b64decode(token.split(".")[1] + "=="))
-    status, body, headers = req("/admin/realms/erp4us/users?max=1", token=token)
-    print(label, "sid", claims.get("sid"), "users", status, headers.get("WWW-Authenticate") or headers.get("www-authenticate"), body[:200])
-attempt("plain")
-client = json.loads(req("/admin/realms/erp4us/clients?clientId=erp4us-users", token=mt)[1])[0]
-print("client attributes", {k: v for k, v in client.get("attributes", {}).items()})
-account = json.loads(req(f"/admin/realms/erp4us/clients/{client['id']}/service-account-user", token=mt)[1])
-print("service account", {k: account.get(k) for k in ("username", "enabled", "requiredActions", "emailVerified")})
-client.setdefault("attributes", {})["client_credentials.use_refresh_token"] = "true"
-print("update", req(f"/admin/realms/erp4us/clients/{client['id']}", token=mt, method="PUT", js=client)[0])
-attempt("with session")
-mc = json.loads(base64.urlsafe_b64decode(mt.split(".")[1] + "=="))
-print("master claims", {k: mc.get(k) for k in ("aud", "azp", "typ", "scope")})
-for audience in ("admin-cli", "security-admin-console", "erp4us-users"):
-    mapper = {"name": "diag " + audience, "protocol": "openid-connect", "protocolMapper": "oidc-audience-mapper",
-              "config": {"included.custom.audience": audience, "access.token.claim": "true", "id.token.claim": "false"}}
-    print("mapper", audience, req(f"/admin/realms/erp4us/clients/{client['id']}/protocol-mappers/models", token=mt, js=mapper)[0])
-    attempt("with audience " + audience)
+    print("iss", claims.get("iss"), "roles", claims.get("resource_access", {}).get("realm-management"))
+    for path in ("/admin/realms/erp4us/users?briefRepresentation=true&first=0&max=1000", "/admin/realms/erp4us/events?type=LOGIN&max=1"):
+        status, body = req(path, token=token, host=host)
+        print(path.split("?")[0], host, status, body[:300])
 """
 
 
@@ -230,7 +216,7 @@ def diagnose_users_client(stack):
                     "compose", "--", "run", "--rm", "--no-deps", "identity-setup",
                     "python", "-c", DIAGNOSE_USERS_CLIENT], timeout=120)
     subprocess.run([ERPCTL_FOR_DIAGNOSIS[0], "--root", stack.parent, "--platform-dir", PLATFORM,
-                    "compose", "--", "logs", "keycloak", "--tail", "120"], timeout=120)
+                    "compose", "--", "logs", "registry", "keycloak", "--tail", "40"], timeout=120)
 
 
 ERPCTL_FOR_DIAGNOSIS = []
