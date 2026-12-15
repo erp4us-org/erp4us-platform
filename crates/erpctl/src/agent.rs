@@ -23,6 +23,8 @@ use crate::stack::{self, IMAGES, Selection, Stack, StackError};
 /// The user of the Diagnostics image; only it may talk to the agent.
 pub const DIAGNOSTICS_UID: u32 = 10001;
 const SOCKET: &str = "agent.sock";
+const HISTORY: &str = "agent-history.json";
+const MAX_HISTORY: usize = 50;
 const MAX_REQUEST: usize = 4096;
 const PREVIEW_MS: u64 = 60_000;
 const WAIT_TIMEOUT: u64 = 300;
@@ -103,7 +105,7 @@ struct Preview {
 struct Dispatch {
     actor_id: Uuid,
     preview: Preview,
-    confirm: bool,
+    confirm_restart: bool,
 }
 
 #[derive(Deserialize)]
@@ -114,7 +116,7 @@ enum Request {
     Execute { dispatch: Dispatch },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Reason {
     InvalidRequest,
@@ -154,12 +156,31 @@ struct Release {
     previous: Option<String>,
 }
 
+/// One operation the agent ran, kept for the admin panel.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Record {
+    at_unix_ms: u64,
+    actor_id: Uuid,
+    service_id: String,
+    operation: Operation,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    change: Option<Change>,
+    outcome: Reason,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
 enum Reply {
     Snapshot(Snapshot),
-    Releases { services: Vec<Release> },
-    Progress { state: &'static str, reason: Reason },
+    Releases {
+        services: Vec<Release>,
+        history: Vec<Record>,
+    },
+    Progress {
+        state: &'static str,
+        reason: Reason,
+    },
 }
 
 struct Agent {
@@ -188,6 +209,7 @@ impl Agent {
                 let (stack, selection) = self.open()?;
                 Ok(Reply::Releases {
                     services: releases(&stack, &selection)?,
+                    history: history(&stack),
                 })
             }
             Request::Snapshot { target } => {
@@ -219,7 +241,7 @@ impl Agent {
     }
 
     fn execute(&self, dispatch: Dispatch) -> Result<Reason, Reason> {
-        if !dispatch.confirm {
+        if !dispatch.confirm_restart {
             return Err(Reason::ConfirmationRequired);
         }
         let preview = dispatch.preview;
@@ -250,7 +272,40 @@ impl Agent {
                 "outcome": reason,
             })
         );
+        record(
+            &subject.stack,
+            Record {
+                at_unix_ms: unix_ms()?,
+                actor_id: dispatch.actor_id,
+                service_id: subject.service.to_owned(),
+                operation,
+                change: preview.snapshot.change,
+                outcome: reason,
+            },
+        );
         Ok(reason)
+    }
+}
+
+/// The latest operations, newest first; an unreadable file counts as empty.
+fn history(stack: &Stack) -> Vec<Record> {
+    fs::read(stack.dir.join(HISTORY))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn record(stack: &Stack, entry: Record) {
+    let mut entries = history(stack);
+    entries.insert(0, entry);
+    entries.truncate(MAX_HISTORY);
+    let saved = serde_json::to_vec(&entries).ok().and_then(|data| {
+        let pending = tempfile::NamedTempFile::new_in(&stack.dir).ok()?;
+        fs::write(pending.path(), data).ok()?;
+        pending.persist(stack.dir.join(HISTORY)).ok()
+    });
+    if saved.is_none() {
+        eprintln!("{}", json!({"event": "history_not_saved"}));
     }
 }
 

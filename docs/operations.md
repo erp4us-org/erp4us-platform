@@ -99,7 +99,14 @@ container (user 10001). An update pulls the image of the checked-out `images.loc
 not become healthy it returns them to the previous image. Master Data, Registry,
 Documents, the Workspace UI, Sales, Purchasing, Inventory and Manufacturing are offered;
 Diagnostics, Keycloak and the one-shot jobs follow `erpctl update`. The agent logs every
-operation with the acting user on stderr. A later `up` or `update` brings every service
+operation with the acting user on stderr and keeps the latest 50 in
+`stack/agent-history.json`, which the panel shows.
+
+The agent is off unless started. It runs with the operator's Docker access, so it
+accepts only these three operations on the services above. It takes the target image from
+`images.lock` or the recorded previous image, never from the request. It listens on no
+network port, and it admits only the Diagnostics container's user by kernel peer
+credentials. A later `up` or `update` brings every service
 to `images.lock` again.
 
 Example unit `/etc/systemd/system/erp4us-agent.service` (adjust user and paths):

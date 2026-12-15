@@ -277,6 +277,9 @@ def panel(erpctl, root, proof):
         installed = {row["service_id"]: row["installed"] for row in after["services"]}
         if installed["master-data"] != rows["master-data"]["installed"]:
             raise RuntimeError(f"Master Data did not return to its image: {after}")
+        outcomes = [(entry["operation"], entry["outcome"]) for entry in after["history"][:2]]
+        if outcomes != [("update", "rolled_back"), ("restart", "restart_verified")]:
+            raise RuntimeError(f"The panel must show the agent's operations: {after['history']}")
         call = Api(site, token)
         call.ok(200, "GET", f"/v1/articles/{proof['article']}")
         print("(e) Admin API through the host agent: releases listed, Master Data restarted, "

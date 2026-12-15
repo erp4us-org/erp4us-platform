@@ -65,6 +65,7 @@ fn the_agent_lists_releases_and_refuses_foreign_or_malformed_requests_without_do
         .map(|row| row["service_id"].as_str().unwrap())
         .collect();
     assert_eq!(ids, ["master-data", "registry", "documents", "ui"]);
+    assert_eq!(releases["history"], json!([]));
     for row in services {
         assert_eq!(row["previous"], Value::Null);
         assert!(row.as_object().unwrap().contains_key("available"));
@@ -113,6 +114,33 @@ fn only_offered_services_of_running_profiles_and_valid_previews_are_accepted() {
     assert_eq!(containers(lines).unwrap().len(), 2);
     assert_eq!(containers(b"[{\"ID\":\"a\"}]").unwrap().len(), 1);
     assert!(containers(b"").unwrap().is_empty());
+
+    let (_parent, root) = deployment();
+    let stack = Stack::open(&root, Path::new(PLATFORM)).unwrap();
+    for index in 0..MAX_HISTORY + 2 {
+        record(
+            &stack,
+            Record {
+                at_unix_ms: index as u64,
+                actor_id: Uuid::from_u128(1),
+                service_id: "sales".into(),
+                operation: Operation::Update,
+                change: None,
+                outcome: Reason::UpdateVerified,
+            },
+        );
+    }
+    let kept = history(&stack);
+    assert_eq!(kept.len(), MAX_HISTORY);
+    assert_eq!(kept[0].at_unix_ms, MAX_HISTORY as u64 + 1);
+    assert_eq!(
+        fs::metadata(stack.dir.join(HISTORY))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
 
     assert_eq!(
         serde_json::to_value(Reason::RolledBack.reply()).unwrap(),
