@@ -123,6 +123,12 @@ def sign_in(site, username, password):
                                          urlencode({"username": username, "password": password}),
                                          form_headers)
     changed = None
+    for _ in range(3):
+        # Keycloak may send a new account to its required-action page instead of showing it.
+        location = headers.get("location", "") if status == 302 else ""
+        if "/login-actions/" not in location:
+            break
+        status, headers, page = site.request("GET", relative(location))
     if status == 200 and b"password-new" in page:
         # The generated first-login password is temporary: Keycloak requires a new one.
         changed = secrets.token_urlsafe(18)
@@ -134,7 +140,7 @@ def sign_in(site, username, password):
     callback = urlsplit(headers["location"])
     params = parse_qs(callback.query)
     if callback.path != "/auth/callback" or params.get("state") != [state]:
-        raise RuntimeError("Keycloak redirected to an unexpected callback")
+        raise RuntimeError(f"Keycloak redirected to an unexpected callback: {callback.path}")
     status, _, data = site.request(
         "POST", "/realms/erp4us/protocol/openid-connect/token",
         urlencode({"grant_type": "authorization_code", "client_id": CLIENT, "code": params["code"][0],
