@@ -7,7 +7,8 @@ Usage:
   self_host.py --erpctl PATH [--backend DIR] --ui DIR
       On a disposable Docker host: start the core with the Backend images pinned in
       images.lock (or built from --backend) and the UI built from its checkout, then
-        (a) sign in through the real Keycloak login form with the generated administrator
+        (a) find the Keycloak console only on the loopback admin port, sign in through
+            the real Keycloak login form with the generated administrator
             (authorization code + PKCE, as the Workspace does) and call the owners with
             that access token through the TLS proxy,
         (b) ask the Registry assistant, answered through LiteLLM and the test model,
@@ -179,6 +180,14 @@ def prove(erpctl, stack):
     if status != 200 or json.loads(oidc)["issuer"] != f"https://{HOST}/realms/erp4us":
         raise RuntimeError("The Workspace does not offer the Keycloak sign-in")
 
+    status, _, _ = site.request("GET", "/admin/master/console/")
+    if status != 404:
+        raise RuntimeError(f"The Workspace address must not serve the Keycloak console: HTTP {status}")
+    status, headers, _ = Site(stack / "tls/ca.pem", 8444).request("GET", "/admin/master/console/")
+    if status != 200 and not (status == 302 and headers.get("location", "").startswith(f"https://{HOST}:8444/")):
+        raise RuntimeError(f"The Keycloak console must answer on the loopback admin port: HTTP {status}")
+    print("    Keycloak console only on the loopback admin port, not on the Workspace address", flush=True)
+
     password = (stack / "admin-password").read_text().strip()
     token, changed = sign_in(site, "admin", password)
     print(f"(a) Signed in as admin through Keycloak's login form"
@@ -336,8 +345,8 @@ def check_config(erpctl, root):
     services, networks = model["services"], model["networks"]
     published = sorted((name, port.get("host_ip"), port.get("published"))
                        for name, service in services.items() for port in service.get("ports", []))
-    if published != [("proxy", "127.0.0.1", "443")]:
-        raise SystemExit(f"Only the TLS proxy may publish a port, on loopback by default: {published}")
+    if published != [("proxy", "127.0.0.1", "443"), ("proxy", "127.0.0.1", "8444")]:
+        raise SystemExit(f"Only the TLS proxy may publish ports, on loopback by default: {published}")
     for name in ("model", "objects", "identity-db", "model-egress"):
         if not networks[name].get("internal"):
             raise SystemExit(f"Network {name} must be internal by default")
@@ -382,7 +391,7 @@ def check_config(erpctl, root):
                             capture_output=True, timeout=60)
     if denied.returncode != 5 or json.loads(denied.stderr)["code"] != "images_unpublished":
         raise SystemExit(f"up must refuse unpublished images without a build: {denied.stderr!r}")
-    print("Generated stack: one TLS port on loopback, private networks, pinned or locked images, "
+    print("Generated stack: TLS ports on loopback only, private networks, pinned or locked images, "
           "hardened services, private secrets; up refuses unpublished images")
 
 

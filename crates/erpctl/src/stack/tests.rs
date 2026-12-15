@@ -217,6 +217,7 @@ fn every_compose_variable_is_generated() {
             // Set by erpctl for every Compose call.
             || name == "ERP4US_DEPLOYMENT_ID"
             || name == "ERP4US_OPERATOR_UID"
+            || name == "ERP4US_KEYCLOAK_ADMIN_LISTEN"
             || name == "ERP4US_HEALTH%%/*"
             || name == "ERP4US_HEALTH#*/";
         assert!(
@@ -282,4 +283,37 @@ fn refresh_adds_missing_settings_and_the_release_permissions_and_keeps_the_rest(
     // A second refresh has nothing to do.
     let again = generate::refresh(&dir, &install, administrator).unwrap();
     assert!(again.added.is_empty() && !again.policy_updated);
+}
+
+#[test]
+fn keycloak_admin_console_stays_on_loopback_unless_exposed() {
+    let install = Install {
+        schema_version: SCHEMA_VERSION,
+        host: "erp.example.com".into(),
+        port: 443,
+        listen: "0.0.0.0".parse().unwrap(),
+        admin_subject: Uuid::from_u128(1),
+    };
+    let [loopback] = &install.admin_endpoints(false)[..] else {
+        panic!("one admin endpoint");
+    };
+    assert_eq!(loopback.url, "https://erp.example.com:8444/admin/");
+    assert_eq!(loopback.listen, LOOPBACK);
+    assert!(!loopback.exposed);
+    let [exposed] = &install.admin_endpoints(true)[..] else {
+        panic!("one admin endpoint");
+    };
+    assert_eq!(exposed.listen, install.listen);
+    assert!(exposed.exposed);
+    // Exposing on a loopback-only installation still reaches loopback only.
+    let local = Install {
+        listen: LOOPBACK,
+        ..install
+    };
+    assert!(!local.admin_endpoints(true)[0].exposed);
+
+    let compose = include_str!("../../../../compose.yaml");
+    assert!(compose.contains("\"${ERP4US_KEYCLOAK_ADMIN_LISTEN:-127.0.0.1}:8444:8444\""));
+    let caddy = include_str!("../../../../infrastructure/proxy/Caddyfile");
+    assert!(caddy.contains("@identity path /realms/* /resources/*\n"));
 }
