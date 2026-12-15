@@ -42,11 +42,11 @@ fn target() -> (tempfile::TempDir, PathBuf) {
 }
 
 #[test]
-fn plan_does_not_create_files_and_demo_init_is_idempotent() {
+fn plan_does_not_create_files_and_init_is_idempotent() {
     let (_parent, root) = target();
-    let plan = result(run(&root, &["init", "--profile", "demo", "--dry-run"]));
+    let plan = result(run(&root, &["init", "--dry-run"]));
     assert_eq!(plan["action"], "would_create");
-    assert_eq!(plan["channel"], "nightly");
+    assert_eq!(plan["channel"], "stable");
     assert!(plan["deployment_id"].is_null());
     assert!(!root.exists());
     failure(
@@ -55,7 +55,7 @@ fn plan_does_not_create_files_and_demo_init_is_idempotent() {
         "invalid_config",
     );
 
-    let created = result(run(&root, &["init", "--profile", "demo"]));
+    let created = result(run(&root, &["init"]));
     assert_eq!(created["action"], "created");
     let config_file = root.join("deployment.json");
     assert_eq!(
@@ -68,35 +68,36 @@ fn plan_does_not_create_files_and_demo_init_is_idempotent() {
     );
     let original = fs::read(&config_file).unwrap();
 
-    let repeated = result(run(&root, &["init", "--profile", "demo"]));
+    let repeated = result(run(&root, &["init"]));
     assert_eq!(repeated["action"], "unchanged");
     assert_eq!(repeated["deployment_id"], created["deployment_id"]);
     assert_eq!(fs::read(config_file).unwrap(), original);
     let config = result(run(&root, &["config", "show"]));
     assert_eq!(config["deployment_id"], created["deployment_id"]);
-    assert_eq!(config["profile"], "demo");
-    assert_eq!(config["channel"], "nightly");
+    assert_eq!(config["profile"], "production");
+    assert_eq!(config["channel"], "stable");
     assert_eq!(result(run(&root, &["config", "validate"]))["valid"], true);
 }
 
 #[test]
-fn incompatible_profile_cannot_replace_the_registered_deployment() {
+fn milestone_and_channel_flags_are_gone() {
     let (_parent, root) = target();
-    failure(
-        run(&root, &["init", "--channel", "nightly"]),
-        6,
-        "invalid_config",
-    );
+    for flag in ["--profile", "--channel"] {
+        let output = run(&root, &["init", flag, "demo"]);
+        assert_eq!(output.status.code(), Some(2), "{flag}");
+    }
     assert!(!root.exists());
     failure(run(&root, &["config", "validate"]), 7, "not_initialized");
-    assert_eq!(result(run(&root, &["init"]))["channel"], "stable");
-    let before = fs::read(root.join("deployment.json")).unwrap();
-    failure(
-        run(&root, &["init", "--profile", "demo"]),
-        8,
-        "deployment_conflict",
-    );
-    assert_eq!(fs::read(root.join("deployment.json")).unwrap(), before);
+    for removed in [
+        "install",
+        "alpha",
+        "release",
+        "reset",
+        "runtime-versions",
+        "status",
+    ] {
+        assert_eq!(run(&root, &[removed]).status.code(), Some(2), "{removed}");
+    }
 }
 
 #[test]
@@ -150,7 +151,7 @@ fn unsafe_files_and_unrecognized_values_are_not_returned() {
 #[test]
 fn doctor_uses_the_local_daemon_and_redacts_process_output() {
     let (parent, root) = target();
-    result(run(&root, &["init", "--profile", "development"]));
+    result(run(&root, &["init"]));
     let docker = parent.path().join("docker");
     fs::write(
         &docker,

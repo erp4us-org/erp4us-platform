@@ -353,10 +353,6 @@ jobs:
       - *require-erpctl
       - *download-erpctl
       - *verify-erpctl
-      - name: Authenticate, selectively update and recover same-run OCI fixtures
-        run: python3 tests/integration/erpctl_alpha_bundle.py --erpctl "$RUNNER_TEMP/rehearsal-erpctl/erpctl" --live
-      - name: Check signed pull-only runtime staging, inventory and stop using BusyBox
-        run: python3 tests/integration/erpctl_alpha_bundle.py --erpctl "$RUNNER_TEMP/rehearsal-erpctl/erpctl" --local-product-runtime
       - name: Exercise public Registry with the isolated alpha model fixture
         env:
           TMPDIR: ${{ runner.temp }}

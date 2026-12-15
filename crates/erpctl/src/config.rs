@@ -9,11 +9,28 @@ use tempfile::NamedTempFile;
 use thiserror::Error;
 use uuid::{Uuid, Version};
 
-use crate::release::Channel;
-
 const FILE_NAME: &str = "deployment.json";
 const SCHEMA_VERSION: u32 = 1;
 const MAX_BYTES: u64 = 4096;
+
+/// The release channel a deployment follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, clap::ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub enum Channel {
+    Nightly,
+    Preview,
+    Stable,
+}
+
+impl Channel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Nightly => "nightly",
+            Self::Preview => "preview",
+            Self::Stable => "stable",
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, clap::ValueEnum)]
 #[serde(rename_all = "lowercase")]

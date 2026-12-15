@@ -222,17 +222,7 @@ ERP4US_PROCUREMENT_E2E=1 ERP4US_PURCHASE_TERMS_E2E=1 ERP4US_PIPELINE_DIAGNOSTICS
 CI=1 ERP4US_REAL_OIDC_E2E=0 ERP4US_MANUAL_DRAFT_E2E=1 ERP4US_PLAYWRIGHT_FIXTURE_PORT="$ui_port" \
     npm --prefix "$ui" run test:e2e -- --workers=1 --trace=off tests/manual-purchase-live.spec.ts
 
-# Reuse the exact pinned Master Data build for the separate signed install proof.
-# Stop the earlier disposable stack before starting the CLI-owned projects.
 "${compose[@]}" --profile '*' "${procurement[@]}" -f compose.diagnostics.yaml down --volumes --remove-orphans
 stack_started=false
-if [[ -z "$erpctl" ]]; then
-    (cd "$platform" && cargo build --locked -p erpctl)
-    erpctl="$platform/target/debug/erpctl"
-fi
-python3 "$platform/tests/integration/erpctl_install.py" \
-    --erpctl "$erpctl" \
-    --master-data-image "$ERP4US_MASTER_DATA_IMAGE" \
-    --identity-fixture "$integration/identity_fixture.py"
 
 printf 'Synthetic business stages verified by the live checks:\n%s\n' "$scenario_report"

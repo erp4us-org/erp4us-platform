@@ -9,6 +9,17 @@ Documentation-only changes do not require a bump. Existing compatibility and
 release approvals still apply; a version bump does not create a tag or publish
 an artifact. See the [component versioning decision][policy].
 
+## 0.4.0
+
+- `images.lock` is the release manifest. Remove the signed-manifest and bundle
+  flows that only drove the Master Data development stack and the alpha bundles:
+  `install`, `status`, `start`, `stop`, `restart`, the former `update` and
+  `backup` subcommands, `alpha`, `reset`, `runtime-versions`, `restart-agent` and
+  `release` with its milestone flags (`--restricted-development-alpha`,
+  `--domain-alpha-rehearsal`, `--domain-alpha-private`,
+  `--alpha3-restricted-private`). `init` no longer takes `--profile` or
+  `--channel`.
+
 ## 0.3.0
 
 - Add the self-hosted install: `erpctl init` now also generates the Compose
