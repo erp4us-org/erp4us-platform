@@ -112,6 +112,7 @@ fn init_writes_a_private_complete_stack_once() {
     ] {
         assert!(permissions.iter().any(|p| p == needed), "{needed}");
     }
+    assert_eq!(fs::read(dir.join("secrets/mail.json")).unwrap(), b"");
 
     let realm: Value =
         serde_json::from_slice(&fs::read(dir.join("secrets/keycloak-realm.json")).unwrap())
@@ -217,6 +218,7 @@ fn every_compose_variable_is_generated() {
         let end = rest.find(['}', ':', '-']).unwrap();
         let name = &rest[..end];
         let optional = name.starts_with("ERP4US_MODEL_")
+            || name == "ERP4US_DOCUMENTS_MAIL_FILE"
             || name.starts_with("ERP4US_IMAGE_")
             // Set by erpctl for every Compose call.
             || name == "ERP4US_DEPLOYMENT_ID"

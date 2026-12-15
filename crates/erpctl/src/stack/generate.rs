@@ -61,6 +61,8 @@ const PRINCIPALS_FILE: &str = "/etc/erp4us/principals/principals.json";
 /// private (0700) stack directory keeps them from other local users.
 const MOUNTED: u32 = 0o644;
 const PRIVATE: u32 = 0o600;
+/// The company mailboxes Documents reads (`ERP4US_DOCUMENTS_MAIL_FILE`); holds passwords.
+const MAIL_FILE: &str = "mail.json";
 
 pub(super) fn random_hex(bytes: usize) -> Result<String, StackError> {
     let mut buffer = vec![0; bytes];
@@ -155,6 +157,12 @@ pub(super) fn refresh(
         replace(dir, "compose.env", env.as_bytes(), PRIVATE)?;
     }
 
+    // Installations from before mail get the empty mailbox file the compose file mounts.
+    let secrets = dir.join("secrets");
+    if !secrets.join(MAIL_FILE).exists() {
+        write(&secrets, MAIL_FILE, b"", MOUNTED)?;
+    }
+
     let mut administrator: Value =
         serde_json::from_slice(administrator).map_err(|_| StackError::UnsafeState)?;
     let permissions = administrator["permissions"].take();
@@ -229,6 +237,8 @@ pub(super) fn populate(dir: &Path, install: &Install, state: &Path) -> Result<()
     )?;
     // Empty until an operator configures a real model provider.
     write(&secrets, "model-provider.key", b"", MOUNTED)?;
+    // Empty: mail is off until an operator lists the company mailboxes here.
+    write(&secrets, MAIL_FILE, b"", MOUNTED)?;
     certificates(&secrets, &tls, &install.host)?;
 
     let password = random_hex(16)?;
