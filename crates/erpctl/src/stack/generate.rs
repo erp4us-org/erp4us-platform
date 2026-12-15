@@ -357,6 +357,7 @@ fn workspace_models() -> Value {
         "sales": "127.0.0.1:8092",
         "inventory": "127.0.0.1:8093",
         "procurement": "127.0.0.1:8094",
+        "documents": "127.0.0.1:8100",
         "model": {
             "scope": {"tenant": TENANT, "organization": ORGANIZATION},
             "egress": "trusted_https",
