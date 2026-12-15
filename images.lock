@@ -4,16 +4,16 @@
 # fallback builds it (--build-from / --ui-from). Third-party images are pinned in
 # compose.yaml itself.
 #
-# Backend images: ghcr.io/erp4us-org/erp4us-runtime-NAME, one set from erp4us b687db4 (publish-runtime-images)
-master-data=ghcr.io/erp4us-org/erp4us-runtime-master-data:b687db4dfaa724623beaf3a9470bcbb77aa7dbc0@sha256:dc15c2eb8b5a964de81f56df9b3cc6b360debadb4e6f5e0b2f20945f6f9dee31
-registry=ghcr.io/erp4us-org/erp4us-runtime-registry:b687db4dfaa724623beaf3a9470bcbb77aa7dbc0@sha256:b2b081e3e25d9194a1493372f8a7249efd5c33644e86ce0bedf0f644f405f3aa
-documents=ghcr.io/erp4us-org/erp4us-runtime-documents:b687db4dfaa724623beaf3a9470bcbb77aa7dbc0@sha256:c6d2d1bf3f8eb15f64c86bc50c059abe8ff816398370d5ec4502d7b8e3e83c36
-article-delivery=ghcr.io/erp4us-org/erp4us-runtime-article-delivery:b687db4dfaa724623beaf3a9470bcbb77aa7dbc0@sha256:f893b329bb34a71ff565a65c8e3b8378158b5226c09f5190a083955dc7d5037e
-sales=ghcr.io/erp4us-org/erp4us-runtime-sales:b687db4dfaa724623beaf3a9470bcbb77aa7dbc0@sha256:5b086c351c45b099d88cdcec3d21b49d3968c2f3ef56d72653c004c805b90178
-procurement=ghcr.io/erp4us-org/erp4us-runtime-procurement:b687db4dfaa724623beaf3a9470bcbb77aa7dbc0@sha256:b4c2328457e59de9bc047128d2fd91ea920160e5b86713e395de6a7d29e4aad7
-inventory=ghcr.io/erp4us-org/erp4us-runtime-inventory:b687db4dfaa724623beaf3a9470bcbb77aa7dbc0@sha256:bc70e2f626108b9b68ebd9d74714e499c863ee2d2e2956168d2d4e8e7ead6c7b
-manufacturing=ghcr.io/erp4us-org/erp4us-runtime-manufacturing:b687db4dfaa724623beaf3a9470bcbb77aa7dbc0@sha256:9012ff714a87fe363af4cc088c7c0d36002505c1f47f529d47bbe5a1e7a885c1
-diagnostics=ghcr.io/erp4us-org/erp4us-runtime-diagnostics:b687db4dfaa724623beaf3a9470bcbb77aa7dbc0@sha256:9ae5cbd94d8932caa5fc0688544e2de63776e50279c23dbc5e012f3307d3e18f
+# Backend images: ghcr.io/erp4us-org/erp4us-runtime-NAME, one set from erp4us 2bf920f (publish-runtime-images)
+master-data=ghcr.io/erp4us-org/erp4us-runtime-master-data:2bf920fb2806c435aa73d5096758061dbd528027@sha256:cf6abb1766dae8aec6b0bddf9e0019c4e644fe0976ad32369232befe87a2bd04
+registry=ghcr.io/erp4us-org/erp4us-runtime-registry:2bf920fb2806c435aa73d5096758061dbd528027@sha256:0727ec6b5f89cc091d5c1af2b7d845eb3834ee07284f65610084375e899c6a91
+documents=ghcr.io/erp4us-org/erp4us-runtime-documents:2bf920fb2806c435aa73d5096758061dbd528027@sha256:317343800e0028cff4a6ff77cbe484c39b21f925c11542b7f2fa51eb31802398
+article-delivery=ghcr.io/erp4us-org/erp4us-runtime-article-delivery:2bf920fb2806c435aa73d5096758061dbd528027@sha256:4c28fc02095f3afc3da7fbb89a8ef789e61d8f64d3a2f9b6ac038ab251639993
+sales=ghcr.io/erp4us-org/erp4us-runtime-sales:2bf920fb2806c435aa73d5096758061dbd528027@sha256:6ac5a318caed82ea49cd71f5958a69b72b233407a55be4550eb9011f20995013
+procurement=ghcr.io/erp4us-org/erp4us-runtime-procurement:2bf920fb2806c435aa73d5096758061dbd528027@sha256:73cc24fa6bf4ff3fbeb7a94d16378d2702d817f89318629de299f7e9d4d0bb99
+inventory=ghcr.io/erp4us-org/erp4us-runtime-inventory:2bf920fb2806c435aa73d5096758061dbd528027@sha256:5966b2cc91efb0a76c1fefeee50ec39a4414daa5aa98d1926a0b6d257440d6a6
+manufacturing=ghcr.io/erp4us-org/erp4us-runtime-manufacturing:2bf920fb2806c435aa73d5096758061dbd528027@sha256:cae7d8feeb6758a7a44fcf6418b39644a898cba82d089afc717fe29f0678b978
+diagnostics=ghcr.io/erp4us-org/erp4us-runtime-diagnostics:2bf920fb2806c435aa73d5096758061dbd528027@sha256:1e8679df9f8ab17fe2408c98f62c354ba0f222d03605482ccca321448dd4eae1
 # Workspace UI: ghcr.io/erp4us-org/workspace-ui (erp4us-org/erp4us-ui#328)
 ui=
 # Keycloak 26.8.2 with the reviewed Guava patch, built by .github/workflows/preview-identity-image.yml.
