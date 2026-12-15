@@ -1,0 +1,38 @@
+name: erpctl binary
+# Publishes a static Linux erpctl for hosts without Rust; the stack images come from images.lock.
+on:
+  push:
+    branches: [main]
+    paths: [crates/**, Cargo.toml, Cargo.lock, .github/workflows/erpctl-binary.yml]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: erpctl-binary
+  cancel-in-progress: true
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build static erpctl
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
+          rustup target add x86_64-unknown-linux-musl
+          cargo build --locked --release -p erpctl --target x86_64-unknown-linux-musl
+          cp target/x86_64-unknown-linux-musl/release/erpctl erpctl
+          strip erpctl
+          ./erpctl --help >/dev/null
+          sha256sum erpctl > erpctl.sha256
+      - name: Upload to the erpctl-latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="Static Linux x86_64 erpctl from ${GITHUB_SHA}. Use it with the erp4us-platform checkout of the same revision."
+          gh release view erpctl-latest >/dev/null 2>&1 || \
+            gh release create erpctl-latest --prerelease --target "$GITHUB_SHA" --title "erpctl (latest main)" --notes "$notes"
+          gh release upload erpctl-latest erpctl erpctl.sha256 --clobber
+          gh release edit erpctl-latest --notes "$notes"
