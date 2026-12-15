@@ -178,11 +178,7 @@ re-encrypts to `https://127.0.0.1:443` with a `serversTransport` per host
 (`serverName` = hostname, `rootCAs` = private edge CA, verification on,
 `passHostHeader: true`, no path rewrite). Add per-client rate limiting (e.g.
 5 req/s, burst 20), finite timeouts and a 16 KiB body limit; do not trust
-forwarded headers or attach retries. The edge additionally limits each host to
-10 req/s (burst 30, 16 in flight) and Article registration to 2/min globally.
-Render the public edge config for review with
-`python3 -B scripts/render-public-demo-edge.py`; its behaviour is tested by
-`bash tests/integration/public_demo_fixture.sh`.
+forwarded headers or attach retries.
 
 Put Docker data (including containerd snapshots and logs) on a hard-capped
 filesystem, use `local` logging with `max-size=10m`, `max-file=3`, and close
