@@ -530,6 +530,8 @@ services:
       <<: *identity-env
       ERP4US_BIND: 0.0.0.0:8094
       ERP4US_HEALTH: 8094/health/ready
+      # Order purchasing joins Inventory's stock coverage; without the inventory profile it answers 503.
+      ERP4US_PROCUREMENT_INVENTORY_AUTHORITY: inventory:8093
       PROCUREMENT_MONGO_URI: &procurement-db mongodb://procurement_app:${PROCUREMENT_DB_PASSWORD}@mongo:27017/procurement?replicaSet=erp4us&serverSelectionTimeoutMS=3000&w=majority
     volumes: [*policy, *jwks]
     healthcheck: *owner-health
