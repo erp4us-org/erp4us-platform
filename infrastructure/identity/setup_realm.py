@@ -3,7 +3,8 @@
 Creates or updates the confidential client `erp4us-users` in the erp4us realm with the
 secret from compose.env and the `kc-admin-api` client scope, gives its service account
 only the realm-management roles that user management needs (view-users, manage-users,
-view-events) and records sign-in events for "last sign-in". New and existing installations take this same path, and running it
+view-events), records sign-in events for "last sign-in" and sets the sign-in session times
+(signed out after 2 hours without activity, at the latest after 12 hours). New and existing installations take this same path, and running it
 again changes nothing. Signs in with the bootstrap Keycloak administrator.
 Environment: KEYCLOAK_URL, KEYCLOAK_ADMIN_PASSWORD, USERS_CLIENT_SECRET. Prints no secret.
 """
@@ -24,6 +25,7 @@ ADMIN_API_SCOPE = "kc-admin-api"
 SECRET = os.environ["USERS_CLIENT_SECRET"].strip()
 DEADLINE = time.monotonic() + int(os.environ.get("WAIT_SECONDS", "300"))
 EVENTS_KEPT_SECONDS = 365 * 24 * 60 * 60
+SESSION = {"ssoSessionIdleTimeout": 2 * 60 * 60, "ssoSessionMaxLifespan": 12 * 60 * 60}
 
 
 def call(method, path, token=None, body=None, form=None):
@@ -83,6 +85,10 @@ def setup(token):
     if extra:
         call("DELETE", mapped, token, extra)
 
+    realm = call("GET", admin, token)
+    if any(realm.get(key) != value for key, value in SESSION.items()):
+        call("PUT", admin, token, SESSION)
+
     events = call("GET", f"{admin}/events/config", token)
     types = set(events.get("enabledEventTypes") or [])
     if not events.get("eventsEnabled") or "LOGIN" not in types:
@@ -102,4 +108,4 @@ while True:
             sys.exit(f"Keycloak user management client not set up: {type(error).__name__}"
                      f"{f' HTTP {error.code}' if isinstance(error, urllib.error.HTTPError) else ''}")
         time.sleep(3)
-print(f"Keycloak client {CLIENT} ready with {', '.join(ROLES)}")
+print(f"Keycloak client {CLIENT} ready with {', '.join(ROLES)}; sessions idle 2 h, max 12 h")
