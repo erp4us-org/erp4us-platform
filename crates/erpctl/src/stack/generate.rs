@@ -353,6 +353,7 @@ fn workspace_models() -> Value {
     };
     json!({
         "master_data": "127.0.0.1:8080",
+        "manufacturing": "127.0.0.1:8090",
         "sales": "127.0.0.1:8092",
         "inventory": "127.0.0.1:8093",
         "procurement": "127.0.0.1:8094",
