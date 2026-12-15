@@ -17,7 +17,7 @@ fn deployment() -> (tempfile::TempDir, PathBuf) {
     let root = parent.path().join("deployment");
     fs::create_dir(&root).unwrap();
     fs::set_permissions(&root, Permissions::from_mode(0o700)).unwrap();
-    DeploymentConfig::init(&root, Profile::Production, Channel::Stable, false).unwrap();
+    DeploymentConfig::init(&root, Profile::Production, Channel::Stable, false, false).unwrap();
     init(&root, &InitOptions::default()).unwrap();
     (parent, root)
 }

@@ -4,7 +4,9 @@ use clap::{Parser, Subcommand, ValueEnum};
 use erpctl::backup::{self, BackupError};
 use erpctl::config::{Channel, ConfigError, DeploymentConfig, Profile};
 use erpctl::docker::{self, ProbeError};
-use erpctl::stack::{self, AccessCommand, InitOptions, StackError, StackProfile, UpOptions};
+use erpctl::stack::{
+    self, AccessCommand, InitOptions, SeedProfile, StackError, StackProfile, UpOptions,
+};
 use serde::Serialize;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -51,6 +53,10 @@ enum Command {
         /// Address the HTTPS port binds to [default: 127.0.0.1].
         #[arg(long)]
         listen: Option<IpAddr>,
+        /// Allow `erpctl reset` to delete this deployment's data (demos, tests). Accepted only
+        /// when the deployment is created; it cannot be added later.
+        #[arg(long)]
+        disposable: bool,
     },
     /// Start the stack (core plus selected profiles) and wait until it is healthy.
     Up {
@@ -88,6 +94,31 @@ enum Command {
     /// Serve the admin panel's restarts, updates and rollbacks of single services:
     /// Diagnostics reaches this agent on a socket in the stack directory. Runs until stopped.
     Agent,
+    /// Load synthetic demo data (articles, partners, stock, open quotations) into the empty
+    /// company through the owner APIs; optionally apply roles and users from a file.
+    DemoData {
+        /// Profile of the Backend seed.
+        #[arg(long, value_enum, default_value_t = SeedProfile::MachineBuilder)]
+        profile: SeedProfile,
+        /// JSON file of roles and users to create, e.g. {"roles": [{"name": "Visitor", "areas":
+        /// {"*": "all", "administration": "read"}}], "users": [{"email": "v@example.com",
+        /// "first_name": "Vera", "last_name": "Visitor", "roles": ["Visitor"], "password_file":
+        /// "visitor-password"}]}. An area grants all, read (IDs ending in .read) or none of its
+        /// permissions; "permissions" adds single ones. Password files (mode 600, next to the
+        /// file) hold a password that stays. Existing users and unchanged roles stay as they are.
+        #[arg(long)]
+        users: Option<PathBuf>,
+    },
+    /// Delete all data of a disposable deployment and start it again empty; settings,
+    /// secrets and certificates in the deployment directory stay.
+    Reset {
+        /// Do not ask for the host name (only on a deployment created with --disposable).
+        #[arg(long)]
+        yes: bool,
+        /// Seconds to wait for health after starting the containers.
+        #[arg(long, default_value_t = 600)]
+        wait_timeout: u64,
+    },
     /// Stop and remove the stack's containers; data stays unless --volumes.
     Down {
         /// Also delete every database, document and key store. Cannot be undone.
@@ -197,7 +228,9 @@ impl CliError {
     fn kind(&self) -> (&'static str, u8) {
         match self {
             Self::Config(ConfigError::NotInitialized) => ("not_initialized", 7),
-            Self::Config(ConfigError::Conflict) => ("deployment_conflict", 8),
+            Self::Config(ConfigError::Conflict | ConfigError::DisposableLater) => {
+                ("deployment_conflict", 8)
+            }
             Self::Config(ConfigError::Io(_)) => ("config_io", 3),
             Self::Config(ConfigError::Serialize) => ("internal", 1),
             Self::Config(_) => ("invalid_config", 6),
@@ -224,6 +257,12 @@ impl CliError {
             Self::Stack(StackError::Compose(_) | StackError::Timeout(_)) => ("compose_failed", 9),
             Self::Stack(StackError::Refused(_)) => ("access_refused", 10),
             Self::Stack(StackError::RegistryUnavailable) => ("registry_unavailable", 9),
+            Self::Stack(StackError::NotDisposable | StackError::NotConfirmed) => {
+                ("reset_refused", 11)
+            }
+            Self::Stack(StackError::CompanyNotEmpty) => ("company_not_empty", 12),
+            Self::Stack(StackError::ProfilesMissing) => ("profiles_missing", 6),
+            Self::Stack(StackError::UsersFile(_)) => ("invalid_users_file", 6),
             Self::Stack(_) => ("internal", 1),
             Self::Passthrough(_) => ("compose_failed", 9),
             Self::Backup(BackupError::Integrity(_)) => ("backup_integrity", 4),
@@ -378,17 +417,79 @@ fn run(
                 code => Err(CliError::Passthrough(code.unwrap_or(-1))),
             }
         }
+        Command::DemoData { profile, users } => {
+            let report = stack::demo_data(root, platform, profile, users.as_deref())?;
+            let applied = |items: &[stack::Applied]| {
+                list(
+                    items
+                        .iter()
+                        .map(|item| format!("{} ({})", item.name, item.outcome)),
+                )
+            };
+            write_result(
+                output,
+                &report,
+                format_args!(
+                    "{}\nRoles: {}\nUsers: {}",
+                    if report.state == "already_loaded" {
+                        "Demo data is already loaded; nothing changed".to_owned()
+                    } else {
+                        format!(
+                            "Loaded the {} demo data: {} articles, {} partners, stock for {} articles, {} open quotations",
+                            report.seed["profile"].as_str().unwrap_or("-"),
+                            report.seed["articles"],
+                            report.seed["partners"],
+                            report.seed["stocked_articles"],
+                            report.seed["quotations"],
+                        )
+                    },
+                    applied(&report.roles),
+                    applied(&report.users),
+                ),
+            )
+        }
+        Command::Reset { yes, wait_timeout } => {
+            let config = DeploymentConfig::load(root)?;
+            if !config.disposable() {
+                return Err(StackError::NotDisposable.into());
+            }
+            let host = stack::host(root, platform)?;
+            stack::confirm_reset(config.disposable(), yes, &host, || {
+                eprint!(
+                    "This deletes every database, document and user of {host}. Type the host name to go on: "
+                );
+                let mut line = String::new();
+                io::stdin().read_line(&mut line).ok().map(|_| line)
+            })?;
+            let result = stack::reset(root, platform, wait_timeout)?;
+            write_result(
+                output,
+                &result,
+                format_args!(
+                    "All data deleted; erp4us is running again, empty, at {}\nSign in as {} with the first-login password in {}",
+                    result.url,
+                    result.admin_user,
+                    result.admin_password_file.display(),
+                ),
+            )
+        }
         Command::Init {
             dry_run,
             host,
             port,
             listen,
+            disposable,
         } => {
             if host.as_deref().is_some_and(|host| !stack::valid_host(host)) {
                 return Err(StackError::InvalidHost.into());
             }
-            let result =
-                DeploymentConfig::init(root, Profile::Production, Channel::Stable, dry_run)?;
+            let result = DeploymentConfig::init(
+                root,
+                Profile::Production,
+                Channel::Stable,
+                disposable,
+                dry_run,
+            )?;
             let summary = format!(
                 "{} ({}, {})",
                 result.action.description(),
@@ -406,6 +507,7 @@ fn run(
                     "profile": result.profile,
                     "channel": result.channel,
                     "deployment_id": result.deployment_id,
+                    "disposable": result.disposable,
                     "stack": &stack,
                 }),
                 format_args!(
@@ -429,6 +531,7 @@ fn run(
                         first_name,
                         last_name,
                         roles,
+                        password: None,
                     },
                     "add",
                 ),
@@ -463,12 +566,18 @@ fn run(
                         "deployment_id": config.deployment_id(),
                         "profile": config.profile(),
                         "channel": config.channel(),
+                        "disposable": config.disposable(),
                     }),
                     format_args!(
-                        "Deployment {} ({}, {})",
+                        "Deployment {} ({}, {}{})",
                         config.deployment_id(),
                         config.profile().as_str(),
                         config.channel().as_str(),
+                        if config.disposable() {
+                            ", disposable"
+                        } else {
+                            ""
+                        },
                     ),
                 ),
             }

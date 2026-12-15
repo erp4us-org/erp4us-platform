@@ -29,6 +29,7 @@ with `erpctl backup create`, `git pull`, download `erpctl` again and run `erpctl
 ([backup and restore](docs/operations.md#update-backup-and-restore)).
 Single services can be restarted and updated from the admin panel while `erpctl agent`
 runs ([details](docs/operations.md#single-services-from-the-admin-panel)).
+`erpctl demo-data` fills an empty installation with synthetic demo data ([details](docs/operations.md#self-hosted-install)).
 
 For development, build the images from checkouts of
 [erp4us](https://github.com/erp4us-org/erp4us) and

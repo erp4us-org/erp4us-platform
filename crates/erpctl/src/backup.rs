@@ -336,7 +336,7 @@ pub fn restore(root: &Path, platform: &Path, bundle: &Path) -> Result<RestoreRep
     match DeploymentConfig::load(root) {
         Ok(_) => {}
         Err(ConfigError::NotInitialized) => {
-            DeploymentConfig::init(root, Profile::Production, Channel::Stable, false)?;
+            DeploymentConfig::init(root, Profile::Production, Channel::Stable, false, false)?;
         }
         Err(error) => return Err(error.into()),
     }

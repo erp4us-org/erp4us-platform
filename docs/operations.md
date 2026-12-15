@@ -65,6 +65,8 @@ the stack runs: `erpctl user add --email E --first-name F --last-name L --role p
 `erpctl role list`. They run Registry's own checks inside its container, so the last user
 administrator cannot be removed there either (exit status 10).
 
+`erpctl demo-data [--profile machine-builder|small-shop] [--users FILE]` loads the Backend's synthetic seed (articles, partners, stock, open quotations) into an empty company through the owner APIs and applies roles and users from an operator file (see `--help`); `erpctl reset` deletes the data volumes but keeps `.erp4us/`, only on a deployment created with `erpctl init --disposable`, and asks for the host name unless `--yes`.
+
 The assistant uses a deterministic test model until a provider is configured: copy
 `infrastructure/local-services/models.provider.example.yaml` outside Git, then set
 `ERP4US_MODEL_GATEWAY_CONFIG` (the copy), `ERP4US_MODEL_PROVIDER_KEY_FILE` (a file with

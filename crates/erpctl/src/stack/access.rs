@@ -2,7 +2,7 @@
 //! run inside the running Registry container, so the command line goes through the same
 //! checks and the same Keycloak client as the Workspace.
 
-use std::process::Stdio;
+use std::{io::Write, process::Stdio};
 
 use serde_json::Value;
 
@@ -17,11 +17,20 @@ pub enum AccessCommand {
         first_name: String,
         last_name: String,
         roles: Vec<String>,
+        /// A password that stays (from an operator file); sent on standard input, never as an
+        /// argument. Without it Registry generates a first password.
+        password: Option<String>,
     },
     RemoveUser {
         email: String,
     },
     ListRoles,
+    /// Create the role with this name, or give the existing one exactly these permissions.
+    ApplyRole {
+        name: String,
+        permissions: Vec<String>,
+    },
+    ListPermissions,
 }
 
 impl AccessCommand {
@@ -30,11 +39,25 @@ impl AccessCommand {
         let mut words: Vec<String> = match self {
             Self::ListUsers => vec!["users".into(), "list".into()],
             Self::ListRoles => vec!["roles".into(), "list".into()],
+            Self::ListPermissions => vec!["permissions".into(), "list".into()],
+            Self::ApplyRole { name, permissions } => {
+                let mut words = vec![
+                    "roles".into(),
+                    "apply".into(),
+                    "--name".into(),
+                    name.clone(),
+                ];
+                for permission in permissions {
+                    words.extend(["--permission".into(), permission.clone()]);
+                }
+                words
+            }
             Self::AddUser {
                 email,
                 first_name,
                 last_name,
                 roles,
+                password,
             } => {
                 let mut words = vec![
                     "users".into(),
@@ -48,6 +71,9 @@ impl AccessCommand {
                 ];
                 for role in roles {
                     words.extend(["--role".into(), role.clone()]);
+                }
+                if password.is_some() {
+                    words.push("--password-stdin".into());
                 }
                 words
             }
@@ -90,11 +116,30 @@ pub(crate) fn run(stack: &Stack, command: &AccessCommand) -> Result<Value, Stack
     compose
         .args(["exec", "-T", "registry", "registry"])
         .args(command.arguments())
-        .stdin(Stdio::null());
-    let output = compose.output().map_err(|error| match error.kind() {
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let password = match command {
+        AccessCommand::AddUser {
+            password: Some(password),
+            ..
+        } => Some(password),
+        _ => None,
+    };
+    compose.stdin(if password.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    });
+    let failed = |error: std::io::Error| match error.kind() {
         std::io::ErrorKind::NotFound => StackError::DockerMissing,
         kind => StackError::Io(kind),
-    })?;
+    };
+    let mut child = compose.spawn().map_err(failed)?;
+    if let (Some(password), Some(mut stdin)) = (password, child.stdin.take()) {
+        // A Registry that exits before reading answers with its refusal below.
+        let _ = writeln!(stdin, "{password}");
+    }
+    let output = child.wait_with_output().map_err(failed)?;
     if !output.status.success() {
         return Err(refusal(&output.stderr).unwrap_or(StackError::RegistryUnavailable));
     }
@@ -112,6 +157,7 @@ mod tests {
             first_name: "Max".into(),
             last_name: "Muster".into(),
             roles: vec!["purchasing".into(), "sales".into()],
+            password: None,
         };
         assert_eq!(
             add.arguments(),
@@ -138,6 +184,32 @@ mod tests {
         assert_eq!(
             AccessCommand::ListRoles.arguments()[..3],
             ["access", "roles", "list"]
+        );
+        let known = AccessCommand::AddUser {
+            email: "demo@example.com".into(),
+            first_name: "Demo".into(),
+            last_name: "User".into(),
+            roles: vec![],
+            password: Some("never-an-argument".into()),
+        };
+        let words = known.arguments();
+        assert!(words.contains(&"--password-stdin".to_owned()));
+        assert!(!words.iter().any(|word| word.contains("never-an-argument")));
+        let apply = AccessCommand::ApplyRole {
+            name: "Reader".into(),
+            permissions: vec!["sales.order.read".into()],
+        };
+        assert_eq!(
+            apply.arguments()[..7],
+            [
+                "access",
+                "roles",
+                "apply",
+                "--name",
+                "Reader",
+                "--permission",
+                "sales.order.read"
+            ]
         );
     }
 

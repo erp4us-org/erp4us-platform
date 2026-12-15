@@ -684,7 +684,21 @@ services:
       INVENTORY_MONGO_URI: &inventory-db mongodb://inventory_app:${INVENTORY_DB_PASSWORD}@mongo:27017/inventory?replicaSet=erp4us&serverSelectionTimeoutMS=3000&w=majority
     volumes: [*policy, *principals, *jwks]
     healthcheck: *owner-health
-    depends_on: *owner-ready
+    depends_on:
+      <<: *owner-ready
+      inventory-provision:
+        condition: service_completed_successfully
+  inventory-provision:
+    # The indexes warehouses and reorder levels need; without them creating one answers 503.
+    <<: *hardened
+    profiles: [inventory]
+    image: *inventory
+    entrypoint: ["/bin/bash", "-c", "/usr/local/bin/inventory provision-warehouse && exec /usr/local/bin/inventory provision-stock-threshold"]
+    environment:
+      INVENTORY_MONGO_URI: *inventory-db
+    depends_on:
+      mongo-users:
+        condition: service_completed_successfully
   inventory-consumer-init:
     <<: *hardened
     profiles: [inventory]
