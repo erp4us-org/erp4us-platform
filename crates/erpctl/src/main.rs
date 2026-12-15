@@ -80,6 +80,9 @@ enum Command {
         #[command(subcommand)]
         command: BackupCommand,
     },
+    /// Serve the admin panel's restarts, updates and rollbacks of single services:
+    /// Diagnostics reaches this agent on a socket in the stack directory. Runs until stopped.
+    Agent,
     /// Stop and remove the stack's containers; data stays unless --volumes.
     Down {
         /// Also delete every database, document and key store. Cannot be undone.
@@ -296,6 +299,13 @@ fn run(
                 )
             }
         },
+        Command::Agent => {
+            #[cfg(unix)]
+            {
+                erpctl::agent::serve(root, platform, erpctl::agent::DIAGNOSTICS_UID)?;
+            }
+            Ok(())
+        }
         Command::Down { volumes } => {
             stack::down(root, platform, volumes)?;
             write_result(

@@ -123,6 +123,7 @@
     "platform.nats.read",
     "platform.runtime.read",
     "platform.service.restart",
+    "platform.service.update",
     "platform.services.read"
   ]
 }

@@ -268,7 +268,7 @@ impl StackProfile {
         Self::Diagnostics,
     ];
 
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Sales => "sales",
             Self::Purchasing => "purchasing",
@@ -281,7 +281,7 @@ impl StackProfile {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Source {
+pub(crate) enum Source {
     Backend(&'static str),
     Ui,
     Published,
@@ -289,7 +289,7 @@ enum Source {
 
 /// Every image in images.lock: name, selecting profile (None = core), source and
 /// the service in compose.build.yaml that builds it.
-const IMAGES: [(&str, Option<StackProfile>, Source); 11] = [
+pub(crate) const IMAGES: [(&str, Option<StackProfile>, Source); 11] = [
     ("master-data", None, Source::Backend("master-data")),
     ("registry", None, Source::Backend("registry")),
     ("documents", None, Source::Backend("documents")),
@@ -319,7 +319,7 @@ const IMAGES: [(&str, Option<StackProfile>, Source); 11] = [
     ),
 ];
 
-fn variable(name: &str) -> String {
+pub(crate) fn variable(name: &str) -> String {
     format!(
         "ERP4US_IMAGE_{}",
         name.to_ascii_uppercase().replace('-', "_")
@@ -388,12 +388,15 @@ pub struct UpOptions {
     pub wait_timeout: u64,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Selection {
-    images: BTreeMap<String, String>,
-    build: bool,
+    pub(crate) images: BTreeMap<String, String>,
+    pub(crate) build: bool,
     pub(crate) profiles: Vec<String>,
+    /// The image each service ran before the host agent last updated or rolled it back.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) previous: BTreeMap<String, String>,
     /// The checkouts of a development build, so that `update` builds from them again.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     sources: BTreeMap<String, PathBuf>,
@@ -412,6 +415,7 @@ pub struct UpReport {
 pub(crate) struct Stack {
     pub(crate) dir: PathBuf,
     install: Install,
+    pub(crate) deployment_id: Uuid,
     pub(crate) project: String,
     pub(crate) platform: PathBuf,
 }
@@ -438,6 +442,7 @@ impl Stack {
         Ok(Self {
             dir,
             install,
+            deployment_id: config.deployment_id(),
             project: format!("erp4us-{}", config.deployment_id().simple()),
             platform,
         })
@@ -453,8 +458,34 @@ impl Stack {
         Ok(text)
     }
 
-    fn lock(&self) -> Result<BTreeMap<&'static str, Option<String>>, StackError> {
+    pub(crate) fn lock(&self) -> Result<BTreeMap<&'static str, Option<String>>, StackError> {
         parse_lock(&self.lock_text()?)
+    }
+
+    pub(crate) fn save(&self, selection: &Selection) -> Result<(), StackError> {
+        let data = serde_json::to_vec_pretty(selection).map_err(|_| StackError::Encode)?;
+        let pending = tempfile::NamedTempFile::new_in(&self.dir)?;
+        fs::write(pending.path(), data)?;
+        pending
+            .persist(self.dir.join("selection.json"))
+            .map_err(|error| StackError::from(error.error))?;
+        Ok(())
+    }
+
+    /// The directory of the host agent's socket, mounted into Diagnostics.
+    pub(crate) fn agent_dir(&self) -> Result<PathBuf, StackError> {
+        let dir = self.dir.join("agent");
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            // Diagnostics runs as another user and must reach the socket.
+            builder.mode(0o711);
+        }
+        match builder.create(&dir) {
+            Err(error) if error.kind() != io::ErrorKind::AlreadyExists => Err(error.into()),
+            _ => Ok(dir),
+        }
     }
 
     /// The image selection of the last `up`, or the lock with local placeholders.
@@ -471,6 +502,7 @@ impl Stack {
             images,
             build: false,
             profiles: Vec::new(),
+            previous: BTreeMap::new(),
             sources: BTreeMap::new(),
         })
     }
@@ -498,6 +530,9 @@ impl Stack {
         command
             .arg("--env-file")
             .arg(self.dir.join("compose.env"))
+            // Diagnostics checks the host agent's deployment and user.
+            .env("ERP4US_DEPLOYMENT_ID", self.deployment_id.to_string())
+            .env("ERP4US_OPERATOR_UID", operator_uid().to_string())
             .envs(&selection.images)
             .envs(&selection.sources);
         for profile in &selection.profiles {
@@ -630,14 +665,10 @@ fn start(stack: &Stack, options: &UpOptions, recreate: bool) -> Result<UpReport,
         images,
         build: !builds.is_empty(),
         profiles: profiles.iter().map(|p| p.name().to_owned()).collect(),
+        previous: BTreeMap::new(),
         sources,
     };
-    let data = serde_json::to_vec_pretty(&selection).map_err(|_| StackError::Encode)?;
-    let pending = tempfile::NamedTempFile::new_in(&stack.dir)?;
-    fs::write(pending.path(), data)?;
-    pending
-        .persist(stack.dir.join("selection.json"))
-        .map_err(|error| StackError::from(error.error))?;
+    stack.save(&selection)?;
 
     if !builds.is_empty() {
         let mut command = stack.compose(&selection);
@@ -684,6 +715,7 @@ impl Stack {
         wait_timeout: u64,
         recreate: bool,
     ) -> Result<(), StackError> {
+        self.agent_dir()?;
         let wait = wait_timeout.to_string();
         let mut command = self.compose(selection);
         command.args([
@@ -830,3 +862,15 @@ pub fn passthrough(
 
 #[cfg(test)]
 mod tests;
+
+/// The user that runs erpctl and the host agent.
+pub(crate) fn operator_uid() -> u32 {
+    #[cfg(unix)]
+    {
+        rustix::process::geteuid().as_raw()
+    }
+    #[cfg(not(unix))]
+    {
+        0
+    }
+}

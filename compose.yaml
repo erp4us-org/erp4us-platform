@@ -748,6 +748,8 @@ services:
     <<: *hardened
     profiles: [diagnostics]
     image: ${ERP4US_IMAGE_DIAGNOSTICS:?Run erpctl up}
+    # The host agent (`erpctl agent`) admits only this user on its socket.
+    user: "10001:10001"
     restart: unless-stopped
     environment:
       <<: *identity-env
@@ -756,7 +758,11 @@ services:
       NATS_URL: nats://nats:4222
       # Fixed JetStream metadata reads and Article Relay heartbeat/interval observation only.
       NATS_PASSWORD: ${NATS_DIAGNOSTICS_PASSWORD}
-    volumes: [*policy, *jwks]
+      # Restarts and updates of single services from the admin panel go to the host agent.
+      ERP4US_RESTART_DEPLOYMENT_ID: ${ERP4US_DEPLOYMENT_ID:?Run erpctl up}
+      ERP4US_RESTART_AGENT_SOCKET: /run/erp4us-agent/agent.sock
+      ERP4US_RESTART_AGENT_UID: ${ERP4US_OPERATOR_UID:?Run erpctl up}
+    volumes: [*policy, *jwks, "${ERP4US_STATE}/agent:/run/erp4us-agent"]
     healthcheck: *owner-health
     depends_on:
       identity-keys:

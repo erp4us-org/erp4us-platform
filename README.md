@@ -25,6 +25,8 @@ password in `.erp4us/stack/admin-password`; Keycloak then asks for a new one. Im
 diagnostics; `erpctl down` stops the stack and keeps the data. To update, take a backup
 with `erpctl backup create`, `git pull` and run `erpctl update`
 ([backup and restore](docs/operations.md#update-backup-and-restore)).
+Single services can be restarted and updated from the admin panel while `erpctl agent`
+runs ([details](docs/operations.md#single-services-from-the-admin-panel)).
 
 For development, build the images from checkouts of
 [erp4us](https://github.com/erp4us-org/erp4us) and

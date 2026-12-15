@@ -83,6 +83,42 @@ profiles. Users sign in with their passwords from the time of the backup. To res
 the same host, `down` the old deployment first; it keeps its data until
 `down --volumes`.
 
+## Single services from the admin panel
+
+With the `diagnostics` profile, the admin panel lists per service the installed image,
+the one `images.lock` names and the previous one, and can restart, update or roll back
+one service after a confirmation. Diagnostics hands these to the host agent:
+
+```sh
+erpctl agent    # keep running, e.g. as a systemd service of the operator user
+```
+
+It listens on `.erp4us/stack/agent/agent.sock` and admits only the Diagnostics
+container (user 10001). An update pulls the image of the checked-out `images.lock`
+(`git pull` first), recreates the service's containers and waits for health; if they do
+not become healthy it returns them to the previous image. Master Data, Registry,
+Documents, the Workspace UI, Sales, Purchasing, Inventory and Manufacturing are offered;
+Diagnostics, Keycloak and the one-shot jobs follow `erpctl update`. The agent logs every
+operation with the acting user on stderr. A later `up` or `update` brings every service
+to `images.lock` again.
+
+Example unit `/etc/systemd/system/erp4us-agent.service` (adjust user and paths):
+
+```ini
+[Unit]
+Description=erp4us host agent
+After=docker.service
+
+[Service]
+User=erp4us
+WorkingDirectory=/opt/erp4us-platform
+ExecStart=/usr/local/bin/erpctl agent
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
 ## erpctl
 
 Build: `cargo build --locked --release -p erpctl`. Global flags: `--root DIR`
@@ -96,6 +132,7 @@ Errors go to stderr as `{code, message}`; check the exit code first.
 | `init [--host --port --listen] [--dry-run]` | Create `deployment.json` (deployment ID) and the stack secrets in `stack/`. |
 | `up [--profile …] [--build-from DIR --ui-from DIR] [--wait-timeout 600]`, `down [--volumes]`, `compose -- ARGS` | Run the self-hosted stack (see above). |
 | `update [--wait-timeout 600]` | Bring the installation to this platform checkout. |
+| `agent` | Serve single-service restarts, updates and rollbacks for the admin panel. |
 | `backup create`, `backup verify DIR`, `backup restore DIR` | Back up, check and restore the whole installation. |
 | `config validate`, `config show` | Inspect local metadata. |
 

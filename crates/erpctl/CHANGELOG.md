@@ -9,6 +9,13 @@ Documentation-only changes do not require a bump. Existing compatibility and
 release approvals still apply; a version bump does not create a tag or publish
 an artifact. See the [component versioning decision][policy].
 
+## 0.6.0
+
+- Add `erpctl agent`: Diagnostics reaches it on a socket in the stack directory to
+  list installed, available and previous images and to restart, update or roll back
+  one service from the admin panel. A failed update returns to the previous image.
+- Diagnostics runs as user 10001 and gets the agent's socket, deployment and user.
+
 ## 0.5.0
 
 - Add `erpctl update`: bring an installation to the checked-out `images.lock`, add
