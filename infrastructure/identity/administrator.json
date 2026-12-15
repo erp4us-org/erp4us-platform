@@ -21,6 +21,7 @@
     "inventory.production-readiness.read",
     "inventory.purchase-receipt.post",
     "inventory.purchase-receipt.read",
+    "inventory.purchase-receipt.write",
     "inventory.reservation.read",
     "inventory.stock-run.post",
     "inventory.stock-run.read",
