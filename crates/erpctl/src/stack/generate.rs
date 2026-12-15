@@ -353,7 +353,9 @@ fn workspace_models() -> Value {
     };
     json!({
         "master_data": "127.0.0.1:8080",
+        "sales": "127.0.0.1:8092",
         "inventory": "127.0.0.1:8093",
+        "procurement": "127.0.0.1:8094",
         "model": {
             "scope": {"tenant": TENANT, "organization": ORGANIZATION},
             "egress": "trusted_https",
