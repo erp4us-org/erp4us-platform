@@ -7,6 +7,13 @@ view-events), records sign-in events for "last sign-in" and sets the sign-in ses
 (signed out after 2 hours without activity, at the latest after 12 hours). New and existing installations take this same path, and running it
 again changes nothing. Signs in with the bootstrap Keycloak administrator.
 Environment: KEYCLOAK_URL, KEYCLOAK_ADMIN_PASSWORD, USERS_CLIENT_SECRET. Prints no secret.
+
+With `--public-demo` (from `erpctl demo-data`, only on a disposable deployment) it instead
+reads {"username", "password", "policy"} or {"username": null} from standard input. With a
+user it sets the realm's password policy to `policy`, selects the login theme erp4us-demo-v1,
+records the account in the realm attributes that theme shows, and sets the account's
+password. Without one it undoes that, if it was done: the standard policy, erp4us-v1 and no
+demo attributes. Running it again changes nothing.
 """
 
 import json
@@ -25,6 +32,9 @@ ADMIN_API_SCOPE = "kc-admin-api"
 SECRET = os.environ["USERS_CLIENT_SECRET"].strip()
 DEADLINE = time.monotonic() + int(os.environ.get("WAIT_SECONDS", "300"))
 EVENTS_KEPT_SECONDS = 365 * 24 * 60 * 60
+STANDARD = {"passwordPolicy": "length(12) and notUsername", "loginTheme": "erp4us-v1"}
+DEMO_THEME = "erp4us-demo-v1"
+DEMO_ATTRIBUTES = ("erp4usPublicDemoUsername", "erp4usPublicDemoPassword")
 SESSION = {"ssoSessionIdleTimeout": 2 * 60 * 60, "ssoSessionMaxLifespan": 12 * 60 * 60}
 
 
@@ -97,15 +107,45 @@ def setup(token):
         call("PUT", f"{admin}/events/config", token, events)
 
 
+def public_demo(token, demo):
+    admin = f"/admin/realms/{REALM}"
+    realm = call("GET", admin, token)
+    attributes = realm.get("attributes") or {}
+    if demo.get("username"):
+        username, password = demo["username"], demo["password"]
+        found = call("GET", f"{admin}/users?exact=true&username={urllib.parse.quote(username)}", token)
+        if not found:
+            raise SystemExit(f"public demo user {username} does not exist in Keycloak")
+        wanted = {"passwordPolicy": demo["policy"], "loginTheme": DEMO_THEME}
+        values = dict(zip(DEMO_ATTRIBUTES, (username, password)))
+    elif realm.get("loginTheme") == DEMO_THEME or any(key in attributes for key in DEMO_ATTRIBUTES):
+        wanted, values = STANDARD, {}
+    else:
+        return "no public demo account"
+    # Keycloak replaces the realm's attributes with the map it is given, so send all of them.
+    kept = {key: value for key, value in attributes.items() if key not in DEMO_ATTRIBUTES}
+    if any(realm.get(key) != value for key, value in wanted.items()) or attributes != {**kept, **values}:
+        call("PUT", admin, token, {**wanted, "attributes": {**kept, **values}})
+    if values:
+        call("PUT", f"{admin}/users/{found[0]['id']}/reset-password", token,
+             {"type": "password", "value": password, "temporary": False})
+        return f"public demo account {username}; password policy {demo['policy']}"
+    return "public demo account removed; standard password policy and theme"
+
+
+demo = json.loads(sys.stdin.readline()) if sys.argv[1:] == ["--public-demo"] else None
 if not SECRET:
     sys.exit("USERS_CLIENT_SECRET is empty; run erpctl update")
 while True:
     try:
+        if demo is not None:
+            print(public_demo(admin_token(), demo))
+            sys.exit(0)
         setup(admin_token())
         break
     except (OSError, ValueError, KeyError, IndexError, StopIteration, urllib.error.HTTPError) as error:
         if time.monotonic() > DEADLINE:
-            sys.exit(f"Keycloak user management client not set up: {type(error).__name__}"
+            sys.exit(f"Keycloak realm not set up: {type(error).__name__}"
                      f"{f' HTTP {error.code}' if isinstance(error, urllib.error.HTTPError) else ''}")
         time.sleep(3)
 print(f"Keycloak client {CLIENT} ready with {', '.join(ROLES)}; sessions idle 2 h, max 12 h")
