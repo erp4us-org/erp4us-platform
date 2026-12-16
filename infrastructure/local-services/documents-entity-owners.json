@@ -2,5 +2,6 @@
   "article": {"host": "master-data", "port": 8080, "path": "/v1/articles/{id}", "attach_path": "/v1/articles/{id}/document-attach-check"},
   "partner": {"host": "master-data", "port": 8080, "path": "/v1/partners/{id}", "attach_path": "/v1/partners/{id}/document-attach-check"},
   "sales-quotation": {"host": "sales", "port": 8092, "path": "/v1/sales/quotations/{id}", "attach_path": "/v1/sales/quotations/{id}/document-attach-check"},
+  "order-purchase-order": {"host": "procurement", "port": 8094, "path": "/v1/procurement/order-purchase-orders/{id}"},
   "company-profile": {"host": "master-data", "port": 8080, "path": "/v1/company-profile/{id}", "attach_path": "/v1/company-profile/{id}/document-attach-check"}
 }
