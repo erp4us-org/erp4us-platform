@@ -90,6 +90,36 @@ fn the_agent_lists_releases_and_refuses_foreign_or_malformed_requests_without_do
         ask(&socket, &foreign.to_string()),
         json!({"state": "not_started", "reason": "target_denied"})
     );
+    // A whole-stack update needs a newer release the agent found itself, and a confirmation.
+    let deployment = Stack::open(&root, Path::new(PLATFORM))
+        .unwrap()
+        .deployment_id;
+    let plan = json!({"operation": "release_plan", "deployment_id": deployment,
+                      "release": "2099.1.1.1"});
+    assert_eq!(
+        ask(&socket, &plan.to_string()),
+        json!({"state": "not_started", "reason": "no_change"})
+    );
+    let foreign = json!({"operation": "release_plan", "deployment_id": Uuid::from_u128(7),
+                         "release": "2099.1.1.1"});
+    assert_eq!(
+        ask(&socket, &foreign.to_string()),
+        json!({"state": "not_started", "reason": "target_denied"})
+    );
+    let unconfirmed = json!({"operation": "update_release", "actor_id": Uuid::from_u128(9),
+                             "deployment_id": deployment, "release": "2099.1.1.1",
+                             "confirm_update": false});
+    assert_eq!(
+        ask(&socket, &unconfirmed.to_string()),
+        json!({"state": "not_started", "reason": "confirmation_required"})
+    );
+    let confirmed = json!({"operation": "update_release", "actor_id": Uuid::from_u128(9),
+                           "deployment_id": deployment, "release": "2099.1.1.1",
+                           "confirm_update": true});
+    assert_eq!(
+        ask(&socket, &confirmed.to_string()),
+        json!({"state": "not_started", "reason": "no_change"})
+    );
     for invalid in [
         "not json".to_owned(),
         json!({"operation": "restart_all"}).to_string(),

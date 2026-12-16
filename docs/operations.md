@@ -131,6 +131,18 @@ network port, and it admits only the Diagnostics container's user by kernel peer
 credentials. A later `up` or `update` brings every service
 to `images.lock` again.
 
+### The whole stack to a newer release
+
+When platform `main` has a newer release (the agent fetches it hourly), the admin panel
+offers to update the whole installation after a confirmation. The agent runs one fixed
+sequence: check free disk space (4 GiB), `erpctl backup create`, fast-forward the platform
+checkout to the release tag, download the `erpctl` of `erpctl-latest` (checked against its
+SHA-256) into `stack/bin/erpctl` and run its `update`, which waits for health. If anything
+after the backup fails, it resets the checkout and runs `update` again with the current
+erpctl. The backup stays. It only updates to the newest release it found itself, and only
+from a checkout without local commits. After a verified update the agent exits so that
+systemd starts it again; point `ExecStart` at `stack/bin/erpctl` to run the new erpctl.
+
 Example unit `/etc/systemd/system/erp4us-agent.service` (adjust user and paths):
 
 ```ini
@@ -142,7 +154,7 @@ After=docker.service
 User=erp4us
 WorkingDirectory=/opt/erp4us-platform
 ExecStart=/usr/local/bin/erpctl agent
-Restart=on-failure
+Restart=always
 
 [Install]
 WantedBy=multi-user.target
