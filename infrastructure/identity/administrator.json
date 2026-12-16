@@ -6,6 +6,7 @@
     "documents.directory.read",
     "documents.document.read",
     "documents.link.write",
+    "documents.mail.configure",
     "documents.mail.read",
     "documents.mail.send",
     "documents.mailbox.manage",

@@ -113,6 +113,14 @@ fn init_writes_a_private_complete_stack_once() {
         assert!(permissions.iter().any(|p| p == needed), "{needed}");
     }
     assert_eq!(fs::read(dir.join("secrets/mail.json")).unwrap(), b"");
+    let key = dir.join("secrets/documents-mail.key");
+    assert_eq!(fs::read(&key).unwrap().len(), 32);
+    let before = fs::read(&key).unwrap();
+    generate::mail_key(&dir).unwrap();
+    assert_eq!(fs::read(&key).unwrap(), before, "an existing key stays");
+    fs::remove_file(&key).unwrap();
+    generate::mail_key(&dir).unwrap();
+    assert_eq!(fs::read(&key).unwrap().len(), 32);
 
     let realm: Value =
         serde_json::from_slice(&fs::read(dir.join("secrets/keycloak-realm.json")).unwrap())
