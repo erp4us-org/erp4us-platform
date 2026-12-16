@@ -1,7 +1,10 @@
 //! The host agent: Diagnostics asks it over a Unix socket to restart, update or roll
 //! back one service of this installation. It serves one request at a time.
 
+mod release_update;
+
 use std::{
+    cell::Cell,
     fs::{self, Permissions},
     io::{self, Read},
     os::unix::{
@@ -57,6 +60,8 @@ enum Operation {
     Restart,
     Update,
     Rollback,
+    /// The whole stack to a newer release (`update_release`).
+    ReleaseUpdate,
 }
 
 impl Operation {
@@ -117,9 +122,23 @@ struct Dispatch {
 #[derive(Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
-    Snapshot { target: Target },
+    Snapshot {
+        target: Target,
+    },
     Releases {},
-    Execute { dispatch: Dispatch },
+    Execute {
+        dispatch: Dispatch,
+    },
+    ReleasePlan {
+        deployment_id: Uuid,
+        release: String,
+    },
+    UpdateRelease {
+        actor_id: Uuid,
+        deployment_id: Uuid,
+        release: String,
+        confirm_update: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -127,6 +146,8 @@ enum Request {
 enum Reason {
     InvalidRequest,
     ConfirmationRequired,
+    /// Too little free disk space for the backup and the new images.
+    InsufficientSpace,
     TargetDenied,
     PreviewGone,
     StateChanged,
@@ -187,6 +208,7 @@ struct Record {
 #[serde(untagged)]
 enum Reply {
     Snapshot(Snapshot),
+    ReleasePlan(release_update::Plan),
     Releases {
         services: Vec<Release>,
         history: Vec<Record>,
@@ -207,6 +229,8 @@ struct Agent {
     platform: PathBuf,
     /// The newest release on platform main at the last check; none if it failed.
     latest: Arc<Mutex<Option<String>>>,
+    /// Set after a verified release update: the agent exits so that the new erpctl starts.
+    restart: Cell<bool>,
 }
 
 /// The services of one image and what the agent knows about them.
@@ -250,6 +274,28 @@ impl Agent {
                 Ok(Reply::Snapshot(subject.snapshot(target.operation)?))
             }
             Request::Execute { dispatch } => self.execute(dispatch).map(Reason::reply),
+            Request::ReleasePlan {
+                deployment_id,
+                release,
+            } => self
+                .release_plan(deployment_id, &release)
+                .map(Reply::ReleasePlan),
+            Request::UpdateRelease {
+                actor_id,
+                deployment_id,
+                release,
+                confirm_update,
+            } => {
+                if !confirm_update {
+                    return Err(Reason::ConfirmationRequired);
+                }
+                if actor_id.is_nil() {
+                    return Err(Reason::InvalidRequest);
+                }
+                Ok(self
+                    .update_release(actor_id, deployment_id, &release)
+                    .reply())
+            }
         }
     }
 
@@ -442,6 +488,7 @@ impl Subject {
                 .remove(self.service)
                 .flatten(),
             Operation::Rollback => self.selection.previous.get(&self.variable).cloned(),
+            Operation::ReleaseUpdate => return Err(Reason::InvalidRequest),
         };
         match to {
             Some(to) if to != *installed => Ok(Some(Change {
@@ -608,6 +655,10 @@ fn containers(bytes: &[u8]) -> Result<Vec<Value>, Reason> {
         .collect()
 }
 
+fn log(event: Value) {
+    eprintln!("{event}");
+}
+
 fn unix_ms() -> Result<u64, Reason> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -689,6 +740,7 @@ fn listen(
         root: root.to_path_buf(),
         platform: stack.platform.clone(),
         latest: Arc::default(),
+        restart: Cell::new(false),
     };
     if check_updates {
         check_releases(stack.platform.clone(), Arc::clone(&agent.latest));
@@ -711,6 +763,10 @@ fn listen(
             .is_ok()
         {
             let _ = serde_json::to_writer(&stream, &reply);
+        }
+        if agent.restart.get() {
+            eprintln!("{}", json!({"event": "agent_restart_for_release"}));
+            return Ok(());
         }
     }
     Ok(())
