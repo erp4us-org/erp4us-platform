@@ -28,7 +28,8 @@ Usage:
             `demo-data` refuses the company with data, `reset` refuses a wrong host name
             and `reset --yes` empties it; `demo-data --users` loads the seed with stock and
             open quotations and a user whose role writes everywhere but only reads in
-            Administration; that user signs in and works; a second run changes nothing.
+            Administration; that user is the public demo account with the password `demo`,
+            which the login page shows; it signs in and works; a second run changes nothing.
 """
 
 import argparse
@@ -111,8 +112,9 @@ def form(html):
     return relative(unescape(match.group(1)))
 
 
-def sign_in(site, username, password):
-    """Authorization code flow with PKCE through Keycloak's own pages, as a browser does."""
+def sign_in(site, username, password, shows=None):
+    """Authorization code flow with PKCE through Keycloak's own pages, as a browser does; the
+    login page must contain `shows` if given."""
     verifier = secrets.token_urlsafe(48)
     challenge = base64.urlsafe_b64encode(sha256(verifier.encode()).digest()).rstrip(b"=").decode()
     state = secrets.token_urlsafe(16)
@@ -125,6 +127,8 @@ def sign_in(site, username, password):
         raise RuntimeError(f"Keycloak login page: HTTP {status}")
     if b"erp4us" not in page:
         raise RuntimeError("The login page does not use the erp4us theme")
+    if shows is not None and shows.encode() not in page:
+        raise RuntimeError(f"The login page does not show {shows!r}")
     form_headers = {"Content-Type": "application/x-www-form-urlencoded"}
     status, headers, page = site.request("POST", form(page.decode()),
                                          urlencode({"username": username, "password": password}),
@@ -511,13 +515,13 @@ def demo(erpctl, root):
 
     files = root.parent / "demo-users"
     files.mkdir()
-    password = secrets.token_urlsafe(18)
+    password = "demo"
     (files / "visitor-password").write_text(password + "\n")
     (files / "visitor-password").chmod(0o600)
     (files / "users.json").write_text(json.dumps({
         "roles": [{"name": "Visitor", "areas": {"*": "all", "administration": "read"}}],
         "users": [{"email": "vera.visitor@example.com", "first_name": "Vera", "last_name": "Visitor",
-                   "roles": ["Visitor"], "password_file": "visitor-password"}]}))
+                   "roles": ["Visitor"], "password_file": "visitor-password", "public_demo": True}]}))
     loaded = json.loads(subprocess.check_output([*base, "demo-data", "--users", files / "users.json"],
                                                 timeout=1800))
     seed = loaded["seed"]
@@ -532,7 +536,8 @@ def demo(erpctl, root):
         raise RuntimeError(f"The Visitor role must only read in Administration: {sorted(granted)}")
 
     site = Site(root / "stack/tls/ca.pem")
-    token, changed = sign_in(site, "vera.visitor@example.com", password)
+    token, changed = sign_in(site, "vera.visitor@example.com", password,
+                             shows="Demo access: vera.visitor@example.com / demo")
     if changed:
         raise RuntimeError("A password from the users file must not need a change")
     call = Api(site, token)
@@ -550,8 +555,9 @@ def demo(erpctl, root):
     if again["state"] != "already_loaded" or again["users"][0]["outcome"] != "exists":
         raise RuntimeError(f"A second demo-data run must change nothing: {json.dumps(again)[:400]}")
     print(f"(g) demo-data refused a used company, reset emptied it, the seed loaded {seed['articles']} articles, "
-          f"stock and {seed['quotations_issued']} open quotations; the file's user works and only reads "
-          "in Administration; a second run changed nothing", flush=True)
+          f"stock and {seed['quotations_issued']} open quotations; the file's user, the public demo "
+          "account with a short password, signs in, works and only reads in Administration; a second run "
+          "changed nothing", flush=True)
 
 
 def check_config(erpctl, root):

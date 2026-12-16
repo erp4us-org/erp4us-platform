@@ -12,7 +12,17 @@ it into Keycloak, and the realm that `erpctl init` writes
 back to Keycloak's own theme, choose `keycloak.v2` under Realm settings →
 Themes in the Keycloak admin console.
 
-The files come from the erp4us repository
+`themes/erp4us-demo-v1` extends it for a public demo: its `login.ftl` (Keycloak
+26.8.2's `keycloak.v2` template plus one block) shows "Demo access: USER /
+PASSWORD" and a "Sign in as demo" button that fills in the normal form and
+submits it. The account comes from the realm attributes
+`erp4usPublicDemoUsername` and `erp4usPublicDemoPassword`; without them the
+block is hidden. Only `erpctl demo-data` selects this theme and sets them, for a
+`public_demo` user on a disposable deployment (see
+[operations](../../docs/operations.md)). Compare `login.ftl` with the new
+`keycloak.v2` one when Keycloak is updated.
+
+The erp4us-v1 files come from the erp4us repository
 ([`e6cbbd1`](https://github.com/erp4us-org/erp4us/tree/e6cbbd1b7d1e3123eae76d59e3f5396799d10f54/infrastructure/keycloak/themes/erp4us-v1))
 and are licensed under [Apache-2.0](../../LICENSE).
 

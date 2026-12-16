@@ -109,6 +109,9 @@ enum Command {
         /// "visitor-password"}]}. An area grants all, read (IDs ending in .read) or none of its
         /// permissions; "permissions" adds single ones. Password files (mode 600, next to the
         /// file) hold a password that stays. Existing users and unchanged roles stay as they are.
+        /// On a deployment created with --disposable, one user may have "public_demo": true: the
+        /// login page then shows its email and password with a "Sign in as demo" button, and its
+        /// password may be shorter than 12 characters (e.g. demo).
         #[arg(long)]
         users: Option<PathBuf>,
     },

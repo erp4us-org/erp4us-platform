@@ -17,6 +17,8 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::config::DeploymentConfig;
+
 use super::{
     AccessCommand, ORGANIZATION, Stack, StackError, TENANT, access, generate::random_hex, run,
 };
@@ -27,6 +29,10 @@ const RUNNER: &str = "infrastructure/seed/run_seed.py";
 const NOT_EMPTY: i32 = 3;
 const USERS_FILE_LIMIT: u64 = 64 * 1024;
 const PASSWORD_LIMIT: u64 = 1024;
+/// The shortest password of every user but the public demo account.
+const PASSWORD_MIN: usize = 12;
+/// Sets the realm's password policy, login theme and demo password for the public demo account.
+const REALM_SETUP: &str = "infrastructure/identity/setup_realm.py";
 
 /// A profile of the Backend seed (tools/seed in erp4us).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum, Serialize)]
@@ -104,14 +110,33 @@ pub(crate) struct UserSpec {
     #[serde(default)]
     pub(crate) roles: Vec<String>,
     pub(crate) password_file: PathBuf,
+    /// The account the login page offers to everyone ("Demo access: ... / ..."); its password
+    /// may be short. Only on a disposable deployment, and at most one user.
+    #[serde(default)]
+    pub(crate) public_demo: bool,
+}
+
+impl UsersFile {
+    /// The public demo account and its password, if the file names one.
+    fn public_demo<'a>(&'a self, passwords: &'a [String]) -> Option<(&'a UserSpec, &'a str)> {
+        self.users
+            .iter()
+            .zip(passwords)
+            .find(|(user, _)| user.public_demo)
+            .map(|(user, password)| (user, password.as_str()))
+    }
 }
 
 fn invalid(detail: impl Into<String>) -> StackError {
     StackError::UsersFile(detail.into())
 }
 
-/// Read and check the users file and every password it names before anything changes.
-pub(crate) fn read_users(path: &Path) -> Result<(UsersFile, Vec<String>), StackError> {
+/// Read and check the users file and every password it names before anything changes. A
+/// `public_demo` user is allowed only on a `disposable` deployment.
+pub(crate) fn read_users(
+    path: &Path,
+    disposable: bool,
+) -> Result<(UsersFile, Vec<String>), StackError> {
     let text = read_small(path, USERS_FILE_LIMIT)?;
     let file: UsersFile = serde_json::from_str(&text).map_err(|error| {
         invalid(format!(
@@ -121,6 +146,23 @@ pub(crate) fn read_users(path: &Path) -> Result<(UsersFile, Vec<String>), StackE
             error.column()
         ))
     })?;
+    let demos: Vec<&str> = file
+        .users
+        .iter()
+        .filter(|user| user.public_demo)
+        .map(|user| user.email.as_str())
+        .collect();
+    if demos.len() > 1 {
+        return Err(invalid(format!(
+            "only one user may be the public demo account (public_demo); {} are",
+            demos.join(", ")
+        )));
+    }
+    if let (Some(demo), false) = (demos.first(), disposable) {
+        return Err(invalid(format!(
+            "{demo} is marked public_demo, which works only on a deployment created with erpctl init --disposable; this one is not"
+        )));
+    }
     let base = path.parent().unwrap_or(Path::new("."));
     let passwords = file
         .users
@@ -137,9 +179,11 @@ pub(crate) fn read_users(path: &Path) -> Result<(UsersFile, Vec<String>), StackE
             }
             let password = read_small(&password_file, PASSWORD_LIMIT)?;
             let password = password.trim_end_matches(['\r', '\n']).to_owned();
-            if password.chars().count() < 12 || password.contains(['\r', '\n']) {
+            // The public demo password is published on the login page anyway.
+            let shortest = if user.public_demo { 1 } else { PASSWORD_MIN };
+            if password.chars().count() < shortest || password.contains(['\r', '\n']) {
                 return Err(invalid(format!(
-                    "the password of {} needs one line of at least 12 characters",
+                    "the password of {} needs one line of at least {shortest} characters",
                     user.email
                 )));
             }
@@ -237,7 +281,12 @@ pub fn demo_data(
     users: Option<&Path>,
 ) -> Result<DemoReport, StackError> {
     let stack = Stack::open(root, platform)?;
-    let users = users.map(read_users).transpose()?;
+    let disposable = DeploymentConfig::load(root)
+        .map_err(|_| StackError::NotInitialized)?
+        .disposable();
+    let users = users
+        .map(|users| read_users(users, disposable))
+        .transpose()?;
     let selection = stack.selection()?;
     let running = |name: &str| selection.profiles.iter().any(|profile| profile == name);
     if !(running("sales") && running("inventory")) {
@@ -247,10 +296,20 @@ pub fn demo_data(
     if !runner.is_file() {
         return Err(StackError::MissingPlatformFile(RUNNER));
     }
+    if !stack.platform.join(REALM_SETUP).is_file() {
+        return Err(StackError::MissingPlatformFile(REALM_SETUP));
+    }
 
     let (state, seed) = seed(&stack, profile, &runner)?;
     let (roles, users) = match users {
-        Some((file, passwords)) => apply_users(&stack, &file, &passwords)?,
+        Some((file, passwords)) => {
+            let applied = apply_users(&stack, &file, &passwords)?;
+            // Only disposable deployments may have had a public demo account to undo.
+            if disposable {
+                public_demo(&stack, file.public_demo(&passwords))?;
+            }
+            applied
+        }
         None => (Vec::new(), Vec::new()),
     };
     Ok(DemoReport {
@@ -396,6 +455,12 @@ fn apply_users(
             let outcome = if existing.contains(&user.email.to_lowercase()) {
                 "exists"
             } else {
+                // Registry takes no short password; Keycloak gets the public demo one below.
+                let password = if password.chars().count() < PASSWORD_MIN {
+                    random_hex(24)?
+                } else {
+                    password.clone()
+                };
                 access::run(
                     stack,
                     &AccessCommand::AddUser {
@@ -403,7 +468,7 @@ fn apply_users(
                         first_name: user.first_name.clone(),
                         last_name: user.last_name.clone(),
                         roles: role_ids(&user.roles, &known)?,
-                        password: Some(password.clone()),
+                        password: Some(password),
                     },
                 )?;
                 "created"
@@ -415,6 +480,50 @@ fn apply_users(
         }
     }
     Ok((roles, users))
+}
+
+/// The realm password policy that the public demo password needs: the standard one, with the
+/// shortest length lowered to that password's.
+pub(crate) fn demo_policy(password: &str) -> String {
+    let length = password.chars().count().clamp(1, PASSWORD_MIN);
+    format!("length({length}) and notUsername")
+}
+
+/// Give Keycloak the public demo account (policy, login theme, password), or undo that.
+fn public_demo(stack: &Stack, demo: Option<(&UserSpec, &str)>) -> Result<(), StackError> {
+    let config = match demo {
+        Some((user, password)) => json!({
+            "username": user.email.to_lowercase(),
+            "password": password,
+            "policy": demo_policy(password),
+        }),
+        None => json!({"username": null}),
+    };
+    let selection = stack.selection()?;
+    let mut command = stack.compose(&selection);
+    command
+        .args(["run", "--rm", "--no-deps", "-T", "identity-setup"])
+        .args([
+            "python",
+            "-B",
+            "/opt/erp4us/setup_realm.py",
+            "--public-demo",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit());
+    let failed = |error: std::io::Error| match error.kind() {
+        std::io::ErrorKind::NotFound => StackError::DockerMissing,
+        kind => StackError::Io(kind),
+    };
+    let mut child = command.spawn().map_err(failed)?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = writeln!(stdin, "{config}");
+    }
+    if !child.wait().map_err(failed)?.success() {
+        return Err(StackError::Compose("run (identity-setup --public-demo)"));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -496,12 +605,79 @@ mod tests {
         let password = dir.path().join("visitor-password");
         fs::write(&password, "correct horse battery\n").unwrap();
         fs::set_permissions(&password, fs::Permissions::from_mode(0o644)).unwrap();
-        assert!(matches!(read_users(&users), Err(StackError::UsersFile(_))));
+        assert!(matches!(
+            read_users(&users, false),
+            Err(StackError::UsersFile(_))
+        ));
         fs::set_permissions(&password, fs::Permissions::from_mode(0o600)).unwrap();
-        let (file, passwords) = read_users(&users).unwrap();
+        let (file, passwords) = read_users(&users, false).unwrap();
         assert_eq!(passwords, ["correct horse battery"]);
         assert_eq!(file.roles[0].areas["administration"], Grant::Read);
         fs::write(&password, "too short\n").unwrap();
-        assert!(matches!(read_users(&users), Err(StackError::UsersFile(_))));
+        assert!(matches!(
+            read_users(&users, false),
+            Err(StackError::UsersFile(_))
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_disposable_deployment_has_one_public_demo_user_with_a_short_password() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let password = |name: &str, text: &str| {
+            let path = dir.path().join(name);
+            fs::write(&path, text).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        };
+        password("demo.pw", "demo");
+        password("other.pw", "correct horse battery\n");
+        let users = dir.path().join("users.json");
+        let write = |demo: bool, other: bool| {
+            let user = |email: &str, file: &str, public: bool| {
+                json!({"email": email, "first_name": "Demo", "last_name": "User",
+                       "roles": ["Visitor"], "password_file": file, "public_demo": public})
+            };
+            let file = json!({"users": [
+                user("demo@example.com", "demo.pw", demo),
+                user("other@example.com", "other.pw", other),
+            ]});
+            fs::write(&users, file.to_string()).unwrap();
+        };
+        let refused = |disposable: bool, needle: &str| match read_users(&users, disposable) {
+            Err(StackError::UsersFile(detail)) => assert!(detail.contains(needle), "{detail}"),
+            other => panic!("expected a refusal with {needle}, got {other:?}"),
+        };
+
+        // A short password is allowed only for the public demo account.
+        write(true, false);
+        let (file, passwords) = read_users(&users, true).unwrap();
+        assert_eq!(passwords, ["demo", "correct horse battery"]);
+        let (demo, password) = file.public_demo(&passwords).unwrap();
+        assert_eq!(
+            (demo.email.as_str(), password),
+            ("demo@example.com", "demo")
+        );
+        // Only on a disposable deployment.
+        refused(false, "init --disposable");
+        // At most one public demo account.
+        write(true, true);
+        refused(true, "only one user");
+        // Without public_demo, the 12 characters apply to everyone, disposable or not.
+        write(false, false);
+        refused(
+            true,
+            "demo@example.com needs one line of at least 12 characters",
+        );
+    }
+
+    #[test]
+    fn the_demo_policy_lowers_only_the_length() {
+        assert_eq!(demo_policy("demo"), "length(4) and notUsername");
+        assert_eq!(demo_policy("x"), "length(1) and notUsername");
+        assert_eq!(
+            demo_policy("a much longer password"),
+            "length(12) and notUsername"
+        );
     }
 }

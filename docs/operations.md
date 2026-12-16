@@ -68,6 +68,16 @@ administrator cannot be removed there either (exit status 10).
 
 `erpctl demo-data [--profile machine-builder|small-shop] [--users FILE]` loads the Backend's synthetic seed (articles, partners, stock, open quotations) into an empty company through the owner APIs and applies roles and users from an operator file (see `--help`); `erpctl reset` deletes the data volumes but keeps `.erp4us/`, only on a deployment created with `erpctl init --disposable`, and asks for the host name unless `--yes`.
 
+On a disposable deployment the users file may mark one user as the public demo account. Its password may be shorter than 12 characters, and the Keycloak login page shows "Demo access: EMAIL / PASSWORD" with a "Sign in as demo" button that fills in and submits the normal login form:
+
+```json
+{"roles": [{"name": "Visitor", "areas": {"*": "all", "administration": "read"}}],
+ "users": [{"email": "demo@demo.example.com", "first_name": "Demo", "last_name": "User",
+            "roles": ["Visitor"], "password_file": "demo.pw", "public_demo": true}]}
+```
+
+(`echo -n demo > demo.pw; chmod 600 demo.pw` next to the file.) The login name is the email. `demo-data` then sets the realm's password policy to `length(N) and notUsername` for a password of N < 12 characters, selects the login theme `erp4us-demo-v1`, stores the account in the realm attributes that theme reads and sets the account's password from the file on every run, also for an existing account; its role comes from the file as for any user. Without `public_demo` in the file it puts back `length(12) and notUsername` and `erp4us-v1`. `demo-data` refuses `public_demo` on a deployment that is not disposable, and more than one such user; those keep the standard policy. `erpctl reset` starts with the standard realm again; run `demo-data --users` afterwards.
+
 The assistant uses a deterministic test model until a provider is configured: copy
 `infrastructure/local-services/models.provider.example.yaml` outside Git, then set
 `ERP4US_MODEL_GATEWAY_CONFIG` (the copy), `ERP4US_MODEL_PROVIDER_KEY_FILE` (a file with

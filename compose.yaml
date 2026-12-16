@@ -197,6 +197,8 @@ services:
     volumes:
       - ${ERP4US_STATE}/secrets/keycloak-realm.json:/opt/keycloak/data/import/erp4us-realm.json:ro
       - ./infrastructure/keycloak/themes/erp4us-v1:/opt/keycloak/themes/erp4us-v1:ro
+      # Selected by `erpctl demo-data` only for a public demo account on a disposable deployment.
+      - ./infrastructure/keycloak/themes/erp4us-demo-v1:/opt/keycloak/themes/erp4us-demo-v1:ro
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     healthcheck:
