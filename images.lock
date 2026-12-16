@@ -14,7 +14,7 @@ procurement=ghcr.io/erp4us-org/erp4us-runtime-procurement:b1ca0a88f03aff9f14d118
 inventory=ghcr.io/erp4us-org/erp4us-runtime-inventory:b1ca0a88f03aff9f14d1182d067d88487ad12d71@sha256:dd4c91259332e689abc51d7f0ad71bd52ab8c0d157bb835c087d88896426f9ea
 manufacturing=ghcr.io/erp4us-org/erp4us-runtime-manufacturing:b1ca0a88f03aff9f14d1182d067d88487ad12d71@sha256:7a1b0452b5e880b3b3eeb1b68ce29316c4bc797885d19fb17550358f6026102e
 diagnostics=ghcr.io/erp4us-org/erp4us-runtime-diagnostics:b1ca0a88f03aff9f14d1182d067d88487ad12d71@sha256:442114d95f59cb4c4ba65efbae4849e587f9c744c9dfd15595177bb7dd2c3061
-# Workspace UI: ghcr.io/erp4us-org/workspace-ui from erp4us-ui 6b0c446 (publish-workspace-ui)
-ui=ghcr.io/erp4us-org/workspace-ui:6b0c446ef3a3c0d88e44d8308a731565599a068b@sha256:e336fac938c8ebc2100987c351b31d9e6af410e453fc71222f9291bbe67802c3
+# Workspace UI: ghcr.io/erp4us-org/workspace-ui from erp4us-ui 8b82956 (publish-workspace-ui)
+ui=ghcr.io/erp4us-org/workspace-ui:8b82956a15ab3b90a9aa0a40f3b070670f63a5ec@sha256:6aa0301236c2fb85bc13d7a02aa27f6513812338798874b59ba0c6e683594ecc
 # Keycloak 26.8.2 with the reviewed Guava patch, built by .github/workflows/preview-identity-image.yml.
 keycloak=ghcr.io/erp4us-org/erp4us-preview-keycloak:src-9957a6df26f0e9b9@sha256:830c857e6c8d15279d585575129ae73f922d4d1cacf6355c6fa1802fc95c4f1a
