@@ -85,6 +85,7 @@ the provider key) and `ERP4US_MODEL_EGRESS_INTERNAL=false` in `compose.env`, set
 prices in `workspace-models.json` and run `erpctl up` again.
 
 Company mail is off until `secrets/mail.json` (or the file named by `ERP4US_DOCUMENTS_MAIL_FILE` in `compose.env`) lists one mailbox per company as `[{"tenant_id", "organization_id", "imap": {"host", "port", "tls": "tls|starttls|none", "user", "password", "folder"}, "smtp": {"host", "port", "tls", "user", "password", "from"}}]`; keep it outside Git, then run `erpctl up` and use Administration's mailbox test.
+Administrators can instead set a company's mailbox in Administration → Mail; the passwords are encrypted with `secrets/documents-mail.key`, which erpctl creates once and the backup keeps (without it they must be entered again), and the mail file still wins for the companies it lists.
 
 Development fallback: while `images.lock` lacks published images, `up --build-from
 BACKEND_CHECKOUT --ui-from UI_CHECKOUT` builds them with `compose.build.yaml` as

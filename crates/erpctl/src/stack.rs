@@ -677,6 +677,8 @@ pub fn up(root: &Path, platform: &Path, options: &UpOptions) -> Result<UpReport,
 /// Pull or build the selected images and start them; `recreate` also replaces running
 /// containers whose image did not change, so that changed bind-mounted files apply.
 fn start(stack: &Stack, options: &UpOptions, recreate: bool) -> Result<UpReport, StackError> {
+    // Installations from before mailbox settings in Administration get their key here.
+    generate::mail_key(&stack.dir)?;
     let lock = stack.lock()?;
     let backend = options
         .backend

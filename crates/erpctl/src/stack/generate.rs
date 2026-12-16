@@ -63,6 +63,21 @@ const MOUNTED: u32 = 0o644;
 const PRIVATE: u32 = 0o600;
 /// The company mailboxes Documents reads (`ERP4US_DOCUMENTS_MAIL_FILE`); holds passwords.
 const MAIL_FILE: &str = "mail.json";
+/// The key that seals mailbox passwords set in Administration
+/// (`ERP4US_DOCUMENTS_MAIL_KEY_FILE`); 32 random bytes, never replaced once written.
+const MAIL_KEY: &str = "documents-mail.key";
+
+/// Create the mail key of an installation that has none; an existing key stays, since the
+/// stored passwords cannot be read without it.
+pub(super) fn mail_key(dir: &Path) -> Result<(), StackError> {
+    let secrets = dir.join("secrets");
+    if fs::symlink_metadata(secrets.join(MAIL_KEY)).is_ok() {
+        return Ok(());
+    }
+    let mut key = [0; 32];
+    getrandom::fill(&mut key).map_err(|_| StackError::Random)?;
+    write(&secrets, MAIL_KEY, &key, MOUNTED)
+}
 
 pub(super) fn random_hex(bytes: usize) -> Result<String, StackError> {
     let mut buffer = vec![0; bytes];
@@ -239,6 +254,7 @@ pub(super) fn populate(dir: &Path, install: &Install, state: &Path) -> Result<()
     write(&secrets, "model-provider.key", b"", MOUNTED)?;
     // Empty: mail is off until an operator lists the company mailboxes here.
     write(&secrets, MAIL_FILE, b"", MOUNTED)?;
+    mail_key(dir)?;
     certificates(&secrets, &tls, &install.host)?;
 
     let password = random_hex(16)?;
