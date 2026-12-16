@@ -88,7 +88,7 @@ fn milestone_and_channel_flags_are_gone() {
     }
     assert!(!root.exists());
     failure(run(&root, &["config", "validate"]), 7, "not_initialized");
-    for removed in ["install", "release", "runtime-versions", "status"] {
+    for removed in ["install", "release", "runtime-versions"] {
         assert_eq!(run(&root, &[removed]).status.code(), Some(2), "{removed}");
     }
 }

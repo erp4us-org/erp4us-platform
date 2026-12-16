@@ -86,6 +86,9 @@ enum Command {
         #[arg(long, default_value_t = 600)]
         wait_timeout: u64,
     },
+    /// Show the running release, the release of the platform checkout and the services that
+    /// differ from the release.
+    Status,
     /// Back up the whole installation, check a backup, or restore one into an empty deployment.
     Backup {
         #[command(subcommand)]
@@ -331,13 +334,34 @@ fn run(
                 ),
             )
         }
+        Command::Status => {
+            let result = stack::status(root, platform)?;
+            let checkout = result
+                .checkout_release
+                .as_deref()
+                .map(|name| format!("\nThe platform checkout is at release {name}; run `erpctl update` to install it."))
+                .unwrap_or_default();
+            write_result(
+                output,
+                &result,
+                format_args!(
+                    "Release: {}\nURL: {}\nProfiles: {}\nDiffer from the release: {}{}",
+                    release_text(result.release.as_deref(), result.development_build),
+                    result.url,
+                    list(result.profiles.iter()),
+                    list(result.differs_from_release.iter()),
+                    checkout,
+                ),
+            )
+        }
         Command::Update { wait_timeout } => {
             let result = stack::update(root, platform, wait_timeout)?;
             write_result(
                 output,
                 &result,
                 format_args!(
-                    "erp4us is updated and running at {}\nNew settings: {}\nAdministrator permissions {}\nChanged images: {}\n{}",
+                    "erp4us is updated to release {} and running at {}\nNew settings: {}\nAdministrator permissions {}\nChanged images: {}\n{}",
+                    release_text(result.up.release.as_deref(), !result.up.built.is_empty()),
                     result.up.url,
                     list(result.added_settings.iter()),
                     if result.administrator_permissions_updated {
@@ -701,6 +725,14 @@ fn role_table(answer: &serde_json::Value) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+fn release_text(release: Option<&str>, development_build: bool) -> &str {
+    match release {
+        Some(name) => name,
+        None if development_build => "none (development build)",
+        None => "unknown (the platform checkout is not at a named release)",
+    }
 }
 
 fn list<T: std::fmt::Display>(items: impl Iterator<Item = T>) -> String {

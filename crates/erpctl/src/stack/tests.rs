@@ -224,6 +224,7 @@ fn every_compose_variable_is_generated() {
             || name == "ERP4US_DEPLOYMENT_ID"
             || name == "ERP4US_OPERATOR_UID"
             || name == "ERP4US_KEYCLOAK_ADMIN_LISTEN"
+            || name == "ERP4US_RELEASE"
             || name == "ERP4US_HEALTH%%/*"
             || name == "ERP4US_HEALTH#*/";
         assert!(

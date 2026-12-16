@@ -1,0 +1,58 @@
+name: Release
+# Names every images.lock on main: an annotated tag YYYY.MM.DD.N whose message holds the
+# release notes (`- group: text`, read by erpctl on the host) and a GitHub release.
+on:
+  push:
+    branches: [main]
+    paths: [images.lock]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  tag:
+    if: github.repository == 'erp4us-org/erp4us-platform'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PATTERN: '[0-9][0-9][0-9][0-9].[0-9]*.[0-9]*.[0-9]*'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
+      - name: Name the release and collect its notes
+        id: name
+        run: |
+          set -euo pipefail
+          git fetch --quiet --tags origin
+          if git tag --points-at "$GITHUB_SHA" --list "$PATTERN" | grep -q .; then
+            echo "Already named"; exit 0
+          fi
+          previous=$(git describe --tags --abbrev=0 --match "$PATTERN" "$GITHUB_SHA" 2>/dev/null || true)
+          if [[ -n "$previous" ]] && git diff --quiet "$previous" "$GITHUB_SHA" -- images.lock; then
+            echo "images.lock unchanged since $previous"; exit 0
+          fi
+          day=$(date -u +%Y.%m.%d)
+          last=$(git tag --list "$day.*" | awk -F. '{print $4}' | sort -n | tail -1)
+          name="$day.$(( ${last:-0} + 1 ))"
+          if [[ -n "$previous" ]]; then git show "$previous:images.lock" > "$RUNNER_TEMP/old.lock"; else : > "$RUNNER_TEMP/old.lock"; fi
+          python3 -I .github/scripts/release_notes.py "$RUNNER_TEMP/old.lock" images.lock > "$RUNNER_TEMP/changes"
+          { printf 'Release %s\n\n' "$name"; cat "$RUNNER_TEMP/changes"; } > "$RUNNER_TEMP/message"
+          printf 'name=%s\n' "$name" >> "$GITHUB_OUTPUT"
+      - name: Tag and publish the release
+        if: steps.name.outputs.name
+        env:
+          NAME: ${{ steps.name.outputs.name }}
+        run: |
+          set -euo pipefail
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/git/tags" -f tag="$NAME" -f type=commit \
+            -f object="$GITHUB_SHA" -F message=@"$RUNNER_TEMP/message" --jq .sha)
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$NAME" -f sha="$tag" > /dev/null
+          if ! test -s "$RUNNER_TEMP/changes"; then echo '- No user-visible changes.' > "$RUNNER_TEMP/changes"; fi
+          gh release create "$NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Release $NAME" \
+            --notes-file "$RUNNER_TEMP/changes"
