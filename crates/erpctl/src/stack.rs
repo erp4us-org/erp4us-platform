@@ -438,6 +438,22 @@ pub(crate) struct Selection {
     pub(crate) release: Option<String>,
 }
 
+impl Selection {
+    fn purchasing(&self) -> bool {
+        self.profiles
+            .iter()
+            .any(|p| p == StackProfile::Purchasing.name())
+    }
+
+    fn workspace_config_name(&self) -> &'static str {
+        if self.purchasing() {
+            "workspace-purchasing.json"
+        } else {
+            "workspace-core.json"
+        }
+    }
+}
+
 #[derive(Serialize)]
 pub struct UpReport {
     /// The running release; none for a development build or a checkout between releases.
@@ -577,6 +593,33 @@ impl Stack {
         })
     }
 
+    fn workspace_config(&self, selection: &Selection) -> &'static str {
+        // An older UI rejects unknown sign-in fields. Keep its original mount
+        // for independent image rollbacks and before the first full start.
+        let name = selection.workspace_config_name();
+        let fallback = "demo-oidc.json";
+        let Ok(lock) = self.lock() else {
+            return fallback;
+        };
+        let selected = |service: &str, source: &str| {
+            let Some(image) = selection.images.get(&variable(service)) else {
+                return false;
+            };
+            lock[service].as_ref() == Some(image)
+                || (selection.sources.contains_key(source) && *image == local_tag(service))
+        };
+        let config = self.dir.join(name).symlink_metadata();
+        if config.is_ok_and(|m| m.is_file())
+            && selected("ui", "ERP4US_UI_DIR")
+            && selected("registry", "ERP4US_BACKEND_DIR")
+            && (!selection.purchasing() || selected("procurement", "ERP4US_BACKEND_DIR"))
+        {
+            name
+        } else {
+            fallback
+        }
+    }
+
     pub(crate) fn compose(&self, selection: &Selection) -> Command {
         use sha2::{Digest, Sha256};
         // Recreate the proxy for changed bind-mounted configuration, not each release.
@@ -612,6 +655,7 @@ impl Stack {
             .env("ERP4US_DEPLOYMENT_ID", self.deployment_id.to_string())
             .env("ERP4US_OPERATOR_UID", operator_uid().to_string())
             .env("ERP4US_PROXY_REVISION", hex::encode(proxy.finalize()))
+            .env("ERP4US_WORKSPACE_CONFIG", self.workspace_config(selection))
             .env(
                 "ERP4US_KEYCLOAK_ADMIN_LISTEN",
                 self.install
@@ -784,6 +828,7 @@ fn start(stack: &Stack, options: &UpOptions, recreate: bool) -> Result<UpReport,
         sources,
         expose_keycloak_admin: options.expose_keycloak_admin,
     };
+    generate::workspace_config(&stack.dir, &selection)?;
     stack.save(&selection)?;
 
     if !builds.is_empty() {
