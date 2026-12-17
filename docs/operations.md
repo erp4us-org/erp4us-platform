@@ -144,6 +144,12 @@ to `images.lock` again.
 
 ### The whole stack to a newer release
 
+Confirming a release automatically pauses access before the backup. No extra switch
+or message is needed. A direct `erpctl update` also pauses access. A healthy update
+reopens access unless maintenance was already on. After failure or rollback, check
+`erpctl maintenance status` and service health before `erpctl maintenance off`.
+System can briefly lose its connection when its own services restart.
+
 When platform `main` has a newer release (the agent fetches it hourly), the admin panel
 offers to update the whole installation after a confirmation. The agent runs one fixed
 sequence: check free disk space (4 GiB), `erpctl backup create`, fast-forward the platform

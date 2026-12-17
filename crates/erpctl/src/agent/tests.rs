@@ -32,6 +32,28 @@ fn ask(socket: &Path, request: &str) -> Value {
 }
 
 #[test]
+fn update_owns_access_through_recovery_and_respects_a_manual_hold() {
+    use stack::maintenance::{Maintenance, Update};
+    let (_parent, root) = deployment();
+    let stack = Stack::open(&root, Path::new(PLATFORM)).unwrap();
+    let switch = Maintenance::open(&stack).unwrap();
+    let begin = || Update::begin(&stack, "operator".into()).unwrap();
+    let update = begin();
+    assert!(switch.status().unwrap().is_some());
+    assert!(switch.lock().is_err());
+    update.finish(None).unwrap();
+    assert!(switch.status().unwrap().is_none());
+    begin().finish(Some("Rolled back")).unwrap();
+    let held = switch.status().unwrap().unwrap().notice;
+    assert_eq!(held.reason, "Rolled back");
+    begin().finish(None).unwrap();
+    assert_eq!(
+        switch.status().unwrap().unwrap().notice.revision,
+        held.revision
+    );
+}
+
+#[test]
 fn the_agent_lists_releases_and_refuses_foreign_or_malformed_requests_without_docker() {
     let (_parent, root) = deployment();
     let socket = root.join("stack/agent").join(SOCKET);

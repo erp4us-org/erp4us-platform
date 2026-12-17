@@ -223,7 +223,8 @@ pub fn create(root: &Path, platform: &Path) -> Result<BackupReport, BackupError>
     fs::write(bundle.join("images.lock"), &lock)?;
 
     let mut stop = stack.compose(&selection);
-    stop.arg("stop");
+    stop.arg("stop")
+        .args(stack.services_except_proxy(&selection)?);
     run(stop, "compose stop")?;
     let archived = (|| {
         let mut files = BTreeMap::new();
@@ -236,7 +237,8 @@ pub fn create(root: &Path, platform: &Path) -> Result<BackupReport, BackupError>
                     .parent()
                     .ok_or(BackupError::Stack(StackError::UnsafeState))?,
             )
-            .args(["-cf", "-", "stack"]);
+            // A restored installation must not inherit an in-flight update.
+            .args(["--exclude=stack/maintenance", "-cf", "-", "stack"]);
         archive(
             command,
             File::create(bundle.join("stack.tar"))?,
