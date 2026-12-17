@@ -81,6 +81,17 @@ impl Update {
 }
 
 impl Maintenance {
+    /// A single service never sets on.json. The workspace polls the notice across sessions.
+    pub(crate) fn service(&self, service: Option<&str>) -> Result<(), StackError> {
+        let path = self.0.join("service.json");
+        if let Some(id) = service {
+            publish(&path, &serde_json::json!({"on":false, "service":id}))?;
+        } else if path.try_exists()? {
+            fs::remove_file(path)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn release(&self, release: Option<&str>) -> Result<(), StackError> {
         publish(
             &self.0.join("release.json"),

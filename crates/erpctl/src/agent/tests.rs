@@ -116,6 +116,21 @@ fn the_agent_lists_releases_and_refuses_foreign_or_malformed_requests_without_do
     let deployment = Stack::open(&root, Path::new(PLATFORM))
         .unwrap()
         .deployment_id;
+    let maintenance = |change: Value| {
+        ask(
+            &socket,
+            &json!({"operation":"maintenance","actor_id":Uuid::from_u128(9),
+            "change":change,"expires_at_unix_ms":unix_ms().unwrap()+15_000})
+            .to_string(),
+        )
+    };
+    let on = json!({"deployment_id":deployment, "on":true,"reason":"Restore"});
+    assert_eq!(maintenance(on.clone()), json!({"on":true}));
+    let off = json!({"deployment_id":deployment, "on":false, "revision":
+        serde_json::from_slice::<Value>(&fs::read(root.join("stack/maintenance/on.json")).unwrap()).unwrap()["revision"]});
+    assert_eq!(maintenance(off.clone()), json!({"on":false}));
+    assert_eq!(maintenance(on), json!({"on":true}));
+    assert_eq!(maintenance(off)["reason"], "state_changed");
     let plan = json!({"operation": "release_plan", "deployment_id": deployment,
                       "release": "2099.1.1.1"});
     assert_eq!(
