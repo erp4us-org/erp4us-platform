@@ -112,7 +112,23 @@ impl Agent {
         if free_bytes(&stack.dir).is_none_or(|free| free < MIN_FREE_BYTES) {
             return Reason::InsufficientSpace;
         }
-        let reason = self.run_update(&stack, wanted);
+        let Ok(hold) = stack::maintenance::Update::begin(&stack, actor_id.to_string()) else {
+            return Reason::HostUnavailable;
+        };
+        let mut reason = self.run_update(&stack, wanted);
+        let failure = match reason {
+            Reason::UpdateVerified => None,
+            Reason::RolledBack => Some("Update rolled back. / Update zurückgesetzt."),
+            Reason::RecoveryRequired => Some(
+                "Update failed. Recovery required. / Update fehlgeschlagen. Wiederherstellung erforderlich.",
+            ),
+            _ => Some(
+                "Update stopped during preparation. / Update bei der Vorbereitung abgebrochen.",
+            ),
+        };
+        if hold.finish(failure).is_err() {
+            reason = Reason::RecoveryRequired;
+        }
         super::log(json_event(
             actor_id,
             selection.release.as_deref(),
@@ -270,6 +286,7 @@ fn download_erpctl(dir: &Path) -> Option<PathBuf> {
 fn erpctl_update(erpctl: &Path, root: &Path, platform: &Path) -> bool {
     let mut command = Command::new(erpctl);
     command
+        .env("ERPCTL_AGENT_UPDATE", "1")
         .arg("--root")
         .arg(root)
         .arg("--platform-dir")

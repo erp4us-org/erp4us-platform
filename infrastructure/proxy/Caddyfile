@@ -78,7 +78,8 @@
 		handle /release.json {
 			header Content-Type application/json
 			header Cache-Control no-store
-			respond `{"release":"{$ERP4US_RELEASE}"}` 200
+			root * /run/maintenance
+			file_server
 		}
 
 		# Owners the Workspace image does not route itself.
