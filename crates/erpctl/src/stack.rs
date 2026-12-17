@@ -22,6 +22,7 @@ use crate::config::{DeploymentConfig, private};
 mod access;
 mod demo;
 mod generate;
+pub mod maintenance;
 
 pub use access::AccessCommand;
 pub use demo::{Applied, DemoReport, SeedProfile, demo_data};
@@ -802,6 +803,7 @@ impl Stack {
         recreate: bool,
     ) -> Result<(), StackError> {
         self.agent_dir()?;
+        maintenance::Maintenance::open(self)?;
         let wait = wait_timeout.to_string();
         let mut command = self.compose(selection);
         command.args([

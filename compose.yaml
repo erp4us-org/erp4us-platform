@@ -532,6 +532,8 @@ services:
       - /config
     volumes:
       - ./infrastructure/proxy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./infrastructure/proxy/maintenance.html:/etc/caddy/maintenance.html:ro
+      - ${ERP4US_STATE}/maintenance:/run/maintenance:ro
       - ${ERP4US_STATE}/tls/site.pem:/etc/erp4us/tls/site.pem:ro
       - ${ERP4US_STATE}/secrets/site.key:/run/erp4us/site.key:ro
     healthcheck:

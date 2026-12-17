@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="15">
+<title>erp4us · Maintenance / Wartung</title>
+<style>
+  :root { color-scheme: light dark; font: 1.05rem/1.55 system-ui, sans-serif }
+  body { margin: 0; min-height: 100svh; display: grid; place-items: center }
+  main { padding: 2rem; max-width: 32rem; overflow-wrap: anywhere }
+  h1 { font-size: 1.65rem; line-height: 1.25 }
+  strong { color: light-dark(#15549d, #93c5fd) }
+  html:lang(de) [lang=en], html:lang(en) [lang=de] { display: none }
+</style>
+<main>
+  <strong>erp4us</strong>
+  <h1 lang="en">Maintenance in progress</h1>
+  <h1 lang="de">Wartungsarbeiten laufen</h1>
+  <p id="reason"></p>
+  <p id="end" hidden>
+    <span lang="en">Expected back:</span><span lang="de">Voraussichtlich wieder erreichbar:</span>
+    <time></time>
+  </p>
+  <p lang="en">This page refreshes automatically every 15 seconds.</p>
+  <p lang="de">Diese Seite aktualisiert sich alle 15 Sekunden automatisch.</p>
+  <a href="/administration/system">Administration</a>
+</main>
+<script>
+  if (navigator.language.startsWith('de')) document.documentElement.lang = 'de';
+  fetch('/maintenance.json', {cache: 'no-store'}).then(response => response.json()).then(state => {
+    if (!state.on) return;
+    document.querySelector('#reason').textContent = state.reason;
+    if (state.expected_end) {
+      document.querySelector('time').textContent = new Date(state.expected_end).toLocaleString();
+      document.querySelector('#end').hidden = false;
+    }
+  }).catch(() => {});
+</script>
+</html>

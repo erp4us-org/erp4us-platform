@@ -184,6 +184,8 @@ Errors go to stderr as `{code, message}`; check the exit code first.
 | `init [--host --port --listen] [--dry-run]` | Create `deployment.json` (deployment ID) and the stack secrets in `stack/`. |
 | `up [--profile …] [--build-from DIR --ui-from DIR] [--wait-timeout 600]`, `down [--volumes]`, `compose -- ARGS` | Run the self-hosted stack (see above). |
 | `update [--wait-timeout 600]` | Bring the installation to this platform checkout. |
+| `maintenance on --reason "…" [--until 2030-01-02T18:00:00+01:00]` | Pause work. The reason and estimated end are public. The estimate never ends maintenance. |
+| `maintenance status` / `maintenance off` | Inspect the hold or reopen access, even if the application is down. |
 | `agent` | Serve single-service restarts, updates and rollbacks for the admin panel. |
 | `backup create`, `backup verify DIR`, `backup restore DIR` | Back up, check and restore the whole installation. |
 | `config validate`, `config show` | Inspect local metadata. |
