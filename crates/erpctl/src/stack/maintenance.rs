@@ -40,11 +40,21 @@ pub(crate) fn publish(path: &Path, value: &impl Serialize) -> Result<(), StackEr
 
 pub(crate) struct Maintenance(PathBuf);
 
+pub(crate) struct HoldLock(File);
+
+impl Drop for HoldLock {
+    fn drop(&mut self) {
+        // A concurrent process spawn can briefly retain the descriptor until exec.
+        // Release ownership explicitly instead of waiting for the last close.
+        let _ = self.0.unlock();
+    }
+}
+
 /// Only the outer update owns the hold. Its child updates (including rollback)
 /// must not reopen access just because their own health check succeeded.
 pub(crate) struct Update {
     switch: Maintenance,
-    _lock: File,
+    _lock: HoldLock,
     state: Status,
     manual: bool,
 }
@@ -108,12 +118,12 @@ impl Maintenance {
         Ok(Self(dir))
     }
 
-    pub(crate) fn lock(&self) -> Result<File, StackError> {
+    pub(crate) fn lock(&self) -> Result<HoldLock, StackError> {
         let lock = File::open(&self.0)?;
         lock.try_lock().map_err(|_| {
             StackError::Refused("An update or maintenance change is in progress.".into())
         })?;
-        Ok(lock)
+        Ok(HoldLock(lock))
     }
 
     pub(crate) fn status(&self) -> Result<Option<Status>, StackError> {
