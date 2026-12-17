@@ -292,6 +292,8 @@ def users_and_roles(stack, call, article):
     worker = Api(call.site, token)
     if not eventually(lambda: worker("GET", f"/v1/articles/{article}")[0] == 200, effect):
         raise RuntimeError("The warehouse role does not let the new user read articles")
+    if not eventually(lambda: worker("GET", "/v1/workspace/preferences/articles")[0] == 404, effect):
+        raise RuntimeError("The new warehouse user should have no saved article columns")
     status, _ = worker("POST", "/v1/articles:register", {"sku": "NM-DENIED", "name": "Denied"})
     if status != 403:
         raise RuntimeError(f"The warehouse role must not create articles: HTTP {status}")
@@ -338,6 +340,9 @@ def prove(erpctl, stack):
     status, _, oidc = site.request("GET", "/demo-oidc.json")
     if status != 200 or json.loads(oidc)["issuer"] != f"https://{HOST}/realms/erp4us":
         raise RuntimeError("The Workspace does not offer the Keycloak sign-in")
+    config = json.loads(oidc)
+    if config.get("workspacePreferences") is not True or config.get("workspaceAttention"):
+        raise RuntimeError("The core Workspace needs list preferences without purchasing reminders")
 
     status, _, _ = site.request("GET", "/admin/master/console/")
     if status != 404:
@@ -357,6 +362,13 @@ def prove(erpctl, stack):
         raise RuntimeError(f"Master Data accepted a request without a token: HTTP {status}")
     article = call.ok(201, "POST", "/v1/articles:register", {"sku": "NM-MOTOR", "name": "Servo motor"})
     print(f"    Master Data accepted the Keycloak token: Article {article['id']}", flush=True)
+    layout = "/v1/workspace/preferences/articles"
+    columns = ["status", "stock"]
+    call.ok(404, "GET", layout)
+    call.ok(200, "PUT", layout, {"expected_revision": 0, "columns": columns})
+    call.ok(409, "PUT", layout, {"expected_revision": 0, "columns": []})
+    if call.ok(200, "GET", layout) != {"revision": 1, "columns": columns}:
+        raise RuntimeError("A stale edit replaced the saved article columns")
     users_and_roles(stack, call, article["id"])
     command_line(erpctl, stack)
 
@@ -491,6 +503,9 @@ def restored(erpctl, root, proof):
         article = call.ok(200, "GET", f"/v1/articles/{proof['article']}")
         if article.get("sku") != "NM-MOTOR":
             raise RuntimeError(f"The restored article differs: {article}")
+        if call.ok(200, "GET", "/v1/workspace/preferences/articles") != {
+                "revision": 1, "columns": ["status", "stock"]}:
+            raise RuntimeError("The restored administrator lost the saved article columns")
         grant = call.ok(201, "POST", f"/v1/documents/{proof['document']}/versions/1/download-grants")
         if call.ok(200, "POST", grant["redeem_path"], {"grant": grant["grant"]}) != proof["data"]:
             raise RuntimeError("The restored document differs from the upload")
@@ -543,6 +558,13 @@ def demo(erpctl, root):
     call = Api(site, token)
     if not eventually(lambda: call("GET", "/v1/articles?limit=1")[0] == 200, 30):
         raise RuntimeError("The demo user cannot read articles")
+    status, _, oidc = site.request("GET", "/demo-oidc.json")
+    if status != 200 or json.loads(oidc).get("workspaceAttention") is not True:
+        raise RuntimeError("The purchasing profile is missing Today")
+    today = call.ok(200, "GET", "/v1/workspace/attention-today")
+    if today["items"] != [{"key": f"{view}_purchase_orders", "count": 0, "filter": {view: True}}
+                          for view in ("overdue", "unconfirmed")]:
+        raise RuntimeError("The new demo company should have no purchase orders needing attention")
     quotations = call.ok(200, "GET", "/v1/sales/quotations")["items"]
     if sorted(quotation["status"] for quotation in quotations) != ["issued", "issued"]:
         raise RuntimeError(f"Expected two open quotations: {quotations!r:.400}")

@@ -513,7 +513,7 @@ services:
     tmpfs:
       - /tmp:uid=101,gid=101,mode=0700
     volumes:
-      - ${ERP4US_STATE}/demo-oidc.json:/etc/erp4us/public/demo-oidc.json:ro
+      - ${ERP4US_STATE}/${ERP4US_WORKSPACE_CONFIG:-demo-oidc.json}:/etc/erp4us/public/demo-oidc.json:ro
   proxy:
     <<: *hardened
     image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
