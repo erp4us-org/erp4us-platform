@@ -2,21 +2,23 @@
 
 Installing, updating, backing up and stopping erp4us (synthetic data only; no
 production release yet). The release manifest is [`images.lock`](../images.lock): every
-erp4us image pinned by digest, versioned together with `compose.yaml` in this repository.
+erp4us image pinned by digest, versioned together with `compose.yaml`. Each change
+to `images.lock` on `main` gets a `YYYY.MM.DD.N` release tag. `erpctl status`
+shows the installed release, the checkout release and individual service differences.
 
 ## Ground rules
 
 - Linux amd64, Docker Engine + Compose plugin, a local Unix-socket daemon. Use
   one daemon and one Compose project name for the life of an installation.
-- Images are pulled by the digests in `images.lock`; hosts never build. Only Caddy
-  publishes a port, on loopback unless `init --listen` says otherwise.
+- Images are pulled by the digests in `images.lock`; a normal install needs no build. Only the proxy
+  publishes ports, on loopback unless `init --listen` says otherwise.
 - Keep `.erp4us/` (generated credentials, TLS keys) private (mode `0700`/`0600`),
   out of Git and logs.
 - Never run `docker compose down --volumes` on a retained installation.
 
 ## Self-hosted install
 
-The [README quickstart](../README.md#quickstart) runs `erpctl init` and `erpctl up` in
+The [quickstart](../README.md#quickstart) runs `erpctl init` and `erpctl up --profile all` in
 the erp4us-platform directory. `init` writes everything into `.erp4us/` (git-ignored,
 `0700`): `deployment.json` and `stack/` with
 
@@ -33,8 +35,8 @@ Files mounted into containers are `0644` inside the private directory because th
 containers run as other users. `.erp4us/` is the only copy of the secrets, so back it
 up together with the volumes (see [Update, backup and restore](#update-backup-and-restore)). `init --host erp.example.com [--port 443] [--listen 0.0.0.0]` sets the
 public name; the certificate comes from the local CA, so import `tls/ca.pem` in browsers
-or put a trusted TLS proxy in front. Re-running `init` changes nothing; other settings
-require a new directory.
+or put a trusted TLS proxy in front. Running `init` again keeps the existing settings. Choose a new directory for
+a different host, port or listen address.
 
 `up [--profile sales|purchasing|inventory|manufacturing|diagnostics|all]` pulls the
 images in `images.lock`, starts the core (MongoDB, NATS, Keycloak with PostgreSQL,
@@ -66,6 +68,7 @@ the stack runs: `erpctl user add --email E --first-name F --last-name L --role p
 `erpctl role list`. They run Registry's own checks inside its container, so the last user
 administrator cannot be removed there either (exit status 10).
 
+Start Sales and Inventory first, for example with `erpctl up --profile all`.
 `erpctl demo-data [--profile machine-builder|small-shop] [--users FILE]` loads the Backend's synthetic seed (articles, partners, stock, open quotations) into an empty company through the owner APIs and applies roles and users from an operator file (see `--help`); `erpctl reset` deletes the data volumes but keeps `.erp4us/`, only on a deployment created with `erpctl init --disposable`, and asks for the host name unless `--yes`.
 
 On a disposable deployment the users file may mark one user as the public demo account. Its password may be shorter than 12 characters, and the Keycloak login page shows "Demo access: EMAIL / PASSWORD" with a "Sign in as demo" button that fills in and submits the normal login form:
@@ -82,14 +85,13 @@ The assistant uses a deterministic test model until a provider is configured: co
 `infrastructure/local-services/models.provider.example.yaml` outside Git, then set
 `ERP4US_MODEL_GATEWAY_CONFIG` (the copy), `ERP4US_MODEL_PROVIDER_KEY_FILE` (a file with
 the provider key) and `ERP4US_MODEL_EGRESS_INTERNAL=false` in `compose.env`, set the
-prices in `workspace-models.json` and run `erpctl up` again.
+prices in `workspace-models.json` and run `erpctl up` again with your usual profiles.
 
-Company mail is off until `secrets/mail.json` (or the file named by `ERP4US_DOCUMENTS_MAIL_FILE` in `compose.env`) lists one mailbox per company as `[{"tenant_id", "organization_id", "imap": {"host", "port", "tls": "tls|starttls|none", "user", "password", "folder"}, "smtp": {"host", "port", "tls", "user", "password", "from"}}]`; keep it outside Git, then run `erpctl up` and use Administration's mailbox test.
+For file-managed company mail, `secrets/mail.json` (or the file named by `ERP4US_DOCUMENTS_MAIL_FILE` in `compose.env`) lists one mailbox per company as `[{"tenant_id", "organization_id", "imap": {"host", "port", "tls": "tls|starttls|none", "user", "password", "folder"}, "smtp": {"host", "port", "tls", "user", "password", "from"}}]`; keep it outside Git, then run `erpctl up` with your usual profiles and test the mailbox in Administration.
 Administrators can instead set a company's mailbox in Administration → Mail; the passwords are encrypted with `secrets/documents-mail.key`, which erpctl creates once and the backup keeps (without it they must be entered again), and the mail file still wins for the companies it lists.
 
-Development fallback: while `images.lock` lacks published images, `up --build-from
-BACKEND_CHECKOUT --ui-from UI_CHECKOUT` builds them with `compose.build.yaml` as
-`erp4us-local/*:dev`. Never use those images in production.
+For development only, `erpctl up --build-from ../erp4us --ui-from ../erp4us-ui`
+builds local images from sibling checkouts with `compose.build.yaml`.
 
 ## Update, backup and restore
 
@@ -99,12 +101,13 @@ to the installation: it adds settings that the new release generates and the ins
 lacks to `compose.env` (existing values stay), gives the user `admin` the permissions of
 `infrastructure/identity/administrator.json` in `identity-policy.json` (other users stay
 as they are), pulls the images and recreates the remembered profiles, then waits for
-health. It reports the new settings and the changed images. Take a backup first.
+health. It reports the new settings and the changed images. Back up and verify the bundle before pulling. Refresh the `erpctl` binary as in the
+[quickstart](../README.md#quickstart), then run `erpctl update` and `erpctl status`.
 
 `erpctl backup create` stops the stack for the time of the copy, writes
 `.erp4us/backups/TIMESTAMP/` (`0700`) and starts the stack again. The bundle holds
-`stack.tar` (settings, secrets, certificates), one archive per volume (MongoDB, NATS,
-Keycloak's PostgreSQL, Garage, the identity keys), the `images.lock` it ran and
+`stack.tar` (settings, secrets, certificates), one archive per volume (business and sign-in databases,
+event streams, object storage, identity keys, managed grants and the Registry ledger), the `images.lock` it ran and
 `backup.json` with the SHA-256 of every file. Copy the directory off the host.
 `erpctl backup verify DIR` checks the files against `backup.json` without Docker.
 
@@ -136,7 +139,8 @@ operation with the acting user on stderr and keeps the latest 50 in
 `stack/agent-history.json`, which the panel shows.
 
 The agent is off unless started. It runs with the operator's Docker access, so it
-accepts only these three operations on the services above. It takes the target image from
+limits individual service actions to these three operations. A confirmed release update
+uses the separate sequence below. It takes the target image from
 `images.lock` or the recorded previous image, never from the request. It listens on no
 network port, and it admits only the Diagnostics container's user by kernel peer
 credentials. A later `up` or `update` brings every service
@@ -154,11 +158,17 @@ When platform `main` has a newer release (the agent fetches it hourly), the admi
 offers to update the whole installation after a confirmation. The agent runs one fixed
 sequence: check free disk space (4 GiB), `erpctl backup create`, fast-forward the platform
 checkout to the release tag, download the `erpctl` of `erpctl-latest` (checked against its
-SHA-256) into `stack/bin/erpctl` and run its `update`, which waits for health. If anything
-after the backup fails, it resets the checkout and runs `update` again with the current
-erpctl. The backup stays. It only updates to the newest release it found itself, and only
+SHA-256) into `stack/bin/erpctl` and run its `update`, which waits for health. If applying the new release fails, it attempts to restore the checkout and run
+`update` with the previous binary. Check `erpctl status` and service health before resuming work. The backup stays.
+The agent updates only to the newest release it found itself, and only
 from a checkout without local commits. After a verified update the agent exits so that
-systemd starts it again; point `ExecStart` at `stack/bin/erpctl` to run the new erpctl.
+systemd starts it again; use the managed binary shown below to pick up the new version.
+
+Before first starting the example unit, copy the installed binary as the operator:
+
+```sh
+install -Dm755 /usr/local/bin/erpctl .erp4us/stack/bin/erpctl
+```
 
 Example unit `/etc/systemd/system/erp4us-agent.service` (adjust user and paths):
 
@@ -170,7 +180,7 @@ After=docker.service
 [Service]
 User=erp4us
 WorkingDirectory=/opt/erp4us-platform
-ExecStart=/usr/local/bin/erpctl agent
+ExecStart=/opt/erp4us-platform/.erp4us/stack/bin/erpctl agent
 Restart=always
 
 [Install]
@@ -182,43 +192,35 @@ WantedBy=multi-user.target
 Build: `cargo build --locked --release -p erpctl`. Global flags: `--root DIR`
 (default `.erp4us`, private, operator-owned), `--platform-dir DIR` (default `.`) and
 `--output text|json`.
-Errors go to stderr as `{code, message}`; check the exit code first.
+Errors go to stderr as text or, with `--output json`, as `{code, message}`; check the exit code first.
 
 | Command | Purpose |
 |---|---|
 | `version`, `doctor` | CLI version; check config, Compose plugin and `/var/run/docker.sock`. |
-| `init [--host --port --listen] [--dry-run]` | Create `deployment.json` (deployment ID) and the stack secrets in `stack/`. |
+| `init [--host NAME] [--port PORT] [--listen ADDR] [--disposable] [--dry-run]` | Create `deployment.json` (deployment ID) and the stack secrets in `stack/`. |
 | `up [--profile …] [--build-from DIR --ui-from DIR] [--wait-timeout 600]`, `down [--volumes]`, `compose -- ARGS` | Run the self-hosted stack (see above). |
 | `update [--wait-timeout 600]` | Bring the installation to this platform checkout. |
+| `status` | Compare the installed release and services with the checkout. |
 | `maintenance on --reason "…" [--until 2030-01-02T18:00:00+01:00]` | Pause work. The reason and estimated end are public. The estimate never ends maintenance. |
 | `maintenance status` / `maintenance off` | Inspect the hold or reopen access, even if the application is down. |
-| `agent` | Serve single-service restarts, updates and rollbacks for the admin panel. |
+| `agent` | Handle confirmed service actions and whole-stack updates from Administration. |
+| `user add`, `user remove`, `user list`, `role list` | Manage access through Registry. |
+| `demo-data`, `reset` | Seed an empty company; reset only disposable deployments. |
 | `backup create`, `backup verify DIR`, `backup restore DIR` | Back up, check and restore the whole installation. |
 | `config validate`, `config show` | Inspect local metadata. |
 
-Exit codes: `2` usage, `3` I/O, `4` damaged backup, `5` images not published or backup of
+Exit codes: `1` internal error, `2` usage, `3` I/O, `4` damaged backup, `5` images not published or backup of
 another release, `6` invalid input, `7` not initialized, `8` conflict (also: restore target
-not empty), `9` Docker or readiness failure. Docker and Compose
+not empty), `9` runtime or backup failure, `10` access refused, `11` reset refused,
+`12` company already populated. The runtime and orchestration commands
 print their own output, so the cause of a failure is on stderr.
 
-## TLS and public ingress
+## Network access
 
-Caddy (`proxy`) is the only published port, `127.0.0.1:443` by default. Stores and
-owner ports are never published.
-
-For the public demo, Traefik terminates client TLS on the external interface
-address (not wildcard `:443`) with one exact router per hostname, then
-re-encrypts to `https://127.0.0.1:443` with a `serversTransport` per host
-(`serverName` = hostname, `rootCAs` = private edge CA, verification on,
-`passHostHeader: true`, no path rewrite). Add per-client rate limiting (e.g.
-5 req/s, burst 20), finite timeouts and a 16 KiB body limit; do not trust
-forwarded headers or attach retries.
-
-Put Docker data (including containerd snapshots and logs) on a hard-capped
-filesystem, use `local` logging with `max-size=10m`, `max-file=3`, and close
-both routers at 75 % of the cap or on any store/health failure. To stop the
-public demo: disable both Traefik routers, verify they are closed, then
-`erpctl down`. Reopen only after `erpctl up` reports the stack healthy.
+Only the proxy publishes ports: the Workspace on `127.0.0.1:443` by default and
+the identity console separately on `127.0.0.1:8444`. Keep the console private.
+For a separate TLS edge, verify upstream TLS against the installation CA, preserve
+the configured host and origin, and keep the service and storage ports private.
 
 ## Container topology
 
@@ -230,15 +232,15 @@ failover); one NATS with JetStream carries events.
 |---|---|---|---|
 | `mongo` (+ `mongo-init`, `mongo-users`) | Database, replica set and per-owner users | core | `mongo-data` |
 | `nats` (+ `delivery-init`), `article-relay`, `article-receipts` | Broker, streams; Article outbox → NATS → receipts | core | `jetstream-data` |
-| `keycloak` (+ `keycloak-db`, `identity-keys`) | Login; realm keys published to the owners | core | `keycloak-db`, `identity-keys` |
-| `master-data`, `documents` (+ `object-storage`) | Articles, partners, images; documents on Garage | core | `object-data` |
-| `registry` (+ `registry-peer`, `model-gateway`, `model-mock`) | Assistant behind the TLS LiteLLM gateway | core | `registry-ledger` |
-| `ui`, `proxy` | Workspace UI and Caddy, the only published port | core | — |
-| `sales`, `sales-relay` | Quotations, orders; publishes confirmed orders | `sales` | — |
-| `procurement`, `procurement-worker` | Purchase proposals and orders | `purchasing` | — |
-| `inventory`, `inventory-worker`, `inventory-plan-relay` | Stock, reservations, receipts, shipments | `inventory` | — |
-| `manufacturing` | Products, BOMs, production runs | `manufacturing` | — |
-| `diagnostics` | Health/runtime reads | `diagnostics` | — |
+| `keycloak` (+ `keycloak-db`, `identity-keys`, `identity-setup`) | Login; realm keys published to the owners | core | `keycloak-db`, `identity-keys`, `identity-setup` |
+| `master-data`, `documents` (+ `object-storage`) | Articles, partners, images; private document storage | core | `object-data` |
+| `registry` (+ `registry-peer`, `registry-ledger`, `model-gateway`, `model-mock`) | Assistant, roles and managed grants | core | `registry-ledger`, `identity-principals` |
+| `ui`, `proxy` | Workspace and TLS proxy | core | — |
+| `sales`, `sales-relay`, `sales-shipments` | Quotations, orders; publishes confirmed orders | `sales` | — |
+| `procurement`, `procurement-worker`, `procurement-relay`, `procurement-purchase-receipts` | Purchase proposals and orders | `purchasing` | — |
+| `inventory`, `inventory-worker`, `inventory-plan-relay`, `inventory-purchase-worker`, `inventory-purchase-relay` | Stock, reservations, receipts, shipments | `inventory` | — |
+| `manufacturing` | Articles, BOMs, production runs | `manufacturing` | — |
+| `diagnostics` | Health checks and host agent requests | `diagnostics` | — |
 
 Validate without starting:
 `python3 -B tests/integration/self_host.py --erpctl target/debug/erpctl --check-config`.
