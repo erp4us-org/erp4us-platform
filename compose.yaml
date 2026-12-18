@@ -28,7 +28,9 @@ x-scope: &scope
   # subject; article-nats.conf allows every tenant.
   ERP4US_TENANT: &tenant ddcae139-c1e8-47d2-8b48-349cb6f30ce5
 x-warehouse: &warehouse
-  # The default company and its warehouse; other companies use their one active warehouse.
+  # Only the plan relay reads this. The stock workers leave it out: no install creates this
+  # warehouse, so they book each company's stock in its one active warehouse, the one the
+  # Workspace or `erpctl demo-data` created.
   INVENTORY_TENANT_ID: *tenant
   INVENTORY_ORGANIZATION_ID: &organization 3e793fb5-75a7-45f6-8f66-45a58fcec674
   INVENTORY_WAREHOUSE_ID: 49e7372b-0b8d-4363-b610-99ce38348825
@@ -724,7 +726,6 @@ services:
     command: ["consume"]
     restart: unless-stopped
     environment:
-      <<: *warehouse
       INVENTORY_MONGO_URI: *inventory-db
       NATS_URL: nats://nats:4222
       NATS_PASSWORD: ${NATS_INVENTORY_PASSWORD}
@@ -757,7 +758,6 @@ services:
     command: ["consume-purchase-orders"]
     restart: unless-stopped
     environment:
-      <<: *warehouse
       INVENTORY_MONGO_URI: *inventory-db
       NATS_URL: nats://nats:4222
       NATS_PASSWORD: ${NATS_INVENTORY_PASSWORD}
