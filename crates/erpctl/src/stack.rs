@@ -30,6 +30,9 @@ pub use demo::{Applied, DemoReport, SeedProfile, demo_data};
 /// The installation's company scope; the NATS subjects carry the same tenant.
 pub const TENANT: &str = "ddcae139-c1e8-47d2-8b48-349cb6f30ce5";
 pub const ORGANIZATION: &str = "3e793fb5-75a7-45f6-8f66-45a58fcec674";
+/// The demo's second company (the English one), next to the installation's own in the same
+/// tenant. It sorts after `ORGANIZATION`, so the Workspace offers the installation's company first.
+pub const DEMO_SECOND_ORGANIZATION: &str = "b7c41e2a-5d3f-4c8e-9a61-2f0d8e7c5b39";
 const REALM: &str = "erp4us";
 /// The Workspace UI accepts only this client ID.
 const CLIENT: &str = "erp4us-workspace";

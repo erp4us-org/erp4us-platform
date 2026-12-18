@@ -69,7 +69,7 @@ the stack runs: `erpctl user add --email E --first-name F --last-name L --role p
 administrator cannot be removed there either (exit status 10).
 
 Start Sales and Inventory first, for example with `erpctl up --profile all`.
-`erpctl demo-data [--profile machine-builder|small-shop] [--users FILE]` loads the Backend's synthetic seed (articles, partners, stock, open quotations) into an empty company through the owner APIs and applies roles and users from an operator file (see `--help`); `erpctl reset` deletes the data volumes but keeps `.erp4us/`, only on a deployment created with `erpctl init --disposable`, and asks for the host name unless `--yes`.
+`erpctl demo-data [--profile machine-builder|small-shop] [--users FILE]` loads the Backend's synthetic seed (articles, partners, stock, open quotations) into an empty company through the owner APIs and applies roles and users from an operator file (see `--help`); with `machine-builder` and a Backend that offers it, the demo has two companies: the German one in the installation's company, which the Workspace opens after sign-in, and the English one in a second company of the same tenant, selectable in the company switcher; the file's roles and users apply to both. The assistant works only in the installation's company; `erpctl reset` deletes the data volumes but keeps `.erp4us/`, only on a deployment created with `erpctl init --disposable`, and asks for the host name unless `--yes`.
 
 On a disposable deployment the users file may mark one user as the public demo account. Its password may be shorter than 12 characters, and the Keycloak login page shows "Demo access: EMAIL / PASSWORD" with a "Sign in as demo" button that fills in and submits the normal login form:
 

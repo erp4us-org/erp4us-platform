@@ -1,6 +1,10 @@
 //! `erpctl demo-data`: load the Backend's synthetic seed into the installation's empty
 //! company through the owner APIs, and apply roles and users from an operator file.
 //!
+//! The machine-builder demo has two companies when the seed and Registry offer them: the German
+//! one in the installation's own company and the English one in a second company of the same
+//! tenant (`DEMO_SECOND_ORGANIZATION`). The file's users get the same roles in both.
+//!
 //! The seed ships in the Master Data image; it runs in a one-off Python container on the
 //! stack's network as a temporary administrator that exists only for this run (a Registry
 //! user with a random password and a Keycloak client that the runner deletes again). What a
@@ -20,7 +24,8 @@ use serde_json::{Value, json};
 use crate::config::DeploymentConfig;
 
 use super::{
-    AccessCommand, ORGANIZATION, Stack, StackError, TENANT, access, generate::random_hex, run,
+    AccessCommand, DEMO_SECOND_ORGANIZATION, ORGANIZATION, Stack, StackError, TENANT, access,
+    generate::random_hex, run,
 };
 
 const SEED_IN_IMAGE: &str = "master-data:/opt/erp4us/seed/.";
@@ -301,9 +306,10 @@ pub fn demo_data(
     }
 
     let (state, seed) = seed(&stack, profile, &runner)?;
+    let second = loaded_second(&seed);
     let (roles, users) = match users {
         Some((file, passwords)) => {
-            let applied = apply_users(&stack, &file, &passwords)?;
+            let applied = apply_users(&stack, &file, &passwords, second)?;
             // Only disposable deployments may have had a public demo account to undo.
             if disposable {
                 public_demo(&stack, file.public_demo(&passwords))?;
@@ -349,7 +355,29 @@ fn seed(stack: &Stack, profile: SeedProfile, runner: &Path) -> Result<(String, V
             password: Some(password.clone()),
         },
     )?;
-    let outcome = run_seed(stack, profile, runner, copy.path(), &email, &password);
+    // A second company only with a Registry that can give the administrator roles there.
+    let mut organizations = vec![ORGANIZATION];
+    if profile == SeedProfile::MachineBuilder
+        && access::run_in(
+            stack,
+            &AccessCommand::AssignUser {
+                email: email.clone(),
+                roles: vec!["administrator".into()],
+            },
+            DEMO_SECOND_ORGANIZATION,
+        )
+        .is_ok()
+    {
+        organizations.push(DEMO_SECOND_ORGANIZATION);
+    }
+    let outcome = run_seed(
+        stack,
+        profile,
+        runner,
+        copy.path(),
+        (&email, &password),
+        &organizations,
+    );
     let removed = access::run(
         stack,
         &AccessCommand::RemoveUser {
@@ -365,13 +393,22 @@ fn seed(stack: &Stack, profile: SeedProfile, runner: &Path) -> Result<(String, V
     Ok(outcome)
 }
 
+/// Whether the seed loaded the demo's second company (it lists its companies).
+fn loaded_second(summary: &Value) -> bool {
+    summary["companies"].as_array().is_some_and(|companies| {
+        companies
+            .iter()
+            .any(|company| company["organization"].as_str() == Some(DEMO_SECOND_ORGANIZATION))
+    })
+}
+
 fn run_seed(
     stack: &Stack,
     profile: SeedProfile,
     runner: &Path,
     copy: &Path,
-    email: &str,
-    password: &str,
+    (email, password): (&str, &str),
+    organizations: &[&str],
 ) -> Result<(String, Value), StackError> {
     let selection = stack.selection()?;
     let mut command = stack.compose(&selection);
@@ -396,6 +433,7 @@ fn run_seed(
         "profile": profile.name(),
         "tenant": TENANT,
         "organization": ORGANIZATION,
+        "organizations": organizations,
     });
     if let Some(mut stdin) = child.stdin.take() {
         // A runner that exits before reading reports through its exit status.
@@ -416,11 +454,13 @@ fn run_seed(
     Ok((state, summary))
 }
 
-/// Apply the roles, then add the users that do not exist yet.
+/// Apply the roles, then add the users that do not exist yet; with the demo's second company,
+/// the roles there too and the same roles for each user.
 fn apply_users(
     stack: &Stack,
     file: &UsersFile,
     passwords: &[String],
+    second: bool,
 ) -> Result<(Vec<Applied>, Vec<Applied>), StackError> {
     let mut roles = Vec::new();
     if !file.roles.is_empty() {
@@ -431,9 +471,19 @@ fn apply_users(
                 stack,
                 &AccessCommand::ApplyRole {
                     name: role.name.clone(),
-                    permissions,
+                    permissions: permissions.clone(),
                 },
             )?;
+            if second {
+                access::run_in(
+                    stack,
+                    &AccessCommand::ApplyRole {
+                        name: role.name.clone(),
+                        permissions,
+                    },
+                    DEMO_SECOND_ORGANIZATION,
+                )?;
+            }
             roles.push(Applied {
                 name: role.name.clone(),
                 outcome: answer["outcome"].as_str().unwrap_or("changed").to_owned(),
@@ -477,6 +527,19 @@ fn apply_users(
                 name: user.email.clone(),
                 outcome: outcome.to_owned(),
             });
+        }
+        if second {
+            let known = access::run_in(stack, &AccessCommand::ListRoles, DEMO_SECOND_ORGANIZATION)?;
+            for user in &file.users {
+                access::run_in(
+                    stack,
+                    &AccessCommand::AssignUser {
+                        email: user.email.clone(),
+                        roles: role_ids(&user.roles, &known)?,
+                    },
+                    DEMO_SECOND_ORGANIZATION,
+                )?;
+            }
         }
     }
     Ok((roles, users))
@@ -669,6 +732,20 @@ mod tests {
             true,
             "demo@example.com needs one line of at least 12 characters",
         );
+    }
+
+    #[test]
+    fn the_second_company_counts_only_when_the_seed_loaded_it() {
+        assert!(!loaded_second(&json!({"state": "loaded", "articles": 603})));
+        assert!(!loaded_second(
+            &json!({"companies": [{"profile": "machine-builder", "organization": ORGANIZATION}]})
+        ));
+        assert!(loaded_second(&json!({"companies": [
+            {"profile": "machine-builder-de", "organization": ORGANIZATION},
+            {"profile": "machine-builder", "organization": DEMO_SECOND_ORGANIZATION},
+        ]})));
+        // The Workspace offers the companies in this order: the installation's own first.
+        assert!(ORGANIZATION < DEMO_SECOND_ORGANIZATION);
     }
 
     #[test]

@@ -24,6 +24,11 @@ pub enum AccessCommand {
     RemoveUser {
         email: String,
     },
+    /// Give an existing user exactly these roles in the company.
+    AssignUser {
+        email: String,
+        roles: Vec<String>,
+    },
     ListRoles,
     /// Create the role with this name, or give the existing one exactly these permissions.
     ApplyRole {
@@ -34,8 +39,8 @@ pub enum AccessCommand {
 }
 
 impl AccessCommand {
-    /// The words after `registry` for the installation's company.
-    pub(crate) fn arguments(&self) -> Vec<String> {
+    /// The words after `registry` for a company of the installation's tenant.
+    pub(crate) fn arguments_in(&self, organization: &str) -> Vec<String> {
         let mut words: Vec<String> = match self {
             Self::ListUsers => vec!["users".into(), "list".into()],
             Self::ListRoles => vec!["roles".into(), "list".into()],
@@ -85,6 +90,18 @@ impl AccessCommand {
                     email.clone(),
                 ]
             }
+            Self::AssignUser { email, roles } => {
+                let mut words = vec![
+                    "users".into(),
+                    "assign".into(),
+                    "--email".into(),
+                    email.clone(),
+                ];
+                for role in roles {
+                    words.extend(["--role".into(), role.clone()]);
+                }
+                words
+            }
         };
         let mut all = vec!["access".to_owned()];
         all.append(&mut words);
@@ -92,7 +109,7 @@ impl AccessCommand {
             "--tenant".into(),
             TENANT.into(),
             "--organization".into(),
-            ORGANIZATION.into(),
+            organization.into(),
         ]);
         all
     }
@@ -111,11 +128,20 @@ pub(crate) fn refusal(stderr: &[u8]) -> Option<StackError> {
 
 /// Run `command` in the Registry container of the running stack and return its answer.
 pub(crate) fn run(stack: &Stack, command: &AccessCommand) -> Result<Value, StackError> {
+    run_in(stack, command, ORGANIZATION)
+}
+
+/// Run `command` for a company of the installation's tenant.
+pub(crate) fn run_in(
+    stack: &Stack,
+    command: &AccessCommand,
+    organization: &str,
+) -> Result<Value, StackError> {
     let selection = stack.selection()?;
     let mut compose = stack.compose(&selection);
     compose
         .args(["exec", "-T", "registry", "registry"])
-        .args(command.arguments())
+        .args(command.arguments_in(organization))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let password = match command {
@@ -160,7 +186,7 @@ mod tests {
             password: None,
         };
         assert_eq!(
-            add.arguments(),
+            add.arguments_in(ORGANIZATION),
             [
                 "access",
                 "users",
@@ -182,7 +208,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            AccessCommand::ListRoles.arguments()[..3],
+            AccessCommand::ListRoles.arguments_in(ORGANIZATION)[..3],
             ["access", "roles", "list"]
         );
         let known = AccessCommand::AddUser {
@@ -192,15 +218,34 @@ mod tests {
             roles: vec![],
             password: Some("never-an-argument".into()),
         };
-        let words = known.arguments();
+        let words = known.arguments_in(ORGANIZATION);
         assert!(words.contains(&"--password-stdin".to_owned()));
         assert!(!words.iter().any(|word| word.contains("never-an-argument")));
+        let assign = AccessCommand::AssignUser {
+            email: "max.muster@example.com".into(),
+            roles: vec!["sales".into()],
+        };
+        assert_eq!(
+            assign.arguments_in("b7c41e2a-5d3f-4c8e-9a61-2f0d8e7c5b39")[1..],
+            [
+                "users",
+                "assign",
+                "--email",
+                "max.muster@example.com",
+                "--role",
+                "sales",
+                "--tenant",
+                TENANT,
+                "--organization",
+                "b7c41e2a-5d3f-4c8e-9a61-2f0d8e7c5b39",
+            ]
+        );
         let apply = AccessCommand::ApplyRole {
             name: "Reader".into(),
             permissions: vec!["sales.order.read".into()],
         };
         assert_eq!(
-            apply.arguments()[..7],
+            apply.arguments_in(ORGANIZATION)[..7],
             [
                 "access",
                 "roles",

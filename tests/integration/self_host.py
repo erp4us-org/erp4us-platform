@@ -558,6 +558,12 @@ def demo(erpctl, root):
     call = Api(site, token)
     if not eventually(lambda: call("GET", "/v1/articles?limit=1")[0] == 200, 30):
         raise RuntimeError("The demo user cannot read articles")
+    if len(seed.get("companies", [])) > 1:
+        # The German company first, the English one second; the file's user has both.
+        eventually(lambda: len(call.ok(200, "GET", "/v1/session")["grants"]) == 2, 30)
+        grants = call.ok(200, "GET", "/v1/session")["grants"]
+        if len(grants) != 2 or grants[0]["organization_id"] != ORGANIZATION:
+            raise RuntimeError(f"Expected two demo companies, the installation's first: {grants!r:.400}")
     status, _, oidc = site.request("GET", "/demo-oidc.json")
     if status != 200 or json.loads(oidc).get("workspaceAttention") is not True:
         raise RuntimeError("The purchasing profile is missing Today")
