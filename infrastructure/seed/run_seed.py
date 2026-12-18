@@ -3,7 +3,8 @@
 erpctl copies the seed out of the Master Data image to /opt/erp4us/seed and creates a
 temporary administrator in Registry; this runner adds a temporary Keycloak client that may
 sign that user in, takes one access token, runs the seed against Master Data, Inventory and
-Sales (and Procurement and Documents when they run and the seed can fill them), and deletes the
+Sales (and Procurement, Documents and Manufacturing when they run and the seed can fill
+them), and deletes the
 client again. Standard input: one JSON line with username, password,
 profile, tenant and organization, and optionally `organizations`: the installation's companies the
 temporary administrator may fill. When the profile is machine-builder, the seed names its demo
@@ -33,7 +34,8 @@ INVENTORY = "http://inventory:8093"
 SALES = "http://sales:8092"
 # Optional owners: passed only when they run and the seed names them in HISTORY_SERVICES.
 OPTIONAL = {"procurement": ("http://procurement:8094", "/v1/procurement/order-purchase-orders?limit=1"),
-            "documents": ("http://documents:8100", "/v1/documents?limit=1")}
+            "documents": ("http://documents:8100", "/v1/documents?limit=1"),
+            "manufacturing": ("http://manufacturing:8090", "/v1/manufacturing/boms?limit=1")}
 
 
 def call(method, url, token=None, body=None, form=None, headers=None):
