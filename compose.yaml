@@ -281,7 +281,8 @@ services:
     <<: *hardened
     image: ${ERP4US_IMAGE_DOCUMENTS:?Run erpctl up}
     restart: unless-stopped
-    networks: [default, objects]
+    # model: the gateway's fast route for the mail analysis.
+    networks: [default, objects, model]
     environment:
       <<: *identity-env
       ERP4US_BIND: 0.0.0.0:8100
@@ -303,6 +304,10 @@ services:
       # stay with the mail.
       ERP4US_DOCUMENTS_PROCUREMENT_INTAKE: procurement:8094
       ERP4US_DOCUMENTS_PROCUREMENT_INTAKE_KEY_FILE: /run/erp4us/procurement-intake.key
+      # Mail analysis by the model (/etc/erp4us/mail-analysis.json): erpctl sets it once
+      # ERP4US_MODEL_GATEWAY_CONFIG names a provider; `off` in compose.env switches it off.
+      # Unset: received mail is sorted by rules only.
+      DOCUMENTS_MAIL_ANALYSIS_CONFIG:
     volumes:
       - *policy
       - *principals
@@ -312,6 +317,9 @@ services:
       - ${ERP4US_DOCUMENTS_MAIL_FILE:-${ERP4US_STATE}/secrets/mail.json}:/run/erp4us/mail.json:ro
       - ${ERP4US_STATE}/secrets/documents-mail.key:/run/erp4us/mail.key:ro
       - &intake-key ${ERP4US_STATE}/secrets/procurement-intake.key:/run/erp4us/procurement-intake.key:ro
+      - ${ERP4US_STATE}/mail-analysis.json:/etc/erp4us/mail-analysis.json:ro
+      - ${ERP4US_STATE}/tls/ca.der:/etc/erp4us/model-gateway-ca.der:ro
+      - ${ERP4US_STATE}/secrets/model-gateway.key:/run/erp4us/model-gateway.key:ro
     healthcheck: *owner-health
     depends_on:
       <<: *owner-ready

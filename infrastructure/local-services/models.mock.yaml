@@ -19,6 +19,15 @@ model_list:
       timeout: 10
       rpm: 10
     model_info: *chat
+  # The cheap, fast route: Documents' mail analysis.
+  - model_name: erp-fast
+    litellm_params:
+      model: openai/fixture-assistant
+      api_base: *base
+      api_key: *key
+      timeout: 10
+      rpm: 30
+    model_info: *chat
 
 router_settings:
   num_retries: 0
