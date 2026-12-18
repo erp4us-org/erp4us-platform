@@ -113,6 +113,20 @@ fn init_writes_a_private_complete_stack_once() {
         assert!(permissions.iter().any(|p| p == needed), "{needed}");
     }
     assert_eq!(fs::read(dir.join("secrets/mail.json")).unwrap(), b"");
+    let analysis: Value =
+        serde_json::from_slice(&fs::read(dir.join("mail-analysis.json")).unwrap()).unwrap();
+    assert_eq!(analysis["model"], "erp-fast");
+    assert_eq!(analysis["endpoint"]["connect_host"], "model-gateway");
+    assert_eq!(mode(&dir.join("mail-analysis.json")), 0o644);
+    // An installation from before the mail analysis gets it; an edited one stays.
+    fs::remove_file(dir.join("mail-analysis.json")).unwrap();
+    generate::keys(&dir).unwrap();
+    let again: Value =
+        serde_json::from_slice(&fs::read(dir.join("mail-analysis.json")).unwrap()).unwrap();
+    assert_eq!(again, analysis);
+    fs::write(dir.join("mail-analysis.json"), b"{}").unwrap();
+    generate::keys(&dir).unwrap();
+    assert_eq!(fs::read(dir.join("mail-analysis.json")).unwrap(), b"{}");
     for name in ["documents-mail.key", "procurement-intake.key"] {
         let key = dir.join("secrets").join(name);
         assert_eq!(fs::read(&key).unwrap().len(), 32);
@@ -419,4 +433,24 @@ fn reset_needs_a_disposable_deployment_and_the_typed_host() {
             Err(StackError::NotConfirmed)
         ));
     }
+}
+
+#[test]
+fn mail_analysis_follows_the_model_provider() {
+    assert_eq!(mail_analysis("ERP4US_LISTEN=127.0.0.1\n"), None);
+    assert_eq!(mail_analysis("ERP4US_MODEL_GATEWAY_CONFIG=\n"), None);
+    let provider = "ERP4US_MODEL_GATEWAY_CONFIG=/srv/models.yaml\n";
+    assert_eq!(
+        mail_analysis(provider),
+        Some("/etc/erp4us/mail-analysis.json")
+    );
+    // compose.env decides when it says so: off, or on with the test model.
+    assert_eq!(
+        mail_analysis(&format!("{provider}DOCUMENTS_MAIL_ANALYSIS_CONFIG=off\n")),
+        None
+    );
+    assert_eq!(
+        mail_analysis("ERP4US_MODEL_GATEWAY_CONFIG_X=/a\n# ERP4US_MODEL_GATEWAY_CONFIG=/b\n"),
+        None
+    );
 }

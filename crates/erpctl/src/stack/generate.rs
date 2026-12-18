@@ -64,6 +64,9 @@ const MOUNTED: u32 = 0o644;
 const PRIVATE: u32 = 0o600;
 /// The company mailboxes Documents reads (`ERP4US_DOCUMENTS_MAIL_FILE`); holds passwords.
 const MAIL_FILE: &str = "mail.json";
+/// Documents' mail analysis: the gateway's fast route and a monthly token limit. Used once a
+/// model provider is configured (see compose.yaml); the operator may edit it.
+const MAIL_ANALYSIS_FILE: &str = "mail-analysis.json";
 /// The key that seals mailbox passwords set in Administration
 /// (`ERP4US_DOCUMENTS_MAIL_KEY_FILE`); 32 random bytes, never replaced once written.
 const MAIL_KEY: &str = "documents-mail.key";
@@ -72,9 +75,13 @@ const MAIL_KEY: &str = "documents-mail.key";
 /// `ERP4US_PROCUREMENT_MAIL_INTAKE_KEY_FILE`); 32 random bytes.
 const INTAKE_KEY: &str = "procurement-intake.key";
 
-/// Create the mail key and the intake key of an installation that lacks them; an existing key
-/// stays, since the stored mailbox passwords cannot be read without the mail key.
+/// Create the mail key, the intake key and the mail analysis settings of an installation that
+/// lacks them; an existing key stays, since the stored mailbox passwords cannot be read without
+/// the mail key, and existing settings stay as the operator left them.
 pub(super) fn keys(dir: &Path) -> Result<(), StackError> {
+    if fs::symlink_metadata(dir.join(MAIL_ANALYSIS_FILE)).is_err() {
+        write_json(dir, MAIL_ANALYSIS_FILE, &mail_analysis(), MOUNTED)?;
+    }
     let secrets = dir.join("secrets");
     for name in [MAIL_KEY, INTAKE_KEY] {
         if fs::symlink_metadata(secrets.join(name)).is_ok() {
@@ -523,6 +530,26 @@ fn workspace_models() -> Value {
                 "ledger_file": "/var/lib/erp4us/model-ledger.json",
             },
         },
+    })
+}
+
+/// Documents reaches the gateway by its service name on the model network; TLS checks the
+/// gateway's certificate against the install's CA.
+fn mail_analysis() -> Value {
+    json!({
+        "endpoint": {
+            "origin": format!("https://{GATEWAY_HOST}:4000"),
+            "connect_host": "model-gateway",
+            "ca_file": "/etc/erp4us/model-gateway-ca.der",
+        },
+        "model": "erp-fast",
+        "secret_file": "/run/erp4us/model-gateway.key",
+        "json_mode": true,
+        "max_input_tokens": 4096,
+        "max_output_tokens": 512,
+        "monthly_token_limit": 5_000_000,
+        "calls_per_minute": 10,
+        "timeout_seconds": 20,
     })
 }
 

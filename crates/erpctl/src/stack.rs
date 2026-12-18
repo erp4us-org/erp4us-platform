@@ -504,6 +504,20 @@ pub(crate) struct Stack {
     pub(crate) platform: PathBuf,
 }
 
+/// Documents' mail analysis is on once compose.env names a model provider
+/// (`ERP4US_MODEL_GATEWAY_CONFIG`), unless compose.env sets `DOCUMENTS_MAIL_ANALYSIS_CONFIG`
+/// itself: `off` switches it off, a path turns it on also with the test model.
+fn mail_analysis(env: &str) -> Option<&'static str> {
+    let value = |name: &str| {
+        env.lines()
+            .find_map(|line| line.trim().strip_prefix(name)?.strip_prefix('='))
+            .map(str::trim)
+    };
+    (value("ERP4US_MODEL_GATEWAY_CONFIG").is_some_and(|path| !path.is_empty())
+        && value("DOCUMENTS_MAIL_ANALYSIS_CONFIG").is_none())
+    .then_some("/etc/erp4us/mail-analysis.json")
+}
+
 impl Stack {
     pub(crate) fn open(root: &Path, platform: &Path) -> Result<Self, StackError> {
         let config = DeploymentConfig::load(root).map_err(|_| StackError::NotInitialized)?;
@@ -664,6 +678,10 @@ impl Stack {
             )
             .envs(&selection.images)
             .envs(&selection.sources);
+        let env = fs::read_to_string(self.dir.join("compose.env")).unwrap_or_default();
+        if let Some(path) = mail_analysis(&env) {
+            command.env("DOCUMENTS_MAIL_ANALYSIS_CONFIG", path);
+        }
         for profile in &selection.profiles {
             command.args(["--profile", profile]);
         }

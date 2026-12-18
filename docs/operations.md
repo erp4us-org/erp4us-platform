@@ -29,7 +29,7 @@ the erp4us-platform directory. `init` writes everything into `.erp4us/` (git-ign
 | `secrets/` | Garage, model gateway and TLS keys, the mail and e-invoice hand-off keys, the Keycloak realm with `admin` |
 | `tls/ca.pem` | Local CA of the site and gateway certificates; its key is not kept |
 | `identity-policy.json` | Issuer, the first administrator `admin` (company `ddcae139…`) and `principals_file`, where Registry keeps everyone's roles |
-| `workspace-models.json`, `approval.json`, `demo-oidc.json` | Assistant, observer and Workspace sign-in settings |
+| `workspace-models.json`, `mail-analysis.json`, `approval.json`, `demo-oidc.json` | Assistant, mail analysis, observer and Workspace sign-in settings |
 
 Files mounted into containers are `0644` inside the private directory because the
 containers run as other users. `.erp4us/` is the only copy of the secrets, so back it
@@ -86,6 +86,15 @@ The assistant uses a deterministic test model until a provider is configured: co
 `ERP4US_MODEL_GATEWAY_CONFIG` (the copy), `ERP4US_MODEL_PROVIDER_KEY_FILE` (a file with
 the provider key) and `ERP4US_MODEL_EGRESS_INTERNAL=false` in `compose.env`, set the
 prices in `workspace-models.json` and run `erpctl up` again with your usual profiles.
+
+With a provider configured, Documents also sorts each received mail with the gateway's
+cheap, fast route `erp-fast` (type, priority, a one-line summary, the articles a customer
+asks for); give that route a small model in your copy. `erpctl` switches this on by itself
+once `ERP4US_MODEL_GATEWAY_CONFIG` is set. `DOCUMENTS_MAIL_ANALYSIS_CONFIG=off` in
+`compose.env` switches it off (rules only); `DOCUMENTS_MAIL_ANALYSIS_CONFIG=/etc/erp4us/mail-analysis.json`
+switches it on also with the test model. Route, monthly token limit and calls per minute
+are in `mail-analysis.json` in the stack directory; edits stay. Without the model, or when
+its budget is used up, mail is sorted by rules.
 
 Each model profile in `workspace-models.json` declares the input it accepts as
 `openai.max_input_tokens`; the assistant sizes every prompt from it (about 2.5 bytes per

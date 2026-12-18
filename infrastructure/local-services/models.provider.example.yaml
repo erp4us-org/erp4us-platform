@@ -25,6 +25,19 @@ model_list:
       mode: chat
       max_input_tokens: 8192
       max_output_tokens: 2048
+  # The cheap, fast route: Documents' mail analysis (type, priority, summary, request lines).
+  # A small, inexpensive model is enough; one call per received mail.
+  - model_name: erp-fast
+    litellm_params:
+      model: openai/REPLACE-fast-model-id
+      api_base: https://inference.example.invalid/v1
+      api_key: os.environ/MODEL_PROVIDER_API_KEY
+      timeout: 15
+      rpm: 30
+    model_info:
+      mode: chat
+      max_input_tokens: 8192
+      max_output_tokens: 512
 
 router_settings:
   num_retries: 0
