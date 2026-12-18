@@ -29,9 +29,10 @@ def reply(messages):
     if not results:
         words = [w for w in re.findall(r"[\w-]{3,}", question) if w.lower() not in FILLER]
         return {"action": "call_tool", "tool": "article_search",
-                "arguments": {"query": words[-1] if words else question.strip()}}
+                "arguments": {"text": words[-1] if words else question.strip()}}
     step = results[0]
-    matches = (step.get("data") or {}).get("matches") or []
+    data = step.get("data") or {}
+    matches = data.get("rows") or data.get("matches") or []
     if not matches:
         answer = "The synthetic model found no matching Article."
     else:

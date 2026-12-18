@@ -24,6 +24,8 @@ import seed_master_data  # noqa: E402
 KEYCLOAK = os.environ["KEYCLOAK_URL"].rstrip("/")
 REALM = "erp4us"
 MASTER_DATA = "http://master-data:8080"
+INVENTORY = "http://inventory:8093"
+SALES = "http://sales:8092"
 
 
 def call(method, url, token=None, body=None, form=None, headers=None):
@@ -75,17 +77,21 @@ def main():
         token = ok(call("POST", f"{KEYCLOAK}/realms/{REALM}/protocol/openid-connect/token", form={
             "grant_type": "password", "client_id": client_id, "username": config["username"],
             "password": config["password"]}), "the temporary sign-in")["access_token"]
-        # Registry's role assignment reaches every owner within seconds.
+        # Registry's role assignment reaches every owner within seconds, but each owner
+        # reloads it on its own: wait until all three that the seed writes accept the token.
         scope = {"X-Erp4us-Tenant": config["tenant"], "X-Erp4us-Organization": config["organization"]}
+        readers = [(f"{MASTER_DATA}/v1/company-profile", (200, 404)),
+                   (f"{INVENTORY}/v1/inventory/warehouses?limit=1", (200,)),
+                   (f"{SALES}/v1/sales/quotations", (200,))]
         deadline = time.monotonic() + 60
-        while call("GET", f"{MASTER_DATA}/v1/company-profile", token, headers=scope)[0] not in (200, 404):
+        while any(call("GET", url, token, headers=scope)[0] not in accepted for url, accepted in readers):
             if time.monotonic() > deadline:
                 sys.exit("demo-data: the temporary administrator got no permissions")
             time.sleep(1)
         os.environ["ERP4US_SEED_TOKEN"] = token
         seed_master_data.main([
-            "--base-url", MASTER_DATA, "--inventory-url", "http://inventory:8093",
-            "--sales-url", "http://sales:8092", "--tenant", config["tenant"],
+            "--base-url", MASTER_DATA, "--inventory-url", INVENTORY,
+            "--sales-url", SALES, "--tenant", config["tenant"],
             "--organization", config["organization"], "--profile", config["profile"],
             "--into-empty-company", "--json"])
     finally:
