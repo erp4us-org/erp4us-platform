@@ -13,7 +13,7 @@ model_list:
     model_info:
       mode: chat
       max_input_tokens: 8192
-      max_output_tokens: 512
+      max_output_tokens: 2048
   - model_name: erp-reasoning
     litellm_params:
       model: openai/REPLACE-reasoning-model-id
@@ -24,7 +24,7 @@ model_list:
     model_info:
       mode: chat
       max_input_tokens: 8192
-      max_output_tokens: 512
+      max_output_tokens: 2048
 
 router_settings:
   num_retries: 0
