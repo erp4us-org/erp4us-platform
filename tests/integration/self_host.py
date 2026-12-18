@@ -562,12 +562,20 @@ def demo(erpctl, root):
     if status != 200 or json.loads(oidc).get("workspaceAttention") is not True:
         raise RuntimeError("The purchasing profile is missing Today")
     today = call.ok(200, "GET", "/v1/workspace/attention-today")
-    if today["items"] != [{"key": f"{view}_purchase_orders", "count": 0, "filter": {view: True}}
-                          for view in ("overdue", "unconfirmed")]:
-        raise RuntimeError("The new demo company should have no purchase orders needing attention")
     quotations = call.ok(200, "GET", "/v1/sales/quotations")["items"]
-    if sorted(quotation["status"] for quotation in quotations) != ["issued", "issued"]:
-        raise RuntimeError(f"Expected two open quotations: {quotations!r:.400}")
+    counts = {item["key"]: item["count"] for item in today["items"]}
+    if "history" in seed:
+        # A seed with months of business: purchases are overdue and unconfirmed, quotations in every state.
+        if not (counts.get("overdue_purchase_orders") and counts.get("unconfirmed_purchase_orders")):
+            raise RuntimeError(f"The demo history should show purchase orders needing attention: {today!r:.400}")
+        if not {"issued", "declined"} <= {quotation["status"] for quotation in quotations}:
+            raise RuntimeError(f"Expected quotations in every state: {quotations!r:.400}")
+    else:
+        if today["items"] != [{"key": f"{view}_purchase_orders", "count": 0, "filter": {view: True}}
+                              for view in ("overdue", "unconfirmed")]:
+            raise RuntimeError("The new demo company should have no purchase orders needing attention")
+        if sorted(quotation["status"] for quotation in quotations) != ["issued", "issued"]:
+            raise RuntimeError(f"Expected two open quotations: {quotations!r:.400}")
     status, _ = call("POST", "/v1/admin/users", {"first_name": "No", "last_name": "Body",
                                                  "email": "no.body@example.com", "roles": []})
     if status != 403:
@@ -577,7 +585,7 @@ def demo(erpctl, root):
     if again["state"] != "already_loaded" or again["users"][0]["outcome"] != "exists":
         raise RuntimeError(f"A second demo-data run must change nothing: {json.dumps(again)[:400]}")
     print(f"(g) demo-data refused a used company, reset emptied it, the seed loaded {seed['articles']} articles, "
-          f"stock and {seed['quotations_issued']} open quotations; the file's user, the public demo "
+          f"stock and {seed['quotations_issued']} open quotations in {seed.get('seconds')} s; the file's user, the public demo "
           "account with a short password, signs in, works and only reads in Administration; a second run "
           "changed nothing", flush=True)
 
