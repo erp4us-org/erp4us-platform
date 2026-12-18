@@ -588,6 +588,9 @@ def demo(erpctl, root):
           f"stock and {seed['quotations_issued']} open quotations in {seed.get('seconds')} s; the file's user, the public demo "
           "account with a short password, signs in, works and only reads in Administration; a second run "
           "changed nothing", flush=True)
+    if "history" in seed:
+        loaded_history = {key: value for key, value in seed["history"].items() if key != "orders"}
+        print(f"    demo history: {json.dumps(loaded_history, sort_keys=True)[:800]}", flush=True)
 
 
 def check_config(erpctl, root):
