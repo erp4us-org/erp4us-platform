@@ -56,6 +56,7 @@ PLATFORM = Path(__file__).resolve().parents[2]
 HOST = "erp4us.localhost"
 TENANT = "ddcae139-c1e8-47d2-8b48-349cb6f30ce5"
 ORGANIZATION = "3e793fb5-75a7-45f6-8f66-45a58fcec674"
+DEMO_SECOND_ORGANIZATION = "b7c41e2a-5d3f-4c8e-9a61-2f0d8e7c5b39"
 CLIENT = "erp4us-workspace"
 # Counts objects per bucket with the Garage admin API from inside the private network.
 COUNT = """
@@ -189,12 +190,13 @@ def sign_out(site):
 
 
 class Api:
-    def __init__(self, site, token):
+    def __init__(self, site, token, organization=None):
         self.site, self.token = site, token
+        self.organization = organization or ORGANIZATION
 
     def __call__(self, method, path, body=None, *, content_type=None, token=True):
         headers = {"Accept": "application/json", "X-Erp4us-Tenant": TENANT,
-                   "X-Erp4us-Organization": ORGANIZATION}
+                   "X-Erp4us-Organization": self.organization}
         if token:
             headers["Authorization"] = "Bearer " + self.token
         if isinstance(body, (dict, list)):
@@ -558,12 +560,22 @@ def demo(erpctl, root):
     call = Api(site, token)
     if not eventually(lambda: call("GET", "/v1/articles?limit=1")[0] == 200, 30):
         raise RuntimeError("The demo user cannot read articles")
-    if len(seed.get("companies", [])) > 1:
-        # The German company first, the English one second; the file's user has both.
-        eventually(lambda: len(call.ok(200, "GET", "/v1/session")["grants"]) == 2, 30)
-        grants = call.ok(200, "GET", "/v1/session")["grants"]
-        if len(grants) != 2 or grants[0]["organization_id"] != ORGANIZATION:
-            raise RuntimeError(f"Expected two demo companies, the installation's first: {grants!r:.400}")
+    # The pinned Backend's seed names a German and an English machine-builder company.
+    companies = seed.get("companies", [])
+    if ([(company["profile"], company["organization"], company["state"]) for company in companies]
+            != [("machine-builder-de", ORGANIZATION, "loaded"),
+                ("machine-builder", DEMO_SECOND_ORGANIZATION, "loaded")]):
+        raise RuntimeError(f"Expected the German and the English demo company: {companies!r:.400}")
+    # The German company first, the English one second; the file's user has both.
+    eventually(lambda: len(call.ok(200, "GET", "/v1/session")["grants"]) == 2, 30)
+    grants = call.ok(200, "GET", "/v1/session")["grants"]
+    if len(grants) != 2 or grants[0]["organization_id"] != ORGANIZATION:
+        raise RuntimeError(f"Expected two demo companies, the installation's first: {grants!r:.400}")
+    names = [Api(site, token, organization).ok(200, "GET", "/v1/company-profile")["legal_name"]
+             for organization in (ORGANIZATION, DEMO_SECOND_ORGANIZATION)]
+    if names != ["Musterwerk Maschinenbau GmbH", "Example Machine Works GmbH"]:
+        raise RuntimeError(f"Unexpected demo company names: {names!r}")
+    print(f"    demo companies: {names[0]} (default), {names[1]}", flush=True)
     status, _, oidc = site.request("GET", "/demo-oidc.json")
     if status != 200 or json.loads(oidc).get("workspaceAttention") is not True:
         raise RuntimeError("The purchasing profile is missing Today")
