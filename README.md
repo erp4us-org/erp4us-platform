@@ -1,6 +1,6 @@
 # erp4us Platform
 
-Self-host [erp4us](https://github.com/erp4us-org/erp4us) with `erpctl`,
+Self-host the open-source ERP [erp4us](https://github.com/erp4us-org/erp4us) with `erpctl`,
 [`compose.yaml`](compose.yaml) and the images pinned in [`images.lock`](images.lock).
 Early development: use synthetic data only.
 
@@ -22,7 +22,7 @@ Trust `.erp4us/stack/tls/ca.pem` locally. Open <https://erp4us.localhost> as `ad
 with the temporary password from `.erp4us/stack/admin-password`. `erpctl down`
 stops the stack and keeps the data.
 
-See the [installation guide](https://erp4us-org.github.io/docs/install/) and
+See the [installation guide](https://erp4us.org/docs/install/) and
 [operations](docs/operations.md) for profiles, demo data, access, updates and recovery.
 
 ## Develop
