@@ -109,7 +109,7 @@ test('real Keycloak desktop theme leaves rejected and successful OIDC flows inta
     receiver.listen(callbackPort, '127.0.0.1', resolve);
   });
   try {
-    const assets = ['erp4us-symbol.svg', 'business-network.svg'].map((name) =>
+    const assets = ['erp4us-symbol.svg', 'process-flow.svg'].map((name) =>
       page.waitForResponse((response) =>
         response.url().startsWith(`${origin}/resources/`) &&
         new URL(response.url()).pathname.endsWith(`/${name}`),
@@ -122,11 +122,15 @@ test('real Keycloak desktop theme leaves rejected and successful OIDC flows inta
     const hasDecor = await page.locator('.pf-v5-c-login').evaluate((el) => {
       const style = getComputedStyle(el, '::after');
       return (
-        style.backgroundImage.includes('business-network.svg') &&
+        style.backgroundImage.includes('process-flow.svg') &&
         Number.parseFloat(style.height) >= 400
       );
     });
     expect(hasDecor).toBe(true);
+    await expect(page.locator('.erp4us-footer a')).toHaveAttribute(
+      'href',
+      'https://erp4us-org.github.io/docs/',
+    );
     await scan(page);
     await page.screenshot({ path: testInfo.outputPath('sign-in-desktop.png') }); // No credentials entered.
 
