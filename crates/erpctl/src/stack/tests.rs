@@ -168,6 +168,49 @@ fn init_writes_a_private_complete_stack_once() {
 }
 
 #[test]
+fn workspace_settings_follow_the_profile_and_keep_rollback_sign_in() {
+    use crate::config::{Channel, Profile};
+    let (_parent, root) = root();
+    DeploymentConfig::init(&root, Profile::Production, Channel::Stable, false, false).unwrap();
+    init(&root, &InitOptions::default()).unwrap();
+    let platform = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let stack = Stack::open(&root, &platform).unwrap();
+    let mut selection = stack.selection().unwrap();
+    let read = |s: &Selection| -> Value {
+        let command = stack.compose(s);
+        let name = command
+            .get_envs()
+            .find(|(key, _)| *key == "ERP4US_WORKSPACE_CONFIG")
+            .and_then(|(_, value)| value)
+            .unwrap();
+        let config = fs::read(stack.dir.join(name)).unwrap();
+        serde_json::from_slice(&config).unwrap()
+    };
+    let original = read(&selection);
+    generate::workspace_config(&stack.dir, &selection).unwrap();
+    let core = read(&selection);
+    assert_eq!(core["workspacePreferences"], true);
+    assert!(core.get("workspaceAttention").is_none());
+    selection.profiles.push("purchasing".to_owned());
+    generate::workspace_config(&stack.dir, &selection).unwrap();
+    let purchasing = read(&selection);
+    assert_eq!(purchasing["issuer"], original["issuer"]);
+    assert_eq!(purchasing["workspaceAttention"], true);
+    assert_eq!(purchasing["workspacePreferences"], true);
+    let mut previous = selection.clone();
+    previous
+        .images
+        .insert(variable("procurement"), local_tag("procurement"));
+    assert_eq!(read(&previous), original);
+    selection.profiles.clear();
+    assert_eq!(read(&selection), core);
+    selection.images.insert(variable("ui"), local_tag("ui"));
+    assert_eq!(read(&selection), original);
+    selection.sources.insert("ERP4US_UI_DIR".into(), root);
+    assert_eq!(read(&selection), core);
+}
+
+#[test]
 fn custom_port_is_part_of_every_origin() {
     let (_parent, root) = root();
     let options = InitOptions {
@@ -232,7 +275,8 @@ fn every_compose_variable_is_generated() {
             || name == "ERP4US_DEPLOYMENT_ID"
             || name == "ERP4US_OPERATOR_UID"
             || name == "ERP4US_KEYCLOAK_ADMIN_LISTEN"
-            || name == "ERP4US_RELEASE"
+            || name == "ERP4US_PROXY_REVISION"
+            || name == "ERP4US_WORKSPACE_CONFIG"
             || name == "ERP4US_HEALTH%%/*"
             || name == "ERP4US_HEALTH#*/";
         assert!(

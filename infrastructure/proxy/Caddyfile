@@ -16,37 +16,86 @@
 		-Server
 	}
 
-	# Keycloak: login pages and OIDC endpoints. Its administration console is served only
-	# on the admin port below.
-	@identity path /realms/* /resources/*
-	handle @identity {
-		reverse_proxy keycloak:8080
+	# Only the fixed public notice is served. Never expose the operator or the socket.
+	@paused file {
+		root /run/maintenance
+		try_files /on.json
 	}
-	@keycloak_admin path /admin /admin/*
-	handle @keycloak_admin {
-		respond 404
-	}
+	route {
+		route /maintenance.json {
+			header Cache-Control no-store
+			header Content-Type application/json
+			root * /run/maintenance
+			@notice file /on.json /service.json
+			handle @notice {
+				rewrite * {file_match.relative}
+				file_server
+			}
+			respond `{"on":false}`
+		}
+		route @paused {
+			# Sign-in, session and System still require the usual owner-side grants.
+			@system path /v1/session /v1/admin/application-health /v1/admin/runtime /v1/admin/services /v1/admin/service-releases /v1/admin/maintenance /v1/admin/release-updates:preview /v1/admin/release-updates:execute /v1/admin/service-updates:preview /v1/admin/service-updates:execute /v1/admin/service-restarts:preview /v1/admin/service-restarts:execute
+			reverse_proxy @system ui:8080
+			@api path_regexp ^/(v[0-9]+|api)(/|$)
+			handle @api {
+				header {
+					Cache-Control no-store
+					Retry-After 15
+					ERP4US-Maintenance on
+					Content-Type application/json
+				}
+				respond `{"reason":"maintenance"}` 503
+			}
+			@login path /realms/* /resources/*
+			reverse_proxy @login keycloak:8080
+			@shell path /administration/system /local-access /auth/callback /demo-oidc.json /brand/* /media/* /*.js /*.css /*.ico
+			reverse_proxy @shell ui:8080
+			header {
+				Cache-Control no-store
+				Retry-After 15
+				ERP4US-Maintenance on
+			}
+			root * /etc/caddy
+			rewrite * /maintenance.html
+			file_server {
+				status 503
+			}
+		}
 
-	# The running release for the Workspace footer; erpctl sets it from the release tag.
-	handle /release.json {
-		header Content-Type application/json
-		header Cache-Control no-store
-		respond `{"release":"{$ERP4US_RELEASE}"}` 200
-	}
+		# Keycloak: login pages and OIDC endpoints. Its administration console is served only
+		# on the admin port below.
+		@identity path /realms/* /resources/*
+		handle @identity {
+			reverse_proxy keycloak:8080
+		}
+		@keycloak_admin path /admin /admin/*
+		handle @keycloak_admin {
+			respond 404
+		}
 
-	# Owners the Workspace image does not route itself.
-	@documents path /v1/documents /v1/documents/*
-	handle @documents {
-		reverse_proxy documents:8100
-	}
-	@registry path /v1/workspace/* /v1/admin/workspace-models /v1/admin/workspace-models/* /v1/admin/workspace-model-health /v1/registry/* /v1/admin/permissions /v1/admin/roles /v1/admin/roles/* /v1/admin/users /v1/admin/users/*
-	handle @registry {
-		reverse_proxy registry-peer:8096
-	}
+		# The running release for the Workspace footer; erpctl sets it from the release tag.
+		handle /release.json {
+			header Content-Type application/json
+			header Cache-Control no-store
+			root * /run/maintenance
+			file_server
+		}
 
-	# Workspace UI; it also routes the remaining /v1 calls to their owners.
-	handle {
-		reverse_proxy ui:8080
+		# Owners the Workspace image does not route itself.
+		@documents path /v1/documents /v1/documents/*
+		handle @documents {
+			reverse_proxy documents:8100
+		}
+		@registry path /v1/workspace/* /v1/admin/workspace-models /v1/admin/workspace-models/* /v1/admin/workspace-model-health /v1/registry/* /v1/admin/permissions /v1/admin/roles /v1/admin/roles/* /v1/admin/users /v1/admin/users/*
+		handle @registry {
+			reverse_proxy registry-peer:8096
+		}
+
+		# Workspace UI; it also routes the remaining /v1 calls to their owners.
+		handle {
+			reverse_proxy ui:8080
+		}
 	}
 }
 

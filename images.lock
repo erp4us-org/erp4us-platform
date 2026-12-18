@@ -4,17 +4,17 @@
 # fallback builds it (--build-from / --ui-from). Third-party images are pinned in
 # compose.yaml itself.
 #
-# Backend images: ghcr.io/erp4us-org/erp4us-runtime-NAME, one set from erp4us 015138e (publish-runtime-images)
-master-data=ghcr.io/erp4us-org/erp4us-runtime-master-data:015138e64a17cde1e74ca875eec5044a0033ef6a@sha256:501b6da7e4925823209a741005bd481834cfd438caff9c1764c6e89d51198610
-registry=ghcr.io/erp4us-org/erp4us-runtime-registry:015138e64a17cde1e74ca875eec5044a0033ef6a@sha256:623ec3fc3f371f44e09d98b9b1fb7aa19f699c992e9ada8304dc43dd815cde1c
-documents=ghcr.io/erp4us-org/erp4us-runtime-documents:015138e64a17cde1e74ca875eec5044a0033ef6a@sha256:269e18abfc1531ed0067c26a547af0b46ed65af29eddfdce39c0f9129c30d9bb
-article-delivery=ghcr.io/erp4us-org/erp4us-runtime-article-delivery:015138e64a17cde1e74ca875eec5044a0033ef6a@sha256:9d2f84e2a69b80ff27cf3d2ba9071bb5123b6fdf0a4ba905613d7586bae241a0
-sales=ghcr.io/erp4us-org/erp4us-runtime-sales:015138e64a17cde1e74ca875eec5044a0033ef6a@sha256:7aa4dba536bb72c66e6c9f96898f7ab5ab0b6e3134c5b811f2d0d9aa229db9f9
-procurement=ghcr.io/erp4us-org/erp4us-runtime-procurement:015138e64a17cde1e74ca875eec5044a0033ef6a@sha256:2f5c9d66355e4a8cfeca91fdb4f773f854e54675935dac447bfc9b2be5795b38
-inventory=ghcr.io/erp4us-org/erp4us-runtime-inventory:015138e64a17cde1e74ca875eec5044a0033ef6a@sha256:bd6d44b94ebb84c38231cfa4714447526bfe85158c6435b72e468afdfa0a5bc5
-manufacturing=ghcr.io/erp4us-org/erp4us-runtime-manufacturing:015138e64a17cde1e74ca875eec5044a0033ef6a@sha256:46ebb81cadeb45c23a6d0cbefb0343cef29148faa2dc1ae6fc194e2c180a700a
-diagnostics=ghcr.io/erp4us-org/erp4us-runtime-diagnostics:015138e64a17cde1e74ca875eec5044a0033ef6a@sha256:9fd13b7a25b5424759ea64133cbc37fa0ab5b13e58f5f02ec0f77277af9bf629
-# Workspace UI: ghcr.io/erp4us-org/workspace-ui from erp4us-ui b638f23 (publish-workspace-ui)
-ui=ghcr.io/erp4us-org/workspace-ui:b638f23969e2cde597aa779a8571e1a40139ed22@sha256:cd4c961b3d02c5dd86b6010e6d08b7e517bd929019a43b16ad46ea8c3ff98fa2
+# Backend images: ghcr.io/erp4us-org/erp4us-runtime-NAME, one set from erp4us 6018b17 (publish-runtime-images)
+master-data=ghcr.io/erp4us-org/erp4us-runtime-master-data:6018b174e2cacd396f8a2e5cfbfe833f50a77200@sha256:dd70a02611253f53e2ad40fed55c95f957032efbe76b05af93fd09817ae94da1
+registry=ghcr.io/erp4us-org/erp4us-runtime-registry:6018b174e2cacd396f8a2e5cfbfe833f50a77200@sha256:9d8fd8ce58677e67678ab351833b28c4c713812061542443b9b3b95d9c5c83e8
+documents=ghcr.io/erp4us-org/erp4us-runtime-documents:6018b174e2cacd396f8a2e5cfbfe833f50a77200@sha256:b14b6d978e924b57c76b67e29e44d14a00158bb90c2fad7857de07231d198fee
+article-delivery=ghcr.io/erp4us-org/erp4us-runtime-article-delivery:6018b174e2cacd396f8a2e5cfbfe833f50a77200@sha256:6aefc594f55fafb7af9a2262627ce0948087e4093fb94240ca873e12a31477d1
+sales=ghcr.io/erp4us-org/erp4us-runtime-sales:6018b174e2cacd396f8a2e5cfbfe833f50a77200@sha256:9470e62c2287bd92c7e8bb735ad70a41eac6fa0361d6a9ef1669ab0610926450
+procurement=ghcr.io/erp4us-org/erp4us-runtime-procurement:6018b174e2cacd396f8a2e5cfbfe833f50a77200@sha256:8485effdd2618e7a1912526aa95d299ceb58a64e686a108ff1b9900c0dc54fd9
+inventory=ghcr.io/erp4us-org/erp4us-runtime-inventory:6018b174e2cacd396f8a2e5cfbfe833f50a77200@sha256:190912301e8108fb4b565447b960a2b4a2df0584544c96d8c23812f8c21e3ae9
+manufacturing=ghcr.io/erp4us-org/erp4us-runtime-manufacturing:6018b174e2cacd396f8a2e5cfbfe833f50a77200@sha256:78033d09f289ffb9eed26a317b62a5ab25e32a8c842fcea0fa5bb74d0883bb49
+diagnostics=ghcr.io/erp4us-org/erp4us-runtime-diagnostics:6018b174e2cacd396f8a2e5cfbfe833f50a77200@sha256:f9ca527c80e217243062738295a2ecc86189e537821f35104c4d44355214ba54
+# Workspace UI: ghcr.io/erp4us-org/workspace-ui from erp4us-ui a284d7c (publish-workspace-ui)
+ui=ghcr.io/erp4us-org/workspace-ui:a284d7c9e58831defb86411d91c8630de1ec6802@sha256:45d57f3167dd80a5db26f67fd028b79c1427afd2d73d2b655fa7dc53d0d8747d
 # Keycloak 26.8.2 with the reviewed Guava patch, built by .github/workflows/preview-identity-image.yml.
 keycloak=ghcr.io/erp4us-org/erp4us-preview-keycloak:src-9957a6df26f0e9b9@sha256:830c857e6c8d15279d585575129ae73f922d4d1cacf6355c6fa1802fc95c4f1a

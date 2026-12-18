@@ -143,6 +143,29 @@ pub(super) struct Refreshed {
     pub(super) policy_updated: bool,
 }
 
+/// Keep the original sign-in file usable by older Workspace images on rollback.
+/// Different mount names make Compose recreate the UI when purchasing changes.
+pub(super) fn workspace_config(dir: &Path, selection: &super::Selection) -> Result<(), StackError> {
+    let path = dir.join("demo-oidc.json");
+    if !fs::symlink_metadata(&path)?.is_file() {
+        return Err(StackError::UnsafeState);
+    }
+    let bytes = super::read_limited(&path, 4096)?.ok_or(StackError::UnsafeState)?;
+    let mut config: serde_json::Map<String, Value> =
+        serde_json::from_slice(&bytes).map_err(|_| StackError::UnsafeState)?;
+    config.entry("workspacePreferences").or_insert(json!(true));
+    if selection.purchasing() {
+        config.entry("workspaceAttention").or_insert(json!(true));
+    } else {
+        config.remove("workspaceAttention");
+    }
+    let data = serde_json::to_vec(&config).map_err(|_| StackError::Encode)?;
+    if data.len() > 4096 {
+        return Err(StackError::UnsafeState);
+    }
+    replace(dir, selection.workspace_config_name(), &data, MOUNTED)
+}
+
 /// Bring an existing stack directory to this release: append the generated settings that
 /// compose.env lacks (existing values stay) and give the generated administrator the
 /// permissions of `administrator` (the release's administrator.json) and name the managed

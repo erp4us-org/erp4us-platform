@@ -148,6 +148,12 @@ to `images.lock` again.
 
 ### The whole stack to a newer release
 
+Confirming a release automatically pauses access before the backup. No extra switch
+or message is needed. A direct `erpctl update` also pauses access. A healthy update
+reopens access unless maintenance was already on. After failure or rollback, check
+`erpctl maintenance status` and service health before `erpctl maintenance off`.
+System can briefly lose its connection when its own services restart.
+
 When platform `main` has a newer release (the agent fetches it hourly), the admin panel
 offers to update the whole installation after a confirmation. The agent runs one fixed
 sequence: check free disk space (4 GiB), `erpctl backup create`, fast-forward the platform
@@ -195,6 +201,8 @@ Errors go to stderr as text or, with `--output json`, as `{code, message}`; chec
 | `up [--profile …] [--build-from DIR --ui-from DIR] [--wait-timeout 600]`, `down [--volumes]`, `compose -- ARGS` | Run the self-hosted stack (see above). |
 | `update [--wait-timeout 600]` | Bring the installation to this platform checkout. |
 | `status` | Compare the installed release and services with the checkout. |
+| `maintenance on --reason "…" [--until 2030-01-02T18:00:00+01:00]` | Pause work. The reason and estimated end are public. The estimate never ends maintenance. |
+| `maintenance status` / `maintenance off` | Inspect the hold or reopen access, even if the application is down. |
 | `agent` | Handle confirmed service actions and whole-stack updates from Administration. |
 | `user add`, `user remove`, `user list`, `role list` | Manage access through Registry. |
 | `demo-data`, `reset` | Seed an empty company; reset only disposable deployments. |

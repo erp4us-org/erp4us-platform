@@ -22,6 +22,7 @@ use crate::config::{DeploymentConfig, private};
 mod access;
 mod demo;
 mod generate;
+pub mod maintenance;
 
 pub use access::AccessCommand;
 pub use demo::{Applied, DemoReport, SeedProfile, demo_data};
@@ -437,6 +438,22 @@ pub(crate) struct Selection {
     pub(crate) release: Option<String>,
 }
 
+impl Selection {
+    fn purchasing(&self) -> bool {
+        self.profiles
+            .iter()
+            .any(|p| p == StackProfile::Purchasing.name())
+    }
+
+    fn workspace_config_name(&self) -> &'static str {
+        if self.purchasing() {
+            "workspace-purchasing.json"
+        } else {
+            "workspace-core.json"
+        }
+    }
+}
+
 #[derive(Serialize)]
 pub struct UpReport {
     /// The running release; none for a development build or a checkout between releases.
@@ -576,7 +593,42 @@ impl Stack {
         })
     }
 
+    fn workspace_config(&self, selection: &Selection) -> &'static str {
+        // An older UI rejects unknown sign-in fields. Keep its original mount
+        // for independent image rollbacks and before the first full start.
+        let name = selection.workspace_config_name();
+        let fallback = "demo-oidc.json";
+        let Ok(lock) = self.lock() else {
+            return fallback;
+        };
+        let selected = |service: &str, source: &str| {
+            let Some(image) = selection.images.get(&variable(service)) else {
+                return false;
+            };
+            lock[service].as_ref() == Some(image)
+                || (selection.sources.contains_key(source) && *image == local_tag(service))
+        };
+        let config = self.dir.join(name).symlink_metadata();
+        if config.is_ok_and(|m| m.is_file())
+            && selected("ui", "ERP4US_UI_DIR")
+            && selected("registry", "ERP4US_BACKEND_DIR")
+            && (!selection.purchasing() || selected("procurement", "ERP4US_BACKEND_DIR"))
+        {
+            name
+        } else {
+            fallback
+        }
+    }
+
     pub(crate) fn compose(&self, selection: &Selection) -> Command {
+        use sha2::{Digest, Sha256};
+        // Recreate the proxy for changed bind-mounted configuration, not each release.
+        let mut proxy = Sha256::new();
+        for file in ["Caddyfile", "maintenance.html"] {
+            if let Ok(bytes) = fs::read(self.platform.join("infrastructure/proxy").join(file)) {
+                proxy.update(bytes);
+            }
+        }
         let mut command = Command::new("docker");
         for (name, _) in std::env::vars_os() {
             if name.to_string_lossy().starts_with("COMPOSE_") {
@@ -602,20 +654,44 @@ impl Stack {
             // Diagnostics checks the host agent's deployment and user.
             .env("ERP4US_DEPLOYMENT_ID", self.deployment_id.to_string())
             .env("ERP4US_OPERATOR_UID", operator_uid().to_string())
+            .env("ERP4US_PROXY_REVISION", hex::encode(proxy.finalize()))
+            .env("ERP4US_WORKSPACE_CONFIG", self.workspace_config(selection))
             .env(
                 "ERP4US_KEYCLOAK_ADMIN_LISTEN",
                 self.install
                     .keycloak_admin_listen(selection.expose_keycloak_admin)
                     .to_string(),
             )
-            // The proxy answers /release.json with it, for every signed-in user.
-            .env("ERP4US_RELEASE", selection.release.as_deref().unwrap_or(""))
             .envs(&selection.images)
             .envs(&selection.sources);
         for profile in &selection.profiles {
             command.args(["--profile", profile]);
         }
         command
+    }
+
+    /// The entry point carries no application data and must keep serving the notice.
+    pub(crate) fn services_except_proxy(
+        &self,
+        selection: &Selection,
+    ) -> Result<Vec<String>, StackError> {
+        let output = self
+            .compose(selection)
+            .args(["config", "--services"])
+            .output()?;
+        let list = String::from_utf8(output.stdout).map_err(|_| StackError::Compose("config"))?;
+        let services: Vec<_> = list
+            .lines()
+            .filter(|name| *name != "proxy")
+            .map(String::from)
+            .collect();
+        if !output.status.success()
+            || services.is_empty()
+            || !list.lines().any(|name| name == "proxy")
+        {
+            return Err(StackError::Compose("config"));
+        }
+        Ok(services)
     }
 }
 
@@ -752,6 +828,7 @@ fn start(stack: &Stack, options: &UpOptions, recreate: bool) -> Result<UpReport,
         sources,
         expose_keycloak_admin: options.expose_keycloak_admin,
     };
+    generate::workspace_config(&stack.dir, &selection)?;
     stack.save(&selection)?;
 
     if !builds.is_empty() {
@@ -802,9 +879,10 @@ impl Stack {
         recreate: bool,
     ) -> Result<(), StackError> {
         self.agent_dir()?;
+        let switch = maintenance::Maintenance::open(self)?;
         let wait = wait_timeout.to_string();
         let mut command = self.compose(selection);
-        command.args([
+        let args = [
             "up",
             "--detach",
             "--no-build",
@@ -814,15 +892,20 @@ impl Stack {
             "--wait",
             "--wait-timeout",
             &wait,
-        ]);
+        ];
+        let timeout = Duration::from_secs(wait_timeout.saturating_add(300));
+        command.args(args);
         if recreate {
-            command.arg("--force-recreate");
+            command
+                .arg("--force-recreate")
+                .args(self.services_except_proxy(selection)?);
+            run(command, "up", timeout)?;
+            // Reconcile the proxy last, without forcing a restart on every release.
+            command = self.compose(selection);
+            command.args(args).args(["--no-deps", "proxy"]);
         }
-        run(
-            command,
-            "up",
-            Duration::from_secs(wait_timeout.saturating_add(300)),
-        )
+        run(command, "up", timeout)?;
+        switch.release(selection.release.as_deref())
     }
 }
 
@@ -842,6 +925,20 @@ pub struct UpdateReport {
 /// remembered checkouts) and recreate every container so changed configuration applies.
 pub fn update(root: &Path, platform: &Path, wait_timeout: u64) -> Result<UpdateReport, StackError> {
     let stack = Stack::open(root, platform)?;
+    if std::env::var_os("ERPCTL_AGENT_UPDATE").is_some()
+        && maintenance::Maintenance::open(&stack)?.status()?.is_some()
+    {
+        return apply_update(&stack, wait_timeout);
+    }
+    let hold = maintenance::Update::begin(&stack, format!("uid:{}", operator_uid()))?;
+    let result = apply_update(&stack, wait_timeout);
+    hold.finish(result.as_ref().err().map(
+        |_| "Update failed. Check the installation. / Update fehlgeschlagen. Installation prüfen.",
+    ))?;
+    result
+}
+
+fn apply_update(stack: &Stack, wait_timeout: u64) -> Result<UpdateReport, StackError> {
     let previous = stack.selection()?;
     let administrator = stack
         .platform
@@ -851,7 +948,7 @@ pub fn update(root: &Path, platform: &Path, wait_timeout: u64) -> Result<UpdateR
     )?;
     let refreshed = generate::refresh(&stack.dir, &stack.install, &administrator)?;
     let up = start(
-        &stack,
+        stack,
         &remembered(&previous, &previous.profiles, wait_timeout),
         true,
     )?;

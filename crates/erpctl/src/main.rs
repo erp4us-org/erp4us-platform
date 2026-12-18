@@ -4,6 +4,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use erpctl::backup::{self, BackupError};
 use erpctl::config::{Channel, ConfigError, DeploymentConfig, Profile};
 use erpctl::docker::{self, ProbeError};
+use erpctl::stack::maintenance;
 use erpctl::stack::{
     self, AccessCommand, InitOptions, SeedProfile, StackError, StackProfile, UpOptions,
 };
@@ -86,6 +87,11 @@ enum Command {
         #[arg(long, default_value_t = 600)]
         wait_timeout: u64,
     },
+    /// Pause or resume access to the installation.
+    Maintenance {
+        #[command(subcommand)]
+        command: MaintenanceCommand,
+    },
     /// Show the running release, the release of the platform checkout and the services that
     /// differ from the release.
     Status,
@@ -155,6 +161,20 @@ enum Command {
     Doctor,
     /// Print the erpctl version.
     Version,
+}
+
+#[derive(Subcommand)]
+enum MaintenanceCommand {
+    On {
+        /// Public message shown to everyone.
+        #[arg(long)]
+        reason: String,
+        /// Expected end (RFC 3339); does not automatically reopen the installation.
+        #[arg(long)]
+        until: Option<String>,
+    },
+    Off,
+    Status,
 }
 
 #[derive(Subcommand)]
@@ -336,6 +356,31 @@ fn run(
                     endpoints(&result.admin_endpoints),
                 ),
             )
+        }
+        Command::Maintenance { command } => {
+            let action = match command {
+                MaintenanceCommand::On { reason, until } => maintenance::Command::On(reason, until),
+                MaintenanceCommand::Off => maintenance::Command::Off,
+                MaintenanceCommand::Status => maintenance::Command::Status,
+            };
+            match maintenance::run(root, platform, action)? {
+                None => write_result(
+                    output,
+                    &serde_json::json!({"on":false}),
+                    format_args!("Maintenance: off"),
+                ),
+                Some(state) => write_result(
+                    output,
+                    &state,
+                    format_args!(
+                        "Maintenance: on\nReason: {}\nStarted by: {}\nStarted at (Unix seconds): {}\nExpected end: {}",
+                        state.notice.reason,
+                        state.started_by,
+                        state.notice.started_at,
+                        state.notice.expected_end.as_deref().unwrap_or("—")
+                    ),
+                ),
+            }
         }
         Command::Status => {
             let result = stack::status(root, platform)?;

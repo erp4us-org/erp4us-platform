@@ -513,15 +513,15 @@ services:
     tmpfs:
       - /tmp:uid=101,gid=101,mode=0700
     volumes:
-      - ${ERP4US_STATE}/demo-oidc.json:/etc/erp4us/public/demo-oidc.json:ro
+      - ${ERP4US_STATE}/${ERP4US_WORKSPACE_CONFIG:-demo-oidc.json}:/etc/erp4us/public/demo-oidc.json:ro
   proxy:
     <<: *hardened
     image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    labels:
+      erp4us.proxy.revision: ${ERP4US_PROXY_REVISION:-}
     restart: unless-stopped
     environment:
       ERP4US_HOST: ${ERP4US_HOST:?Run erpctl init}
-      # The running release (YYYY.MM.DD.N) for the Workspace footer; empty for a development build.
-      ERP4US_RELEASE: ${ERP4US_RELEASE:-}
     ports:
       - "${ERP4US_LISTEN:-127.0.0.1}:${ERP4US_PORT:-443}:8443"
       # Keycloak administration console; erpctl binds it to 127.0.0.1 unless
@@ -532,6 +532,8 @@ services:
       - /config
     volumes:
       - ./infrastructure/proxy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./infrastructure/proxy/maintenance.html:/etc/caddy/maintenance.html:ro
+      - ${ERP4US_STATE}/maintenance:/run/maintenance:ro
       - ${ERP4US_STATE}/tls/site.pem:/etc/erp4us/tls/site.pem:ro
       - ${ERP4US_STATE}/secrets/site.key:/run/erp4us/site.key:ro
     healthcheck:
@@ -539,11 +541,6 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
-    depends_on:
-      ui:
-        condition: service_started
-      keycloak:
-        condition: service_healthy
 
   # --- sales: quotations and orders -------------------------------------------------
   sales:

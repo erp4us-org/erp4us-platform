@@ -24,6 +24,7 @@ use uuid::Uuid;
 
 use crate::{
     release,
+    stack::maintenance::Maintenance,
     stack::{self, IMAGES, Selection, Stack, StackError},
 };
 
@@ -120,8 +121,22 @@ struct Dispatch {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MaintenanceChange {
+    deployment_id: Uuid,
+    on: bool,
+    reason: Option<String>,
+    revision: Option<Uuid>,
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
+    Maintenance {
+        actor_id: Uuid,
+        change: MaintenanceChange,
+        expires_at_unix_ms: u64,
+    },
     Snapshot {
         target: Target,
     },
@@ -207,6 +222,9 @@ struct Record {
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
 enum Reply {
+    Maintenance {
+        on: bool,
+    },
     Snapshot(Snapshot),
     ReleasePlan(release_update::Plan),
     Releases {
@@ -250,6 +268,40 @@ impl Agent {
 
     fn handle(&self, request: Request) -> Result<Reply, Reason> {
         match request {
+            Request::Maintenance {
+                actor_id,
+                change,
+                expires_at_unix_ms,
+            } => {
+                if actor_id.is_nil() || !valid_at(expires_at_unix_ms, unix_ms()?) {
+                    return Err(Reason::InvalidRequest);
+                }
+                let (stack, _) = self.open()?;
+                if change.deployment_id != stack.deployment_id {
+                    return Err(Reason::TargetDenied);
+                }
+                let switch = Maintenance::open(&stack).map_err(|_| Reason::HostUnavailable)?;
+                let _lock = switch.lock().map_err(|_| Reason::StateChanged)?;
+                let current = switch.status().map_err(|_| Reason::HostUnavailable)?;
+                match (change.on, change.reason, change.revision) {
+                    (true, Some(reason), None) if current.is_none() => {
+                        switch.on(actor_id.to_string(), &reason, None).map_err(
+                            |error| match error {
+                                StackError::Refused(_) => Reason::InvalidRequest,
+                                _ => Reason::HostUnavailable,
+                            },
+                        )?;
+                    }
+                    (false, None, Some(revision))
+                        if current.is_some_and(|s| s.notice.revision == revision) =>
+                    {
+                        switch.off().map_err(|_| Reason::RecoveryRequired)?;
+                    }
+                    _ => return Err(Reason::StateChanged),
+                }
+                log(json!({"event":"maintenance", "actor_id":actor_id, "on":change.on}));
+                Ok(Reply::Maintenance { on: change.on })
+            }
             Request::Releases {} => {
                 let (stack, selection) = self.open()?;
                 let latest = self.latest.lock().ok().and_then(|latest| latest.clone());
@@ -335,10 +387,16 @@ impl Agent {
         if subject.snapshot(operation)? != preview.snapshot {
             return Err(Reason::StateChanged);
         }
+        let switch = Maintenance::open(&subject.stack).map_err(|_| Reason::HostUnavailable)?;
+        let _lock = switch.lock().map_err(|_| Reason::StateChanged)?;
+        switch
+            .service(Some(subject.service))
+            .map_err(|_| Reason::HostUnavailable)?;
         let reason = match &preview.snapshot.change {
             None => subject.restart(),
             Some(change) => subject.replace(change),
         };
+        switch.service(None).map_err(|_| Reason::RecoveryRequired)?;
         eprintln!(
             "{}",
             json!({
@@ -723,6 +781,7 @@ fn listen(
 ) -> Result<(), StackError> {
     let stack = Stack::open(root, platform)?;
     let socket = stack.agent_dir()?.join(SOCKET);
+    Maintenance::open(&stack)?.service(None)?;
     match fs::symlink_metadata(&socket) {
         Ok(metadata) if metadata.file_type().is_socket() => fs::remove_file(&socket)?,
         Ok(_) => return Err(StackError::UnsafeState),
