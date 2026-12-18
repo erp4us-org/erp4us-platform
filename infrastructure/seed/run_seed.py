@@ -3,7 +3,8 @@
 erpctl copies the seed out of the Master Data image to /opt/erp4us/seed and creates a
 temporary administrator in Registry; this runner adds a temporary Keycloak client that may
 sign that user in, takes one access token, runs the seed against Master Data, Inventory and
-Sales, and deletes the client again. Standard input: one JSON line with username, password,
+Sales (and Procurement and Documents when they run and the seed can fill them), and deletes the
+client again. Standard input: one JSON line with username, password,
 profile, tenant and organization. Standard output: the seed's JSON summary. Exit status 3:
 the company already has data of its own. Environment (from identity-setup): KEYCLOAK_URL,
 KEYCLOAK_ADMIN_PASSWORD. Prints no secret.
@@ -26,6 +27,9 @@ REALM = "erp4us"
 MASTER_DATA = "http://master-data:8080"
 INVENTORY = "http://inventory:8093"
 SALES = "http://sales:8092"
+# Optional owners: passed only when they run and the seed names them in HISTORY_SERVICES.
+OPTIONAL = {"procurement": ("http://procurement:8094", "/v1/procurement/order-purchase-orders?limit=1"),
+            "documents": ("http://documents:8100", "/v1/documents?limit=1")}
 
 
 def call(method, url, token=None, body=None, form=None, headers=None):
@@ -44,6 +48,8 @@ def call(method, url, token=None, body=None, form=None, headers=None):
             status, text = response.status, response.read()
     except urllib.error.HTTPError as error:
         status, text = error.code, error.read()
+    except (urllib.error.URLError, TimeoutError, ConnectionError):
+        return 0, None
     return status, (json.loads(text) if text and text[:1] in b"[{" else None)
 
 
@@ -83,6 +89,16 @@ def main():
         readers = [(f"{MASTER_DATA}/v1/company-profile", (200, 404)),
                    (f"{INVENTORY}/v1/inventory/warehouses?limit=1", (200,)),
                    (f"{SALES}/v1/sales/quotations", (200,))]
+        extra = []
+        for name in getattr(seed_master_data, "HISTORY_SERVICES", ()):
+            if name not in OPTIONAL:
+                continue
+            url, reader = OPTIONAL[name]
+            # Not running in this deployment (its profile is off): the seed goes without it.
+            if call("GET", f"{url}/health/live")[0] == 0:
+                continue
+            readers.append((url + reader, (200,)))
+            extra += [f"--{name}-url", url]
         deadline = time.monotonic() + 60
         while any(call("GET", url, token, headers=scope)[0] not in accepted for url, accepted in readers):
             if time.monotonic() > deadline:
@@ -91,7 +107,7 @@ def main():
         os.environ["ERP4US_SEED_TOKEN"] = token
         seed_master_data.main([
             "--base-url", MASTER_DATA, "--inventory-url", INVENTORY,
-            "--sales-url", SALES, "--tenant", config["tenant"],
+            "--sales-url", SALES, *extra, "--tenant", config["tenant"],
             "--organization", config["organization"], "--profile", config["profile"],
             "--into-empty-company", "--json"])
     finally:
