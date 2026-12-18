@@ -1,9 +1,13 @@
 # Keycloak login theme
 
-`themes/erp4us-v1` is the Keycloak login theme with the ERP4US mark and, on wide
-screens, a decorative process illustration. It inherits `keycloak.v2` and only
-adds local CSS, SVGs and EN/DE brand titles; Keycloak supplies the templates,
-translations, recovery and required-action screens. It contains no
+`themes/erp4us-v1` is the Keycloak login theme with the ERP4US mark, a link to
+the documentation below the form and, on wide screens, a decorative process
+panel: quotation, order, purchase, goods receipt, shipment and invoice as
+[Lucide](https://lucide.dev) icons (ISC) whose lines slowly move between three
+layouts (`process-flow.svg`, SMIL; `process-flow-still.svg` under
+`prefers-reduced-motion`). It inherits `keycloak.v2` and only adds local CSS,
+SVGs, the footer hook (`footer.ftl`) and EN/DE texts; Keycloak supplies the
+templates, translations, recovery and required-action screens. It contains no
 authentication configuration.
 
 It is the default for every `erpctl init` installation: `compose.yaml` mounts
@@ -13,8 +17,8 @@ back to Keycloak's own theme, choose `keycloak.v2` under Realm settings →
 Themes in the Keycloak admin console.
 
 `themes/erp4us-demo-v1` extends it for a public demo: its `login.ftl` (Keycloak
-26.8.2's `keycloak.v2` template plus one block) shows "Demo access: USER /
-PASSWORD" and a "Sign in as demo" button that fills in the normal form and
+26.8.2's `keycloak.v2` template plus one block) shows a hint card with "Demo access: USER /
+PASSWORD", "Data resets every night." and a "Sign in as demo" button that fills in the normal form and
 submits it. The account comes from the realm attributes
 `erp4usPublicDemoUsername` and `erp4usPublicDemoPassword`; without them the
 block is hidden. Only `erpctl demo-data` selects this theme and sets them, for a

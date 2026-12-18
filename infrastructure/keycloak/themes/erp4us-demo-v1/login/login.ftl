@@ -42,6 +42,7 @@
                 <#if demoUsername?has_content && demoPassword?has_content && !usernameHidden??>
                     <div id="erp4us-demo" class="${properties.kcFormGroupClass!} pf-v5-u-mt-md">
                         <p id="erp4us-demo-hint">${msg("erp4usDemoAccess", demoUsername, demoPassword)}</p>
+                        <p class="erp4us-demo__reset">${msg("erp4usDemoReset")}</p>
                         <button type="button" id="erp4us-demo-login" class="${properties.kcButtonSecondaryClass!} ${properties.kcButtonBlockClass!}"
                                 data-username="${demoUsername}" data-password="${demoPassword}">${msg("erp4usDemoSignIn")}</button>
                     </div>

@@ -7,6 +7,9 @@
     --erp-primary-hover: #1c6268;
     --erp-on-primary: #fff;
     --erp-focus: #216f76;
+    --erp-panel: #e6f1f1;
+    --erp-muted: #526379;
+    --erp-link: #216f76;
     background: var(--erp-canvas);
     min-block-size: 100vh;
     height: auto;
@@ -20,6 +23,9 @@
     --erp-primary-hover: #83c8cc;
     --erp-on-primary: #111820;
     --erp-focus: #78c5ca;
+    --erp-panel: #19252f;
+    --erp-muted: #a4b2c4;
+    --erp-link: #83c8cc;
 }
 
 #keycloak-bg .pf-v5-c-login {
@@ -106,13 +112,52 @@
         gap: clamp(1.5rem, 5vw, 5rem);
     }
 
+    /* Decorative process panel: the six steps as icons, lines morphing between layouts. */
     #keycloak-bg .pf-v5-c-login::after {
         content: "";
         grid-area: network;
         align-self: stretch;
         min-block-size: 26rem;
-        background: #19252f url("../img/business-network.svg") no-repeat center / min(92%, 36rem) auto;
-        border: 1px solid #33414d;
+        background: var(--erp-panel) url("../img/process-flow.svg") no-repeat center / min(92%, 36rem) auto;
+        border: 1px solid var(--erp-edge);
         border-radius: 1rem;
     }
+}
+
+@media (min-width: 56rem) and (prefers-reduced-motion: reduce) {
+    #keycloak-bg .pf-v5-c-login::after {
+        background-image: url("../img/process-flow-still.svg");
+    }
+}
+
+/* Footer line below the form: documentation link. */
+#keycloak-bg .erp4us-footer {
+    margin: 0;
+    padding: 0 clamp(1rem, 5vw, 2rem) 1.25rem;
+    color: var(--erp-muted);
+    font-size: .875rem;
+}
+
+#keycloak-bg .erp4us-footer a {
+    color: var(--erp-link);
+}
+
+/* Public demo (erp4us-demo-v1): the account as a small hint card below the form. */
+#keycloak-bg #erp4us-demo {
+    display: grid;
+    gap: .5rem;
+    padding: .875rem 1rem 1rem;
+    background: var(--erp-panel);
+    border: 1px solid var(--erp-edge);
+    border-radius: .5rem;
+}
+
+#keycloak-bg #erp4us-demo p {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+#keycloak-bg #erp4us-demo .erp4us-demo__reset {
+    color: var(--erp-muted);
+    font-size: .875rem;
 }
