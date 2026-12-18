@@ -123,6 +123,7 @@ services:
       DEV_NATS_INVENTORY_RELAY_PASSWORD: "\"${NATS_INVENTORY_RELAY_PASSWORD:?Run erpctl init}\""
       DEV_NATS_PROCUREMENT_PASSWORD: "\"${NATS_PROCUREMENT_PASSWORD:?Run erpctl init}\""
       DEV_NATS_PROCUREMENT_RELAY_PASSWORD: "\"${NATS_PROCUREMENT_RELAY_PASSWORD:?Run erpctl init}\""
+      DEV_NATS_DOCUMENTS_RELAY_PASSWORD: "\"${NATS_DOCUMENTS_RELAY_PASSWORD:?Run erpctl init}\""
     volumes:
       - ./infrastructure/compose/article-nats.conf:/etc/nats/article-nats.conf:ro
       - jetstream-data:/data
@@ -297,6 +298,11 @@ services:
       ERP4US_DOCUMENTS_MAIL_FILE: /run/erp4us/mail.json
       # Seals the mailbox passwords set in Administration; erpctl creates it once.
       ERP4US_DOCUMENTS_MAIL_KEY_FILE: /run/erp4us/mail.key
+      # Supplier e-invoices from mail in an invoices_in or general mailbox go to Procurement's
+      # invoice check, signed with the key both read; without the purchasing profile they
+      # stay with the mail.
+      ERP4US_DOCUMENTS_PROCUREMENT_INTAKE: procurement:8094
+      ERP4US_DOCUMENTS_PROCUREMENT_INTAKE_KEY_FILE: /run/erp4us/procurement-intake.key
     volumes:
       - *policy
       - *principals
@@ -305,10 +311,27 @@ services:
       - ${ERP4US_STATE}/secrets/documents-s3-key:/run/erp4us/s3-key:ro
       - ${ERP4US_DOCUMENTS_MAIL_FILE:-${ERP4US_STATE}/secrets/mail.json}:/run/erp4us/mail.json:ro
       - ${ERP4US_STATE}/secrets/documents-mail.key:/run/erp4us/mail.key:ro
+      - &intake-key ${ERP4US_STATE}/secrets/procurement-intake.key:/run/erp4us/procurement-intake.key:ro
     healthcheck: *owner-health
     depends_on:
       <<: *owner-ready
       object-storage-init:
+        condition: service_completed_successfully
+  # Publishes the mail events (received, matched, assigned, done, deleted) for the process
+  # chronicle.
+  documents-relay:
+    <<: *hardened
+    image: ${ERP4US_IMAGE_DOCUMENTS:?Run erpctl up}
+    command: ["relay"]
+    restart: unless-stopped
+    environment:
+      DOCUMENTS_MONGODB_URI: mongodb://documents_app:${DOCUMENTS_DB_PASSWORD}@mongo:27017/documents?replicaSet=erp4us&serverSelectionTimeoutMS=3000&connectTimeoutMS=3000
+      NATS_URL: nats://nats:4222
+      NATS_PASSWORD: ${NATS_DOCUMENTS_RELAY_PASSWORD}
+    depends_on:
+      mongo-users:
+        condition: service_completed_successfully
+      delivery-init:
         condition: service_completed_successfully
   delivery-init:
     <<: *hardened
@@ -617,8 +640,10 @@ services:
       # Supplier invoices from received mail and supplier confirmation evidence read Documents
       # with the caller's token; without it those endpoints answer 503.
       ERP4US_PROCUREMENT_DOCUMENTS_AUTHORITY: documents:8100
+      # Mounts the internal route for Documents' e-invoice hand-off (key shared with Documents).
+      ERP4US_PROCUREMENT_MAIL_INTAKE_KEY_FILE: /run/erp4us/procurement-intake.key
       PROCUREMENT_MONGO_URI: &procurement-db mongodb://procurement_app:${PROCUREMENT_DB_PASSWORD}@mongo:27017/procurement?replicaSet=erp4us&serverSelectionTimeoutMS=3000&w=majority
-    volumes: [*policy, *principals, *jwks]
+    volumes: [*policy, *principals, *jwks, *intake-key]
     healthcheck: *owner-health
     depends_on: *owner-ready
   procurement-consumer-init:

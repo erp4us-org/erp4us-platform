@@ -606,7 +606,7 @@ def check_config(erpctl, root):
     for name in ("model", "objects", "identity-db", "model-egress"):
         if not networks[name].get("internal"):
             raise SystemExit(f"Network {name} must be internal by default")
-    erp4us = {"master-data", "registry", "documents", "delivery-init", "article-relay", "article-receipts",
+    erp4us = {"master-data", "registry", "documents", "documents-relay", "delivery-init", "article-relay", "article-receipts",
               "article-replay", "article-config-reader", "registry-ledger", "ui", "sales", "sales-relay", "sales-shipments-init", "sales-shipments",
               "procurement", "procurement-consumer-init", "procurement-worker", "procurement-relay",
               "procurement-purchase-receipts", "inventory", "inventory-provision", "inventory-consumer-init", "inventory-worker",
