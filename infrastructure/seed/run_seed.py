@@ -5,8 +5,12 @@ temporary administrator in Registry; this runner adds a temporary Keycloak clien
 sign that user in, takes one access token, runs the seed against Master Data, Inventory and
 Sales (and Procurement and Documents when they run and the seed can fill them), and deletes the
 client again. Standard input: one JSON line with username, password,
-profile, tenant and organization. Standard output: the seed's JSON summary. Exit status 3:
-the company already has data of its own. Environment (from identity-setup): KEYCLOAK_URL,
+profile, tenant and organization, and optionally `organizations`: the installation's companies the
+temporary administrator may fill. When the profile is machine-builder, the seed names its demo
+companies (DEMO_COMPANIES) and two organizations are given, each company goes into its own
+organization, the first (German) one into the installation's own company. Standard output: the
+seed's JSON summary of the first company, with `companies` listing each loaded company. Exit status 3:
+a company already has data of its own. Environment (from identity-setup): KEYCLOAK_URL,
 KEYCLOAK_ADMIN_PASSWORD. Prints no secret.
 """
 
@@ -83,13 +87,13 @@ def main():
         token = ok(call("POST", f"{KEYCLOAK}/realms/{REALM}/protocol/openid-connect/token", form={
             "grant_type": "password", "client_id": client_id, "username": config["username"],
             "password": config["password"]}), "the temporary sign-in")["access_token"]
-        # Registry's role assignment reaches every owner within seconds, but each owner
-        # reloads it on its own: wait until all three that the seed writes accept the token.
-        scope = {"X-Erp4us-Tenant": config["tenant"], "X-Erp4us-Organization": config["organization"]}
-        readers = [(f"{MASTER_DATA}/v1/company-profile", (200, 404)),
-                   (f"{INVENTORY}/v1/inventory/warehouses?limit=1", (200,)),
-                   (f"{SALES}/v1/sales/quotations", (200,))]
+        organizations = config.get("organizations") or [config["organization"]]
+        profiles = [config["profile"]]
+        companies = getattr(seed_master_data, "DEMO_COMPANIES", ())
+        if config["profile"] == "machine-builder" and len(companies) > 1 and len(organizations) > 1:
+            profiles = list(companies)
         extra = []
+        optional = []
         for name in getattr(seed_master_data, "HISTORY_SERVICES", ()):
             if name not in OPTIONAL:
                 continue
@@ -97,19 +101,34 @@ def main():
             # Not running in this deployment (its profile is off): the seed goes without it.
             if call("GET", f"{url}/health/live")[0] == 0:
                 continue
-            readers.append((url + reader, (200,)))
+            optional.append(url + reader)
             extra += [f"--{name}-url", url]
-        deadline = time.monotonic() + 60
-        while any(call("GET", url, token, headers=scope)[0] not in accepted for url, accepted in readers):
-            if time.monotonic() > deadline:
-                sys.exit("demo-data: the temporary administrator got no permissions")
-            time.sleep(1)
         os.environ["ERP4US_SEED_TOKEN"] = token
-        seed_master_data.main([
-            "--base-url", MASTER_DATA, "--inventory-url", INVENTORY,
-            "--sales-url", SALES, *extra, "--tenant", config["tenant"],
-            "--organization", config["organization"], "--profile", config["profile"],
-            "--into-empty-company", "--json"])
+        loaded = []
+        for profile, organization in zip(profiles, organizations):
+            # Registry's role assignment reaches every owner within seconds, but each owner
+            # reloads it on its own: wait until all that the seed writes accept the token.
+            scope = {"X-Erp4us-Tenant": config["tenant"], "X-Erp4us-Organization": organization}
+            readers = [(f"{MASTER_DATA}/v1/company-profile", (200, 404)),
+                       (f"{INVENTORY}/v1/inventory/warehouses?limit=1", (200,)),
+                       (f"{SALES}/v1/sales/quotations", (200,))] + [(url, (200,)) for url in optional]
+            deadline = time.monotonic() + 60
+            while any(call("GET", url, token, headers=scope)[0] not in accepted for url, accepted in readers):
+                if time.monotonic() > deadline:
+                    sys.exit("demo-data: the temporary administrator got no permissions")
+                time.sleep(1)
+            summary = seed_master_data.main([
+                "--base-url", MASTER_DATA, "--inventory-url", INVENTORY,
+                "--sales-url", SALES, *extra, "--tenant", config["tenant"],
+                "--organization", organization, "--profile", profile,
+                "--into-empty-company", "--json"])
+            loaded.append((profile, organization, summary))
+        first = dict(loaded[0][2])
+        first["companies"] = [{"profile": profile, "organization": organization, "state": summary["state"]}
+                              for profile, organization, summary in loaded]
+        if any(summary["state"] == "loaded" for _, _, summary in loaded):
+            first["state"] = "loaded"
+        print(json.dumps(first, sort_keys=True))
     finally:
         admin = ok(call("POST", f"{KEYCLOAK}/realms/master/protocol/openid-connect/token", form={
             "grant_type": "password", "client_id": "admin-cli", "username": "admin",
