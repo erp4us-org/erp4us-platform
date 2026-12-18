@@ -594,6 +594,14 @@ def demo(erpctl, root):
             raise RuntimeError("The new demo company should have no purchase orders needing attention")
         if sorted(quotation["status"] for quotation in quotations) != ["issued", "issued"]:
             raise RuntimeError(f"Expected two open quotations: {quotations!r:.400}")
+    # The Workspace's order board and order file, through the ingress.
+    board = call.ok(200, "GET", "/v1/sales/board/sales-order")
+    orders = call.ok(200, "GET", "/v1/sales/orders?limit=1")["items"]
+    if orders:
+        call.ok(200, "GET", f"/v1/sales/orders/{orders[0]['id']}/file")
+    elif "history" in seed:
+        raise RuntimeError("The demo history should contain sales orders")
+    print(f"    order board: {len(board.get('items', []))} cards; order file read: {bool(orders)}", flush=True)
     status, _ = call("POST", "/v1/admin/users", {"first_name": "No", "last_name": "Body",
                                                  "email": "no.body@example.com", "roles": []})
     if status != 403:
