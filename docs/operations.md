@@ -26,7 +26,7 @@ the erp4us-platform directory. `init` writes everything into `.erp4us/` (git-ign
 |---|---|
 | `compose.env` (`0600`) | Host, port, listen address and every database, NATS, Keycloak and S3 secret |
 | `admin-password` (`0600`) | First-login password of the Keycloak user `admin` (temporary) |
-| `secrets/` | Garage, model gateway and TLS keys, the Keycloak realm with `admin` |
+| `secrets/` | Garage, model gateway and TLS keys, the mail and e-invoice hand-off keys, the Keycloak realm with `admin` |
 | `tls/ca.pem` | Local CA of the site and gateway certificates; its key is not kept |
 | `identity-policy.json` | Issuer, the first administrator `admin` (company `ddcae139…`) and `principals_file`, where Registry keeps everyone's roles |
 | `workspace-models.json`, `approval.json`, `demo-oidc.json` | Assistant, observer and Workspace sign-in settings |
@@ -87,8 +87,37 @@ The assistant uses a deterministic test model until a provider is configured: co
 the provider key) and `ERP4US_MODEL_EGRESS_INTERNAL=false` in `compose.env`, set the
 prices in `workspace-models.json` and run `erpctl up` again with your usual profiles.
 
-For file-managed company mail, `secrets/mail.json` (or the file named by `ERP4US_DOCUMENTS_MAIL_FILE` in `compose.env`) lists one mailbox per company as `[{"tenant_id", "organization_id", "imap": {"host", "port", "tls": "tls|starttls|none", "user", "password", "folder"}, "smtp": {"host", "port", "tls", "user", "password", "from"}}]`; keep it outside Git, then run `erpctl up` with your usual profiles and test the mailbox in Administration.
-Administrators can instead set a company's mailbox in Administration → Mail; the passwords are encrypted with `secrets/documents-mail.key`, which erpctl creates once and the backup keeps (without it they must be entered again), and the mail file still wins for the companies it lists.
+Each model profile in `workspace-models.json` declares the input it accepts as
+`openai.max_input_tokens`; the assistant sizes every prompt from it (about 2.5 bytes per
+token, less the template), so no byte limit is needed. The `assistant` and `reasoning`
+routes take up to 131,072, for example 64,000 for the assistant and 128,000 for reasoning
+when the provider's models allow it; the `fast` and `embedding` routes are currently capped
+at 2,048. `model.assistant.limits` bounds one question. Without a value there, the defaults
+apply: 6 model calls (`max_model_calls`, at most 8), 5 tool calls (`max_tool_calls`, at most
+6), 60 s (`deadline_ms`: 60000, at most 120000), 1,536 output tokens per call
+(`max_output_tokens`, 16–4,096), 65,536 tokens per question (`max_request_tokens`) and
+524,288 per session (`session_token_limit`), 2 questions at a time (`max_concurrent`) and
+30 model calls a minute (`model_calls_per_minute`). `max_input_bytes` (2,048–1,048,576) is
+optional and only lowers the prompt size derived from the profile. A value written in the
+file overrides its default; `erpctl init` writes `max_request_tokens` 36,864 and
+`session_token_limit` 262,144. With a value outside these bounds the assistant stays off
+(invalid limits).
+
+For file-managed company mail, `secrets/mail.json` (or the file named by `ERP4US_DOCUMENTS_MAIL_FILE` in `compose.env`) lists the companies' mailboxes; keep it outside Git, then run `erpctl up` with your usual profiles and test each mailbox in Administration. A company has 1 to 20 mailboxes, each with one or more purposes: `sales`, `purchasing`, `invoices_in` (supplier invoices), `invoices_out` (own invoices and reminders), `service` and `general`. Received mail is routed to the people of its purpose; sent mail leaves from the first enabled mailbox with the matching purpose, else from one with `general`, else from the first enabled mailbox. One mailbox may carry every purpose, or the company splits them:
+
+```json
+[{"tenant_id": "…", "organization_id": "…", "mailboxes": [
+  {"id": "sales", "name": "Sales", "purposes": ["sales", "invoices_out", "general"],
+   "imap": {"host": "imap.example.com", "port": 993, "tls": "tls", "user": "sales@example.com", "password": "…", "folder": "INBOX", "trash_folder": "Trash"},
+   "smtp": {"host": "smtp.example.com", "port": 465, "tls": "tls", "user": "sales@example.com", "password": "…", "from": "sales@example.com"}},
+  {"id": "invoices", "purposes": ["invoices_in"], "enabled": true,
+   "imap": {…}, "smtp": {…}}]}]
+```
+
+`id` is 1–40 lowercase letters, digits or `-` and stays fixed for the mailbox; `name`, `enabled` (default `true`), `folder` (default `INBOX`) and `trash_folder` (default `Trash`; mail deleted in erp4us is moved there and the folder is created when missing) are optional; `tls` is `tls`, `starttls` or `none`. The earlier form with one mailbox per company, `[{"tenant_id", "organization_id", "imap": {…}, "smtp": {…}}]`, stays valid: it is the mailbox `default` with every purpose.
+Administrators can instead set a company's mailboxes in Administration → Mail; the passwords are encrypted with `secrets/documents-mail.key`, which erpctl creates once and the backup keeps (without it they must be entered again), and the mail file still wins for the companies it lists. A mailbox set up before several mailboxes existed is taken over as `default`.
+
+Supplier e-invoices attached to mail received in an `invoices_in` or `general` mailbox go to the supplier invoice check of Purchasing on their own. Documents signs each hand-off with `secrets/procurement-intake.key` (32 random bytes that erpctl creates once, `erpctl update` adds to older installations and the backup keeps), which Procurement reads to check it; without the `purchasing` profile the e-invoices stay with the mail. `documents-relay` publishes the mail events (received, matched, assigned, done, deleted) as `v1.business.<tenant>.documents.event.mail.<action>.v1` without the mail text.
 
 For development only, `erpctl up --build-from ../erp4us --ui-from ../erp4us-ui`
 builds local images from sibling checkouts with `compose.build.yaml`.
@@ -233,7 +262,7 @@ failover); one NATS with JetStream carries events.
 | `mongo` (+ `mongo-init`, `mongo-users`) | Database, replica set and per-owner users | core | `mongo-data` |
 | `nats` (+ `delivery-init`), `article-relay`, `article-receipts` | Broker, streams; Article outbox → NATS → receipts | core | `jetstream-data` |
 | `keycloak` (+ `keycloak-db`, `identity-keys`, `identity-setup`) | Login; realm keys published to the owners | core | `keycloak-db`, `identity-keys`, `identity-setup` |
-| `master-data`, `documents` (+ `object-storage`) | Articles, partners, images; private document storage | core | `object-data` |
+| `master-data`, `documents` (+ `object-storage`), `documents-relay` | Articles, partners, images; private document storage and company mail; publishes mail events | core | `object-data` |
 | `registry` (+ `registry-peer`, `registry-ledger`, `model-gateway`, `model-mock`) | Assistant, roles and managed grants | core | `registry-ledger`, `identity-principals` |
 | `ui`, `proxy` | Workspace and TLS proxy | core | — |
 | `sales`, `sales-relay`, `sales-shipments` | Quotations, orders; publishes confirmed orders | `sales` | — |

@@ -26,7 +26,7 @@ const ADMINISTRATOR: &str = include_str!("../../../../infrastructure/identity/ad
 /// Observer bundle that the local Registry approval names (as in the former local overlay).
 const OBSERVER_BUNDLE: &str = "2a1d0ad7b8ab85dd26e00d6f8123eedf2fedf7f39501bc9f2298a64be491e65f";
 /// Owner passwords and broker credentials, all random and only in compose.env.
-const PASSWORDS: [&str; 25] = [
+const PASSWORDS: [&str; 26] = [
     "MONGO_ROOT_PASSWORD",
     "MASTER_DATA_DB_PASSWORD",
     "REGISTRY_DB_PASSWORD",
@@ -49,6 +49,7 @@ const PASSWORDS: [&str; 25] = [
     "NATS_INVENTORY_RELAY_PASSWORD",
     "NATS_PROCUREMENT_PASSWORD",
     "NATS_PROCUREMENT_RELAY_PASSWORD",
+    "NATS_DOCUMENTS_RELAY_PASSWORD",
     "KEYCLOAK_ADMIN_PASSWORD",
     "KEYCLOAK_DB_PASSWORD",
     // Registry's Keycloak client for user management; identity-setup gives it to Keycloak.
@@ -66,17 +67,24 @@ const MAIL_FILE: &str = "mail.json";
 /// The key that seals mailbox passwords set in Administration
 /// (`ERP4US_DOCUMENTS_MAIL_KEY_FILE`); 32 random bytes, never replaced once written.
 const MAIL_KEY: &str = "documents-mail.key";
+/// The key Documents and Procurement both read to sign and check the hand-off of supplier
+/// e-invoices from received mail (`ERP4US_DOCUMENTS_PROCUREMENT_INTAKE_KEY_FILE`,
+/// `ERP4US_PROCUREMENT_MAIL_INTAKE_KEY_FILE`); 32 random bytes.
+const INTAKE_KEY: &str = "procurement-intake.key";
 
-/// Create the mail key of an installation that has none; an existing key stays, since the
-/// stored passwords cannot be read without it.
-pub(super) fn mail_key(dir: &Path) -> Result<(), StackError> {
+/// Create the mail key and the intake key of an installation that lacks them; an existing key
+/// stays, since the stored mailbox passwords cannot be read without the mail key.
+pub(super) fn keys(dir: &Path) -> Result<(), StackError> {
     let secrets = dir.join("secrets");
-    if fs::symlink_metadata(secrets.join(MAIL_KEY)).is_ok() {
-        return Ok(());
+    for name in [MAIL_KEY, INTAKE_KEY] {
+        if fs::symlink_metadata(secrets.join(name)).is_ok() {
+            continue;
+        }
+        let mut key = [0; 32];
+        getrandom::fill(&mut key).map_err(|_| StackError::Random)?;
+        write(&secrets, name, &key, MOUNTED)?;
     }
-    let mut key = [0; 32];
-    getrandom::fill(&mut key).map_err(|_| StackError::Random)?;
-    write(&secrets, MAIL_KEY, &key, MOUNTED)
+    Ok(())
 }
 
 pub(super) fn random_hex(bytes: usize) -> Result<String, StackError> {
@@ -277,7 +285,7 @@ pub(super) fn populate(dir: &Path, install: &Install, state: &Path) -> Result<()
     write(&secrets, "model-provider.key", b"", MOUNTED)?;
     // Empty: mail is off until an operator lists the company mailboxes here.
     write(&secrets, MAIL_FILE, b"", MOUNTED)?;
-    mail_key(dir)?;
+    keys(dir)?;
     certificates(&secrets, &tls, &install.host)?;
 
     let password = random_hex(16)?;
