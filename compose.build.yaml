@@ -1,8 +1,8 @@
-# Development fallback only: build the erp4us images from source checkouts instead of
+# Development fallback only: build the NABS images from source checkouts instead of
 # pulling the digests in images.lock. Selected by
-#   erpctl up --build-from BACKEND_CHECKOUT --ui-from UI_CHECKOUT
-# which tags the results erp4us-local/NAME:dev. Never use these images in production.
-x-backend: &backend ${ERP4US_BACKEND_DIR:-./.no-backend-checkout}
+#   nabsctl up --build-from BACKEND_CHECKOUT --ui-from UI_CHECKOUT
+# which tags the results nabs-local/NAME:dev. Never use these images in production.
+x-backend: &backend ${NABS_BACKEND_DIR:-./.no-backend-checkout}
 
 services:
   master-data:
@@ -24,4 +24,4 @@ services:
   diagnostics:
     build: {context: *backend, dockerfile: services/diagnostics/Dockerfile}
   ui:
-    build: {context: "${ERP4US_UI_DIR:-./.no-ui-checkout}"}
+    build: {context: "${NABS_UI_DIR:-./.no-ui-checkout}"}

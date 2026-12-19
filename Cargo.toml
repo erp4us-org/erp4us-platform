@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/erpctl"]
+members = ["crates/nabsctl"]
 resolver = "3"
 
 [workspace.package]

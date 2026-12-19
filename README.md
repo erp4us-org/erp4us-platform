@@ -1,6 +1,6 @@
-# erp4us Platform
+# NABS Platform
 
-Self-host the open-source ERP [erp4us](https://github.com/erp4us-org/erp4us) with `erpctl`,
+Self-host the open-source ERP [NABS — Not Another Business System](https://github.com/notbs-org/core) with `nabsctl`,
 [`compose.yaml`](compose.yaml) and the images pinned in [`images.lock`](images.lock).
 Early development: use synthetic data only.
 
@@ -9,20 +9,20 @@ Early development: use synthetic data only.
 On an x86-64 Linux host with the local container daemon and Compose plugin:
 
 ```sh
-git clone https://github.com/erp4us-org/erp4us-platform
-cd erp4us-platform
-curl -fsSL -o erpctl https://github.com/erp4us-org/erp4us-platform/releases/download/erpctl-latest/erpctl
-sudo install -m 0755 erpctl /usr/local/bin/erpctl
-erpctl init
-erpctl up --profile all
-erpctl status
+git clone https://github.com/notbs-org/platform
+cd platform
+curl -fsSL -o nabsctl https://github.com/notbs-org/platform/releases/download/nabsctl-latest/nabsctl
+sudo install -m 0755 nabsctl /usr/local/bin/nabsctl
+nabsctl init
+nabsctl up --profile all
+nabsctl status
 ```
 
-Trust `.erp4us/stack/tls/ca.pem` locally. Open <https://erp4us.localhost> as `admin`
-with the temporary password from `.erp4us/stack/admin-password`. `erpctl down`
+Trust `.nabs/stack/tls/ca.pem` locally. Open <https://nabs.localhost> as `admin`
+with the temporary password from `.nabs/stack/admin-password`. `nabsctl down`
 stops the stack and keeps the data.
 
-See the [installation guide](https://erp4us.org/docs/install/) and
+See the [installation guide](https://notbs.org/docs/install/) and
 [operations](docs/operations.md) for profiles, demo data, access, updates and recovery.
 
 ## Develop
@@ -31,8 +31,8 @@ See the [installation guide](https://erp4us.org/docs/install/) and
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
-cargo build --locked -p erpctl
-python3 -B tests/integration/self_host.py --erpctl target/debug/erpctl --check-config
+cargo build --locked -p nabsctl
+python3 -B tests/integration/self_host.py --nabsctl target/debug/nabsctl --check-config
 ```
 
 Licensed under [Apache-2.0](LICENSE). See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).

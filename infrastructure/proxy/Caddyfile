@@ -1,5 +1,5 @@
 # TLS entry point of the self-hosted stack. The only published ports; everything else
-# stays on private Compose networks. erpctl init issues the certificate.
+# stays on private Compose networks. nabsctl init issues the certificate.
 {
 	admin off
 	auto_https disable_redirects
@@ -8,8 +8,8 @@
 	persist_config off
 }
 
-{$ERP4US_HOST} {
-	tls /etc/erp4us/tls/site.pem /run/erp4us/site.key
+{$NABS_HOST} {
+	tls /etc/nabs/tls/site.pem /run/nabs/site.key
 
 	header {
 		Strict-Transport-Security "max-age=31536000"
@@ -42,7 +42,7 @@
 				header {
 					Cache-Control no-store
 					Retry-After 15
-					ERP4US-Maintenance on
+					NABS-Maintenance on
 					Content-Type application/json
 				}
 				respond `{"reason":"maintenance"}` 503
@@ -54,7 +54,7 @@
 			header {
 				Cache-Control no-store
 				Retry-After 15
-				ERP4US-Maintenance on
+				NABS-Maintenance on
 			}
 			root * /etc/caddy
 			rewrite * /maintenance.html
@@ -74,7 +74,7 @@
 			respond 404
 		}
 
-		# The running release for the Workspace footer; erpctl sets it from the release tag.
+		# The running release for the Workspace footer; nabsctl sets it from the release tag.
 		handle /release.json {
 			header Content-Type application/json
 			header Cache-Control no-store
@@ -96,9 +96,9 @@
 		handle @workspaceProbe {
 			header {
 				Cache-Control no-store
-				X-Erp4us-Workspace-Assistant-Contract assistant-v1
-				X-Erp4us-Workspace-Intent-Contract read-v1
-				X-Erp4us-Workspace-Article-Evidence-Contract article-evidence-v1
+				X-Nabs-Workspace-Assistant-Contract assistant-v1
+				X-Nabs-Workspace-Intent-Contract read-v1
+				X-Nabs-Workspace-Article-Evidence-Contract article-evidence-v1
 			}
 			respond 204
 		}
@@ -115,9 +115,9 @@
 }
 
 # Keycloak administration console. Compose publishes this port on 127.0.0.1 unless
-# `erpctl up --expose-keycloak-admin`.
-{$ERP4US_HOST}:8444 {
-	tls /etc/erp4us/tls/site.pem /run/erp4us/site.key
+# `nabsctl up --expose-keycloak-admin`.
+{$NABS_HOST}:8444 {
+	tls /etc/nabs/tls/site.pem /run/nabs/site.key
 
 	header {
 		Strict-Transport-Security "max-age=31536000"

@@ -3,11 +3,11 @@
 set -eu
 umask 077
 root=$(CDPATH='' cd "$(dirname "$0")/../.." && pwd)
-theme="$root/infrastructure/keycloak/themes/erp4us-v1"
+theme="$root/infrastructure/keycloak/themes/nabs-v1"
 browser="$root/tests/integration/keycloak-theme"
 
-port=${ERP4US_THEME_PORT:-29443}
-callback_port=${ERP4US_THEME_CALLBACK_PORT:-29444}
+port=${NABS_THEME_PORT:-29443}
+callback_port=${NABS_THEME_CALLBACK_PORT:-29444}
 for candidate in "$port" "$callback_port"; do
     case "$candidate" in
         ''|0*|*[!0-9]*|??????*) echo 'Use ports between 1024 and 65535.' >&2; exit 2 ;;
@@ -23,8 +23,8 @@ if [ ! -x "$browser/node_modules/.bin/playwright" ]; then
     exit 1
 fi
 origin="https://127.0.0.1:$port"
-fixture=$(mktemp -d "${TMPDIR:-/tmp}/erp4us-theme.XXXXXX")
-image="erp4us-theme-rehearsal:${fixture##*.}"
+fixture=$(mktemp -d "${TMPDIR:-/tmp}/nabs-theme.XXXXXX")
+image="nabs-theme-rehearsal:${fixture##*.}"
 cleanup() {
     status=$?
     if [ -s "$fixture/container.cid" ]; then
@@ -45,7 +45,7 @@ trap 'exit 143' TERM
 # building Keycloak from source with Maven takes long and depends on Maven Central.
 context="$root/infrastructure/preview-identity"
 source_tag=$(cat "$context/Dockerfile" "$context/guava-dependency.patch" | sha256sum | cut -c1-16)
-prebuilt="${ERP4US_PREVIEW_IDENTITY_REPOSITORY:-ghcr.io/erp4us-org/erp4us-preview-keycloak}:src-$source_tag"
+prebuilt="${NABS_PREVIEW_IDENTITY_REPOSITORY:-ghcr.io/notbs-org/preview-keycloak}:src-$source_tag"
 if docker pull --platform linux/amd64 "$prebuilt" >/dev/null 2>&1; then
     docker tag "$prebuilt" "$image"
     docker image rm "$prebuilt" >/dev/null
@@ -57,10 +57,10 @@ image_id=$(docker image inspect --format '{{.Id}}' "$image")
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=127.0.0.1' \
     -addext 'subjectAltName=IP:127.0.0.1' -keyout "$fixture/tls.key" -out "$fixture/tls.crt" 2>/dev/null
 
-export ERP4US_THEME_ORIGIN="$origin"
-export ERP4US_THEME_CALLBACK_PORT="$callback_port"
-ERP4US_THEME_PASSWORD="Theme-$(openssl rand -hex 20)"
-export ERP4US_THEME_PASSWORD
+export NABS_THEME_ORIGIN="$origin"
+export NABS_THEME_CALLBACK_PORT="$callback_port"
+NABS_THEME_PASSWORD="Theme-$(openssl rand -hex 20)"
+export NABS_THEME_PASSWORD
 python3 - "$fixture/theme-check-realm.json" <<'PY'
 import json
 import os
@@ -73,20 +73,20 @@ def user(username, required_actions=()):
         "username": username, "enabled": True, "firstName": "Theme", "lastName": "Check",
         "email": f"{username}@example.test",
         "requiredActions": list(required_actions),
-        "credentials": [{"type": "password", "value": os.environ["ERP4US_THEME_PASSWORD"]}],
+        "credentials": [{"type": "password", "value": os.environ["NABS_THEME_PASSWORD"]}],
     }
 
 
 Path(sys.argv[1]).write_text(json.dumps({
-    "realm": "theme-check", "enabled": True, "displayName": "erp4us",
+    "realm": "theme-check", "enabled": True, "displayName": "NABS",
     "registrationAllowed": False,
-    "loginTheme": "erp4us-v1", "internationalizationEnabled": True,
+    "loginTheme": "nabs-v1", "internationalizationEnabled": True,
     "supportedLocales": ["en", "de"], "defaultLocale": "en", "resetPasswordAllowed": True,
     "clients": [{
         "clientId": "theme-browser", "protocol": "openid-connect",
         "publicClient": True, "standardFlowEnabled": True,
         "directAccessGrantsEnabled": False, "implicitFlowEnabled": False,
-        "redirectUris": [f"http://127.0.0.1:{os.environ['ERP4US_THEME_CALLBACK_PORT']}/return"],
+        "redirectUris": [f"http://127.0.0.1:{os.environ['NABS_THEME_CALLBACK_PORT']}/return"],
         "attributes": {"pkce.code.challenge.method": "S256"},
     }],
     "users": [user("theme-reader"), user("theme-update", ("UPDATE_PASSWORD",))],
@@ -98,7 +98,7 @@ docker run -d --pull never --platform linux/amd64 --cidfile "$fixture/container.
     --cap-drop ALL --security-opt no-new-privileges:true --memory 768m --cpus 2 \
     -e 'JAVA_OPTS_KC_HEAP=-Xms96m -Xmx384m' \
     -p "127.0.0.1:$port:8443" \
-    --mount "type=bind,src=$theme,dst=/opt/keycloak/themes/erp4us-v1,readonly" \
+    --mount "type=bind,src=$theme,dst=/opt/keycloak/themes/nabs-v1,readonly" \
     --mount "type=bind,src=$fixture/tls.crt,dst=/opt/keycloak/theme-check.crt,readonly" \
     --mount "type=bind,src=$fixture/tls.key,dst=/opt/keycloak/theme-check.key,readonly" \
     --mount "type=bind,src=$fixture/theme-check-realm.json,dst=/opt/keycloak/data/import/theme-check-realm.json,readonly" \

@@ -1,9 +1,9 @@
-"""Print the notes of a new release: the `Changelog:` lines of the erp4us and erp4us-ui
+"""Print the notes of a new release: the `Changelog:` lines of the core and ui
 pull requests merged between the commits two images.lock files pin.
 
 Usage: release_notes.py OLD_LOCK NEW_LOCK  (OLD_LOCK may be an empty file)
 Lines: `- GROUP: TEXT`, GROUP a backend service (from services/NAME/ paths), `backend`
-for other backend changes, or `ui`. erpctl reads them from the release tag.
+for other backend changes, or `ui`. nabsctl reads them from the release tag.
 """
 
 import json
@@ -11,10 +11,10 @@ import re
 import subprocess
 import sys
 
-ORG = "erp4us-org"
+ORG = "notbs-org"
 SOURCES = {
-    "erp4us": re.compile(r"/erp4us-runtime-[a-z0-9-]+:([0-9a-f]{40})@"),
-    "erp4us-ui": re.compile(r"/workspace-ui:([0-9a-f]{40})@"),
+    "core": re.compile(r"/runtime-[a-z0-9-]+:([0-9a-f]{40})@"),
+    "ui": re.compile(r"/workspace-ui:([0-9a-f]{40})@"),
 }
 CHANGELOG = re.compile(r"^\s*Changelog:\s*(\S.{0,299}?)\s*$", re.MULTILINE)
 SERVICE = re.compile(r"^services/([a-z0-9-]+)/")
@@ -40,7 +40,7 @@ def commit(lock, pattern):
 
 
 def groups(repo, number):
-    if repo == "erp4us-ui":
+    if repo == "ui":
         return ["ui"]
     files = api(f"repos/{ORG}/{repo}/pulls/{number}/files")
     names = sorted({m.group(1) for f in files if (m := SERVICE.match(f["filename"]))})

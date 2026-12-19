@@ -3,9 +3,9 @@ import { createServer } from 'node:http';
 import { expect, test } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 
-const origin = process.env.ERP4US_THEME_ORIGIN ?? '';
-const password = process.env.ERP4US_THEME_PASSWORD ?? '';
-const callbackPort = Number(process.env.ERP4US_THEME_CALLBACK_PORT);
+const origin = process.env.NABS_THEME_ORIGIN ?? '';
+const password = process.env.NABS_THEME_PASSWORD ?? '';
+const callbackPort = Number(process.env.NABS_THEME_CALLBACK_PORT);
 const callback = `http://127.0.0.1:${callbackPort}/return`;
 const unexpectedOrigins = new Set();
 if (
@@ -62,7 +62,7 @@ function authorize() {
 }
 
 async function hasTheme(page) {
-  await expect(page.locator('#kc-header-wrapper')).toHaveText('erp4us');
+  await expect(page.locator('#kc-header-wrapper')).toHaveText('NABS');
   await expect(page.locator('body')).toHaveCSS(
     '--erp-primary',
     await page
@@ -109,7 +109,7 @@ test('real Keycloak desktop theme leaves rejected and successful OIDC flows inta
     receiver.listen(callbackPort, '127.0.0.1', resolve);
   });
   try {
-    const assets = ['erp4us-symbol.svg', 'process-flow.svg'].map((name) =>
+    const assets = ['nabs-symbol.svg', 'process-flow.svg'].map((name) =>
       page.waitForResponse((response) =>
         response.url().startsWith(`${origin}/resources/`) &&
         new URL(response.url()).pathname.endsWith(`/${name}`),
@@ -127,9 +127,9 @@ test('real Keycloak desktop theme leaves rejected and successful OIDC flows inta
       );
     });
     expect(hasDecor).toBe(true);
-    await expect(page.locator('.erp4us-footer a')).toHaveAttribute(
+    await expect(page.locator('.nabs-footer a')).toHaveAttribute(
       'href',
-      'https://erp4us-org.github.io/docs/',
+      'https://notbs-org.github.io/docs/',
     );
     await scan(page);
     await page.screenshot({ path: testInfo.outputPath('sign-in-desktop.png') }); // No credentials entered.

@@ -1,6 +1,6 @@
 name: Release
 # Names every images.lock on main: an annotated tag YYYY.MM.DD.N whose message holds the
-# release notes (`- group: text`, read by erpctl on the host) and a GitHub release.
+# release notes (`- group: text`, read by nabsctl on the host) and a GitHub release.
 on:
   push:
     branches: [main]
@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   tag:
-    if: github.repository == 'erp4us-org/erp4us-platform'
+    if: github.repository == 'notbs-org/platform'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:

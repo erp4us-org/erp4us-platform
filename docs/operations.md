@@ -1,9 +1,9 @@
 # Operations
 
-Installing, updating, backing up and stopping erp4us (synthetic data only; no
+Installing, updating, backing up and stopping NABS (synthetic data only; no
 production release yet). The release manifest is [`images.lock`](../images.lock): every
-erp4us image pinned by digest, versioned together with `compose.yaml`. Each change
-to `images.lock` on `main` gets a `YYYY.MM.DD.N` release tag. `erpctl status`
+NABS image pinned by digest, versioned together with `compose.yaml`. Each change
+to `images.lock` on `main` gets a `YYYY.MM.DD.N` release tag. `nabsctl status`
 shows the installed release, the checkout release and individual service differences.
 
 ## Ground rules
@@ -12,14 +12,14 @@ shows the installed release, the checkout release and individual service differe
   one daemon and one Compose project name for the life of an installation.
 - Images are pulled by the digests in `images.lock`; a normal install needs no build. Only the proxy
   publishes ports, on loopback unless `init --listen` says otherwise.
-- Keep `.erp4us/` (generated credentials, TLS keys) private (mode `0700`/`0600`),
+- Keep `.nabs/` (generated credentials, TLS keys) private (mode `0700`/`0600`),
   out of Git and logs.
 - Never run `docker compose down --volumes` on a retained installation.
 
 ## Self-hosted install
 
-The [quickstart](../README.md#quickstart) runs `erpctl init` and `erpctl up --profile all` in
-the erp4us-platform directory. `init` writes everything into `.erp4us/` (git-ignored,
+The [quickstart](../README.md#quickstart) runs `nabsctl init` and `nabsctl up --profile all` in
+the platform directory. `init` writes everything into `.nabs/` (git-ignored,
 `0700`): `deployment.json` and `stack/` with
 
 | File | Content |
@@ -32,7 +32,7 @@ the erp4us-platform directory. `init` writes everything into `.erp4us/` (git-ign
 | `workspace-models.json`, `mail-analysis.json`, `approval.json`, `demo-oidc.json` | Assistant, mail analysis, observer and Workspace sign-in settings |
 
 Files mounted into containers are `0644` inside the private directory because the
-containers run as other users. `.erp4us/` is the only copy of the secrets, so back it
+containers run as other users. `.nabs/` is the only copy of the secrets, so back it
 up together with the volumes (see [Update, backup and restore](#update-backup-and-restore)). `init --host erp.example.com [--port 443] [--listen 0.0.0.0]` sets the
 public name; the certificate comes from the local CA, so import `tls/ca.pem` in browsers
 or put a trusted TLS proxy in front. Running `init` again keeps the existing settings. Choose a new directory for
@@ -43,14 +43,14 @@ images in `images.lock`, starts the core (MongoDB, NATS, Keycloak with PostgreSQ
 Master Data, Registry with the model gateway, Documents with Garage, Workspace UI, Caddy)
 plus the profiles and waits until every health check passes. Only Caddy publishes
 ports, and `up` prints the administration endpoints and whether they are exposed. `down` stops everything and keeps the data; `down --volumes` deletes it.
-`compose -- ARGS` runs any Compose subcommand, e.g. `erpctl compose -- logs keycloak`.
+`compose -- ARGS` runs any Compose subcommand, e.g. `nabsctl compose -- logs keycloak`.
 
 Users sign in through Keycloak at `https://HOST/` and are signed out after 2 hours without
 activity, at the latest after 12 hours (set on every start by `identity-setup`). The Keycloak administration console is
 not served there: it is at `https://HOST:8444/admin/`, published on 127.0.0.1 only (user
 `admin`, password `KEYCLOAK_ADMIN_PASSWORD` in `compose.env`). From another machine, open
 an SSH tunnel (`ssh -L 8444:127.0.0.1:8444 SERVER`) and let HOST resolve to 127.0.0.1 there.
-`erpctl up --expose-keycloak-admin` publishes it on the listen address instead; `update`
+`nabsctl up --expose-keycloak-admin` publishes it on the listen address instead; `update`
 keeps the choice of the last `up`.
 
 Users and roles are managed in the Workspace (Administration → Users and Roles) or with
@@ -58,18 +58,18 @@ the users API of Registry (`/v1/admin/users`, `/v1/admin/roles`). Keycloak keeps
 accounts; Registry keeps who has which role and writes the effective grants to the
 `identity-principals` volume, which every owner re-reads within seconds. On its first
 start Registry gives `admin` the Administrator role. Registry reaches Keycloak with the
-client `erp4us-users` (realm-management `view-users`, `manage-users`, `view-events`),
+client `nabs-users` (realm-management `view-users`, `manage-users`, `view-events`),
 whose secret `KEYCLOAK_USERS_CLIENT_SECRET` is in `compose.env`; `identity-setup` creates
 or updates that client on every start.
 
 For the first administrator and for scripts, the same works on the command line while
-the stack runs: `erpctl user add --email E --first-name F --last-name L --role purchasing`
-(prints the first password once), `erpctl user remove --email E`, `erpctl user list` and
-`erpctl role list`. They run Registry's own checks inside its container, so the last user
+the stack runs: `nabsctl user add --email E --first-name F --last-name L --role purchasing`
+(prints the first password once), `nabsctl user remove --email E`, `nabsctl user list` and
+`nabsctl role list`. They run Registry's own checks inside its container, so the last user
 administrator cannot be removed there either (exit status 10).
 
-Start Sales and Inventory first, for example with `erpctl up --profile all`.
-`erpctl demo-data [--profile machine-builder|small-shop] [--users FILE]` loads the Backend's synthetic seed (articles, partners, stock, open quotations) into an empty company through the owner APIs and applies roles and users from an operator file (see `--help`); with `machine-builder` and a Backend that offers it, the demo has two companies: the German one in the installation's company, which the Workspace opens after sign-in, and the English one in a second company of the same tenant, selectable in the company switcher; the file's roles and users apply to both. The assistant works only in the installation's company; `erpctl reset` deletes the data volumes but keeps `.erp4us/`, only on a deployment created with `erpctl init --disposable`, and asks for the host name unless `--yes`.
+Start Sales and Inventory first, for example with `nabsctl up --profile all`.
+`nabsctl demo-data [--profile machine-builder|small-shop] [--users FILE]` loads the Backend's synthetic seed (articles, partners, stock, open quotations) into an empty company through the owner APIs and applies roles and users from an operator file (see `--help`); with `machine-builder` and a Backend that offers it, the demo has two companies: the German one in the installation's company, which the Workspace opens after sign-in, and the English one in a second company of the same tenant, selectable in the company switcher; the file's roles and users apply to both. The assistant works only in the installation's company; `nabsctl reset` deletes the data volumes but keeps `.nabs/`, only on a deployment created with `nabsctl init --disposable`, and asks for the host name unless `--yes`.
 
 On a disposable deployment the users file may mark one user as the public demo account. Its password may be shorter than 12 characters, and the Keycloak login page shows "Demo access: EMAIL / PASSWORD" with a "Sign in as demo" button that fills in and submits the normal login form:
 
@@ -79,7 +79,7 @@ On a disposable deployment the users file may mark one user as the public demo a
             "roles": ["Visitor"], "password_file": "demo.pw", "public_demo": true}]}
 ```
 
-(`echo -n demo > demo.pw; chmod 600 demo.pw` next to the file.) The login name is the email. `demo-data` then sets the realm's password policy to `length(N) and notUsername` for a password of N < 12 characters, selects the login theme `erp4us-demo-v1`, stores the account in the realm attributes that theme reads and sets the account's password from the file on every run, also for an existing account; its role comes from the file as for any user. Without `public_demo` in the file it puts back `length(12) and notUsername` and `erp4us-v1`. `demo-data` refuses `public_demo` on a deployment that is not disposable, and more than one such user; those keep the standard policy. `erpctl reset` starts with the standard realm again; run `demo-data --users` afterwards.
+(`echo -n demo > demo.pw; chmod 600 demo.pw` next to the file.) The login name is the email. `demo-data` then sets the realm's password policy to `length(N) and notUsername` for a password of N < 12 characters, selects the login theme `nabs-demo-v1`, stores the account in the realm attributes that theme reads and sets the account's password from the file on every run, also for an existing account; its role comes from the file as for any user. Without `public_demo` in the file it puts back `length(12) and notUsername` and `nabs-v1`. `demo-data` refuses `public_demo` on a deployment that is not disposable, and more than one such user; those keep the standard policy. `nabsctl reset` starts with the standard realm again; run `demo-data --users` afterwards.
 
 Open tasks ("Meine Aufgaben") belong to an area: the predefined roles `sales`, `purchasing` and `warehouse`, plus own roles that may do the step (such as `Visitor` above). With one person in an area everything is theirs; with two or more the tasks are shared, one person can take a task over and the others' tasks open again while that person is absent. To show this in the demo, give the file two people in purchasing, each with a password file:
 
@@ -94,15 +94,15 @@ Roles are given by name or ID. The seed loads the open work (blocked and overdue
 
 The assistant uses a deterministic test model until a provider is configured: copy
 `infrastructure/local-services/models.provider.example.yaml` outside Git, then set
-`ERP4US_MODEL_GATEWAY_CONFIG` (the copy), `ERP4US_MODEL_PROVIDER_KEY_FILE` (a file with
-the provider key) and `ERP4US_MODEL_EGRESS_INTERNAL=false` in `compose.env`, set the
-prices in `workspace-models.json` and run `erpctl up` again with your usual profiles.
+`NABS_MODEL_GATEWAY_CONFIG` (the copy), `NABS_MODEL_PROVIDER_KEY_FILE` (a file with
+the provider key) and `NABS_MODEL_EGRESS_INTERNAL=false` in `compose.env`, set the
+prices in `workspace-models.json` and run `nabsctl up` again with your usual profiles.
 
 With a provider configured, Documents also sorts each received mail with the gateway's
 cheap, fast route `erp-fast` (type, priority, a one-line summary, the articles a customer
-asks for); give that route a small model in your copy. `erpctl` switches this on by itself
-once `ERP4US_MODEL_GATEWAY_CONFIG` is set. `DOCUMENTS_MAIL_ANALYSIS_CONFIG=off` in
-`compose.env` switches it off (rules only); `DOCUMENTS_MAIL_ANALYSIS_CONFIG=/etc/erp4us/mail-analysis.json`
+asks for); give that route a small model in your copy. `nabsctl` switches this on by itself
+once `NABS_MODEL_GATEWAY_CONFIG` is set. `DOCUMENTS_MAIL_ANALYSIS_CONFIG=off` in
+`compose.env` switches it off (rules only); `DOCUMENTS_MAIL_ANALYSIS_CONFIG=/etc/nabs/mail-analysis.json`
 switches it on also with the test model. Route, monthly token limit and calls per minute
 are in `mail-analysis.json` in the stack directory; edits stay. Without the model, or when
 its budget is used up, mail is sorted by rules.
@@ -119,11 +119,11 @@ apply: 6 model calls (`max_model_calls`, at most 8), 5 tool calls (`max_tool_cal
 524,288 per session (`session_token_limit`), 2 questions at a time (`max_concurrent`) and
 30 model calls a minute (`model_calls_per_minute`). `max_input_bytes` (2,048–1,048,576) is
 optional and only lowers the prompt size derived from the profile. A value written in the
-file overrides its default; `erpctl init` writes `max_request_tokens` 36,864 and
+file overrides its default; `nabsctl init` writes `max_request_tokens` 36,864 and
 `session_token_limit` 262,144. With a value outside these bounds the assistant stays off
 (invalid limits).
 
-For file-managed company mail, `secrets/mail.json` (or the file named by `ERP4US_DOCUMENTS_MAIL_FILE` in `compose.env`) lists the companies' mailboxes; keep it outside Git, then run `erpctl up` with your usual profiles and test each mailbox in Administration. A company has 1 to 20 mailboxes, each with one or more purposes: `sales`, `purchasing`, `invoices_in` (supplier invoices), `invoices_out` (own invoices and reminders), `service` and `general`. Received mail is routed to the people of its purpose; sent mail leaves from the first enabled mailbox with the matching purpose, else from one with `general`, else from the first enabled mailbox. One mailbox may carry every purpose, or the company splits them:
+For file-managed company mail, `secrets/mail.json` (or the file named by `NABS_DOCUMENTS_MAIL_FILE` in `compose.env`) lists the companies' mailboxes; keep it outside Git, then run `nabsctl up` with your usual profiles and test each mailbox in Administration. A company has 1 to 20 mailboxes, each with one or more purposes: `sales`, `purchasing`, `invoices_in` (supplier invoices), `invoices_out` (own invoices and reminders), `service` and `general`. Received mail is routed to the people of its purpose; sent mail leaves from the first enabled mailbox with the matching purpose, else from one with `general`, else from the first enabled mailbox. One mailbox may carry every purpose, or the company splits them:
 
 ```json
 [{"tenant_id": "…", "organization_id": "…", "mailboxes": [
@@ -134,33 +134,33 @@ For file-managed company mail, `secrets/mail.json` (or the file named by `ERP4US
    "imap": {…}, "smtp": {…}}]}]
 ```
 
-`id` is 1–40 lowercase letters, digits or `-` and stays fixed for the mailbox; `name`, `enabled` (default `true`), `folder` (default `INBOX`) and `trash_folder` (default `Trash`; mail deleted in erp4us is moved there and the folder is created when missing) are optional; `tls` is `tls`, `starttls` or `none`. The earlier form with one mailbox per company, `[{"tenant_id", "organization_id", "imap": {…}, "smtp": {…}}]`, stays valid: it is the mailbox `default` with every purpose.
-Administrators can instead set a company's mailboxes in Administration → Mail; the passwords are encrypted with `secrets/documents-mail.key`, which erpctl creates once and the backup keeps (without it they must be entered again), and the mail file still wins for the companies it lists. A mailbox set up before several mailboxes existed is taken over as `default`.
+`id` is 1–40 lowercase letters, digits or `-` and stays fixed for the mailbox; `name`, `enabled` (default `true`), `folder` (default `INBOX`) and `trash_folder` (default `Trash`; mail deleted in NABS is moved there and the folder is created when missing) are optional; `tls` is `tls`, `starttls` or `none`. The earlier form with one mailbox per company, `[{"tenant_id", "organization_id", "imap": {…}, "smtp": {…}}]`, stays valid: it is the mailbox `default` with every purpose.
+Administrators can instead set a company's mailboxes in Administration → Mail; the passwords are encrypted with `secrets/documents-mail.key`, which nabsctl creates once and the backup keeps (without it they must be entered again), and the mail file still wins for the companies it lists. A mailbox set up before several mailboxes existed is taken over as `default`.
 
-Supplier e-invoices attached to mail received in an `invoices_in` or `general` mailbox go to the supplier invoice check of Purchasing on their own. Documents signs each hand-off with `secrets/procurement-intake.key` (32 random bytes that erpctl creates once, `erpctl update` adds to older installations and the backup keeps), which Procurement reads to check it; without the `purchasing` profile the e-invoices stay with the mail. `documents-relay` publishes the mail events (received, matched, assigned, done, deleted) as `v1.business.<tenant>.documents.event.mail.<action>.v1` without the mail text.
+Supplier e-invoices attached to mail received in an `invoices_in` or `general` mailbox go to the supplier invoice check of Purchasing on their own. Documents signs each hand-off with `secrets/procurement-intake.key` (32 random bytes that nabsctl creates once, `nabsctl update` adds to older installations and the backup keeps), which Procurement reads to check it; without the `purchasing` profile the e-invoices stay with the mail. `documents-relay` publishes the mail events (received, matched, assigned, done, deleted) as `v1.business.<tenant>.documents.event.mail.<action>.v1` without the mail text.
 
-For development only, `erpctl up --build-from ../erp4us --ui-from ../erp4us-ui`
+For development only, `nabsctl up --build-from ../core --ui-from ../ui`
 builds local images from sibling checkouts with `compose.build.yaml`.
 
 ## Update, backup and restore
 
-`images.lock` is the release: a new erp4us-platform checkout (`git pull`) brings new
-image digests, Compose services and administrator permissions. `erpctl update` applies it
+`images.lock` is the release: a new platform checkout (`git pull`) brings new
+image digests, Compose services and administrator permissions. `nabsctl update` applies it
 to the installation: it adds settings that the new release generates and the installation
 lacks to `compose.env` (existing values stay), gives the user `admin` the permissions of
 `infrastructure/identity/administrator.json` in `identity-policy.json` (other users stay
 as they are), pulls the images and recreates the remembered profiles, then waits for
-health. It reports the new settings and the changed images. Back up and verify the bundle before pulling. Refresh the `erpctl` binary as in the
-[quickstart](../README.md#quickstart), then run `erpctl update` and `erpctl status`.
+health. It reports the new settings and the changed images. Back up and verify the bundle before pulling. Refresh the `nabsctl` binary as in the
+[quickstart](../README.md#quickstart), then run `nabsctl update` and `nabsctl status`.
 
-`erpctl backup create` stops the stack for the time of the copy, writes
-`.erp4us/backups/TIMESTAMP/` (`0700`) and starts the stack again. The bundle holds
+`nabsctl backup create` stops the stack for the time of the copy, writes
+`.nabs/backups/TIMESTAMP/` (`0700`) and starts the stack again. The bundle holds
 `stack.tar` (settings, secrets, certificates), one archive per volume (business and sign-in databases,
 event streams, object storage, identity keys, managed grants and the Registry ledger), the `images.lock` it ran and
 `backup.json` with the SHA-256 of every file. Copy the directory off the host.
-`erpctl backup verify DIR` checks the files against `backup.json` without Docker.
+`nabsctl backup verify DIR` checks the files against `backup.json` without Docker.
 
-`erpctl --root NEW backup restore DIR` restores into an empty deployment: it verifies the
+`nabsctl --root NEW backup restore DIR` restores into an empty deployment: it verifies the
 bundle, requires the platform checkout to have the same `images.lock` (check out the
 matching release first, then `update`), creates `NEW` if needed, refuses an existing
 `stack/` or existing volumes, restores the files and volumes and starts the backed-up
@@ -175,15 +175,15 @@ the one `images.lock` names and the previous one, and can restart, update or rol
 one service after a confirmation. Diagnostics hands these to the host agent:
 
 ```sh
-erpctl agent    # keep running, e.g. as a systemd service of the operator user
+nabsctl agent    # keep running, e.g. as a systemd service of the operator user
 ```
 
-It listens on `.erp4us/stack/agent/agent.sock` and admits only the Diagnostics
+It listens on `.nabs/stack/agent/agent.sock` and admits only the Diagnostics
 container (user 10001). An update pulls the image of the checked-out `images.lock`
 (`git pull` first), recreates the service's containers and waits for health; if they do
 not become healthy it returns them to the previous image. Master Data, Registry,
 Documents, the Workspace UI, Sales, Purchasing, Inventory and Manufacturing are offered;
-Diagnostics, Keycloak and the one-shot jobs follow `erpctl update`. The agent logs every
+Diagnostics, Keycloak and the one-shot jobs follow `nabsctl update`. The agent logs every
 operation with the acting user on stderr and keeps the latest 50 in
 `stack/agent-history.json`, which the panel shows.
 
@@ -198,17 +198,17 @@ to `images.lock` again.
 ### The whole stack to a newer release
 
 Confirming a release automatically pauses access before the backup. No extra switch
-or message is needed. A direct `erpctl update` also pauses access. A healthy update
+or message is needed. A direct `nabsctl update` also pauses access. A healthy update
 reopens access unless maintenance was already on. After failure or rollback, check
-`erpctl maintenance status` and service health before `erpctl maintenance off`.
+`nabsctl maintenance status` and service health before `nabsctl maintenance off`.
 System can briefly lose its connection when its own services restart.
 
 When platform `main` has a newer release (the agent fetches it hourly), the admin panel
 offers to update the whole installation after a confirmation. The agent runs one fixed
-sequence: check free disk space (4 GiB), `erpctl backup create`, fast-forward the platform
-checkout to the release tag, download the `erpctl` of `erpctl-latest` (checked against its
-SHA-256) into `stack/bin/erpctl` and run its `update`, which waits for health. If applying the new release fails, it attempts to restore the checkout and run
-`update` with the previous binary. Check `erpctl status` and service health before resuming work. The backup stays.
+sequence: check free disk space (4 GiB), `nabsctl backup create`, fast-forward the platform
+checkout to the release tag, download the `nabsctl` of `nabsctl-latest` (checked against its
+SHA-256) into `stack/bin/nabsctl` and run its `update`, which waits for health. If applying the new release fails, it attempts to restore the checkout and run
+`update` with the previous binary. Check `nabsctl status` and service health before resuming work. The backup stays.
 The agent updates only to the newest release it found itself, and only
 from a checkout without local commits. After a verified update the agent exits so that
 systemd starts it again; use the managed binary shown below to pick up the new version.
@@ -216,30 +216,30 @@ systemd starts it again; use the managed binary shown below to pick up the new v
 Before first starting the example unit, copy the installed binary as the operator:
 
 ```sh
-install -Dm755 /usr/local/bin/erpctl .erp4us/stack/bin/erpctl
+install -Dm755 /usr/local/bin/nabsctl .nabs/stack/bin/nabsctl
 ```
 
-Example unit `/etc/systemd/system/erp4us-agent.service` (adjust user and paths):
+Example unit `/etc/systemd/system/nabs-agent.service` (adjust user and paths):
 
 ```ini
 [Unit]
-Description=erp4us host agent
+Description=NABS host agent
 After=docker.service
 
 [Service]
-User=erp4us
-WorkingDirectory=/opt/erp4us-platform
-ExecStart=/opt/erp4us-platform/.erp4us/stack/bin/erpctl agent
+User=nabs
+WorkingDirectory=/opt/platform
+ExecStart=/opt/platform/.nabs/stack/bin/nabsctl agent
 Restart=always
 
 [Install]
 WantedBy=multi-user.target
 ```
 
-## erpctl
+## nabsctl
 
-Build: `cargo build --locked --release -p erpctl`. Global flags: `--root DIR`
-(default `.erp4us`, private, operator-owned), `--platform-dir DIR` (default `.`) and
+Build: `cargo build --locked --release -p nabsctl`. Global flags: `--root DIR`
+(default `.nabs`, private, operator-owned), `--platform-dir DIR` (default `.`) and
 `--output text|json`.
 Errors go to stderr as text or, with `--output json`, as `{code, message}`; check the exit code first.
 
@@ -292,4 +292,4 @@ failover); one NATS with JetStream carries events.
 | `diagnostics` | Health checks and host agent requests | `diagnostics` | — |
 
 Validate without starting:
-`python3 -B tests/integration/self_host.py --erpctl target/debug/erpctl --check-config`.
+`python3 -B tests/integration/self_host.py --nabsctl target/debug/nabsctl --check-config`.

@@ -36,7 +36,7 @@ def request(address, method, path, body=None, headers=None):
 
 
 def admin(method, path, body=None, ok=(200,)):
-    headers = {"Authorization": f"Bearer {read('/run/erp4us/garage-admin-token')}"}
+    headers = {"Authorization": f"Bearer {read('/run/nabs/garage-admin-token')}"}
     if body is not None:
         body = json.dumps(body).encode()
         headers["Content-Type"] = "application/json"
@@ -101,7 +101,7 @@ def main():
             _, info = admin("POST", "/v1/bucket", {"globalAlias": bucket})
         admin("POST", "/v1/bucket/allow", {"bucketId": info["id"], "accessKeyId": key_id,
                                            "permissions": {"read": True, "write": True, "owner": False}})
-        probe = ".erp4us-init-probe"
+        probe = ".nabs-init-probe"
 
         def round_trip():
             if signed("PUT", bucket, probe, key_id, secret, b"ok")[0] != 200:

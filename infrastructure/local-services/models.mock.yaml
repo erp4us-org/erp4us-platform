@@ -1,4 +1,4 @@
-# Synthetic default: the erp4us profiles route to the local mock. No upstream, no key.
+# Synthetic default: the NABS profiles route to the local mock. No upstream, no key.
 model_list:
   - model_name: erp-assistant
     litellm_params:

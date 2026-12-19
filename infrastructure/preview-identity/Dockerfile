@@ -1,5 +1,5 @@
 # Temporary loopback-only source build. Return to a qualified upstream digest
-# when Keycloak ships the fix tracked in erp4us #121.
+# when Keycloak ships the fix tracked in core #121.
 FROM registry.access.redhat.com/ubi9/ubi@sha256:6636b79fba9e5044360366f189333c30b5ce528efd92c40c68b074592b971fcd AS source
 SHELL ["/bin/bash", "-e", "-u", "-o", "pipefail", "-c"]
 RUN dnf install -y git-core tar gzip unzip findutils \
@@ -71,10 +71,10 @@ COPY --from=assemble /tmp/null/rootfs/ /
 COPY --from=assemble --chown=1000:0 /opt/keycloak /opt/keycloak
 RUN echo "keycloak:x:0:root" >> /etc/group \
     && echo "keycloak:x:1000:0:keycloak user:/opt/keycloak:/sbin/nologin" >> /etc/passwd
-LABEL org.opencontainers.image.title="erp4us loopback preview identity" \
+LABEL org.opencontainers.image.title="NABS loopback preview identity" \
       org.opencontainers.image.source="https://github.com/keycloak/keycloak" \
       org.opencontainers.image.revision="e514445f9dcdabc5bdcf67cab56c1e49655de067" \
-      org.opencontainers.image.version="26.8.2-erp4us-guava33.8.0"
+      org.opencontainers.image.version="26.8.2-nabs-guava33.8.0"
 USER 1000
 EXPOSE 8080 8443 9000
 ENTRYPOINT ["/opt/keycloak/bin/kc.sh"]
