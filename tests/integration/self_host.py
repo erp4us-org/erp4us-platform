@@ -602,6 +602,13 @@ def demo(erpctl, root):
     elif "history" in seed:
         raise RuntimeError("The demo history should contain sales orders")
     print(f"    order board: {len(board.get('items', []))} cards; order file read: {bool(orders)}", flush=True)
+    # "Meine Aufgaben" through the ingress: the demo user is alone in its own role, so the
+    # history's open work (unconfirmed orders, quotations to convert) is theirs.
+    tasks = call.ok(200, "GET", "/v1/workspace/tasks")
+    if "history" in seed and not tasks.get("mine"):
+        raise RuntimeError(f"The demo history should give the demo user open tasks: {tasks!r:.400}")
+    print(f"    tasks: {len(tasks.get('mine', []))} mine, {len(tasks.get('unowned', []))} open in the area",
+          flush=True)
     if "history" in seed:
         # The pinned seed's counts, so the log shows what the demo contains.
         history = {key: value for key, value in seed["history"].items() if isinstance(value, (int, float))}
