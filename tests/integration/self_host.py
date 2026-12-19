@@ -602,6 +602,10 @@ def demo(erpctl, root):
     elif "history" in seed:
         raise RuntimeError("The demo history should contain sales orders")
     print(f"    order board: {len(board.get('items', []))} cards; order file read: {bool(orders)}", flush=True)
+    if "history" in seed:
+        # The pinned seed's counts, so the log shows what the demo contains.
+        history = {key: value for key, value in seed["history"].items() if isinstance(value, (int, float))}
+        print(f"    demo history: {json.dumps(history, sort_keys=True)}", flush=True)
     status, _ = call("POST", "/v1/admin/users", {"first_name": "No", "last_name": "Body",
                                                  "email": "no.body@example.com", "roles": []})
     if status != 403:
