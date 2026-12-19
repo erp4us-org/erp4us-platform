@@ -129,7 +129,7 @@ test('real Keycloak desktop theme leaves rejected and successful OIDC flows inta
     expect(hasDecor).toBe(true);
     await expect(page.locator('.nabs-footer a')).toHaveAttribute(
       'href',
-      'https://notbs-org.github.io/docs/',
+      'https://notbs.org/docs/',
     );
     await scan(page);
     await page.screenshot({ path: testInfo.outputPath('sign-in-desktop.png') }); // No credentials entered.
