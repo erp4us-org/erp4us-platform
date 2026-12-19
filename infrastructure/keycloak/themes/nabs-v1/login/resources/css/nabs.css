@@ -49,22 +49,40 @@
     margin: 0;
 }
 
+/* The realm name stays in the markup for assistive technology; the lockup shows it. */
 #keycloak-bg #kc-header-wrapper {
-    display: flex;
-    align-items: center;
-    gap: .65rem;
     color: var(--erp-ink) !important; /* Override the parent's forced light title. */
-    font: 700 1.65rem/1.2 system-ui, sans-serif;
-    text-transform: none;
-    letter-spacing: -.04em;
+    font-size: 0;
+    line-height: 0;
 }
 
 #keycloak-bg #kc-header-wrapper::before {
     content: "";
-    flex: none;
-    inline-size: 2.4rem;
-    block-size: 2.4rem;
-    background: url("../img/nabs-symbol.svg") no-repeat center / contain;
+    display: block;
+    inline-size: min(100%, 24rem);
+    aspect-ratio: 488 / 100;
+    background: url("../img/nabs-lockup.svg") no-repeat left center / contain;
+}
+
+.login-pf.pf-v5-theme-dark #keycloak-bg #kc-header-wrapper::before {
+    background-image: url("../img/nabs-lockup-dark.svg");
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    #keycloak-bg #kc-header-wrapper::before {
+        animation: nabs-rise .9s cubic-bezier(.2, .8, .2, 1) both;
+    }
+
+    #keycloak-bg .pf-v5-c-login__main {
+        animation: nabs-rise .9s .15s cubic-bezier(.2, .8, .2, 1) both;
+    }
+}
+
+@keyframes nabs-rise {
+    from {
+        opacity: 0;
+        transform: translateY(.75rem);
+    }
 }
 
 #keycloak-bg .pf-v5-c-login__main {

@@ -109,10 +109,10 @@ test('real Keycloak desktop theme leaves rejected and successful OIDC flows inta
     receiver.listen(callbackPort, '127.0.0.1', resolve);
   });
   try {
-    const assets = ['nabs-symbol.svg', 'process-flow.svg'].map((name) =>
+    const assets = [/\/nabs-lockup(-dark)?\.svg$/, /\/process-flow\.svg$/].map((name) =>
       page.waitForResponse((response) =>
         response.url().startsWith(`${origin}/resources/`) &&
-        new URL(response.url()).pathname.endsWith(`/${name}`),
+        name.test(new URL(response.url()).pathname),
       ),
     );
     const [, ...responses] = await Promise.all([page.goto(url), ...assets]);
