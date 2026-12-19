@@ -24,7 +24,7 @@ use super::{
 
 const ADMINISTRATOR: &str = include_str!("../../../../infrastructure/identity/administrator.json");
 /// Observer bundle that the local Registry approval names (as in the former local overlay).
-const OBSERVER_BUNDLE: &str = "2a1d0ad7b8ab85dd26e00d6f8123eedf2fedf7f39501bc9f2298a64be491e65f";
+const OBSERVER_BUNDLE: &str = "6fb0e873737e7b680753891a7f805288de5b5bdd78c04d3e57434e6037f017bb";
 /// Owner passwords and broker credentials, all random and only in compose.env.
 const PASSWORDS: [&str; 26] = [
     "MONGO_ROOT_PASSWORD",
