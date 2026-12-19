@@ -15,7 +15,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 #[derive(Parser)]
 #[command(
     version,
-    about = "Install and run NABS with the images pinned in images.lock"
+    about = "Install and run Not Another Business System with the images pinned in images.lock"
 )]
 struct Cli {
     #[arg(long, global = true, value_enum, default_value_t = Output::Text)]
@@ -347,7 +347,7 @@ fn run(
                 output,
                 &result,
                 format_args!(
-                    "NABS is running at {}\nSign in as {}; the first-login password is in {} \
+                    "Not Another Business System is running at {}\nSign in as {}; the first-login password is in {} \
                      (Keycloak asks you to replace it).\nTo avoid browser warnings, trust {}.\n{}",
                     result.url,
                     result.admin_user,
@@ -408,7 +408,7 @@ fn run(
                 output,
                 &result,
                 format_args!(
-                    "NABS is updated to release {} and running at {}\nNew settings: {}\nAdministrator permissions {}\nChanged images: {}\n{}",
+                    "Not Another Business System is updated to release {} and running at {}\nNew settings: {}\nAdministrator permissions {}\nChanged images: {}\n{}",
                     release_text(result.up.release.as_deref(), !result.up.built.is_empty()),
                     result.up.url,
                     list(result.added_settings.iter()),
@@ -453,7 +453,7 @@ fn run(
                     output,
                     &result,
                     format_args!(
-                        "Restored {} and started NABS at {}",
+                        "Restored {} and started Not Another Business System at {}",
                         list(result.volumes.iter()),
                         result.up.url
                     ),
@@ -538,7 +538,7 @@ fn run(
                 output,
                 &result,
                 format_args!(
-                    "All data deleted; NABS is running again, empty, at {}\nSign in as {} with the first-login password in {}",
+                    "All data deleted; Not Another Business System is running again, empty, at {}\nSign in as {} with the first-login password in {}",
                     result.url,
                     result.admin_user,
                     result.admin_password_file.display(),

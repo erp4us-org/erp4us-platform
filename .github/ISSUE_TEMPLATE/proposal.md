@@ -5,7 +5,7 @@ about: Describe a Platform technical proposal, options and acceptance criteria
 
 **Problem and affected Platform users or components:**
 
-For strategic requirements and cross-repository RFCs, open or link an issue in [the main NABS repository](https://github.com/notbs-org/core/issues).
+For strategic requirements and cross-repository RFCs, open or link an issue in [the main repository of Not Another Business System](https://github.com/notbs-org/core/issues).
 
 **Proposed approach and alternatives:**
 

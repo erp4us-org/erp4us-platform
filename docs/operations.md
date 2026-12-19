@@ -1,8 +1,8 @@
 # Operations
 
-Installing, updating, backing up and stopping NABS (synthetic data only; no
+Installing, updating, backing up and stopping Not Another Business System (synthetic data only; no
 production release yet). The release manifest is [`images.lock`](../images.lock): every
-NABS image pinned by digest, versioned together with `compose.yaml`. Each change
+image pinned by digest, versioned together with `compose.yaml`. Each change
 to `images.lock` on `main` gets a `YYYY.MM.DD.N` release tag. `nabsctl status`
 shows the installed release, the checkout release and individual service differences.
 
@@ -134,7 +134,7 @@ For file-managed company mail, `secrets/mail.json` (or the file named by `NABS_D
    "imap": {…}, "smtp": {…}}]}]
 ```
 
-`id` is 1–40 lowercase letters, digits or `-` and stays fixed for the mailbox; `name`, `enabled` (default `true`), `folder` (default `INBOX`) and `trash_folder` (default `Trash`; mail deleted in NABS is moved there and the folder is created when missing) are optional; `tls` is `tls`, `starttls` or `none`. The earlier form with one mailbox per company, `[{"tenant_id", "organization_id", "imap": {…}, "smtp": {…}}]`, stays valid: it is the mailbox `default` with every purpose.
+`id` is 1–40 lowercase letters, digits or `-` and stays fixed for the mailbox; `name`, `enabled` (default `true`), `folder` (default `INBOX`) and `trash_folder` (default `Trash`; mail deleted in Not Another Business System is moved there and the folder is created when missing) are optional; `tls` is `tls`, `starttls` or `none`. The earlier form with one mailbox per company, `[{"tenant_id", "organization_id", "imap": {…}, "smtp": {…}}]`, stays valid: it is the mailbox `default` with every purpose.
 Administrators can instead set a company's mailboxes in Administration → Mail; the passwords are encrypted with `secrets/documents-mail.key`, which nabsctl creates once and the backup keeps (without it they must be entered again), and the mail file still wins for the companies it lists. A mailbox set up before several mailboxes existed is taken over as `default`.
 
 Supplier e-invoices attached to mail received in an `invoices_in` or `general` mailbox go to the supplier invoice check of Purchasing on their own. Documents signs each hand-off with `secrets/procurement-intake.key` (32 random bytes that nabsctl creates once, `nabsctl update` adds to older installations and the backup keeps), which Procurement reads to check it; without the `purchasing` profile the e-invoices stay with the mail. `documents-relay` publishes the mail events (received, matched, assigned, done, deleted) as `v1.business.<tenant>.documents.event.mail.<action>.v1` without the mail text.
@@ -223,7 +223,7 @@ Example unit `/etc/systemd/system/nabs-agent.service` (adjust user and paths):
 
 ```ini
 [Unit]
-Description=NABS host agent
+Description=Not Another Business System host agent
 After=docker.service
 
 [Service]

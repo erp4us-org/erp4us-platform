@@ -1,6 +1,6 @@
-# NABS Platform
+# Not Another Business System Platform
 
-Self-host the open-source ERP [NABS — Not Another Business System](https://github.com/notbs-org/core) with `nabsctl`,
+Self-host the open-source ERP [Not Another Business System](https://github.com/notbs-org/core) with `nabsctl`,
 [`compose.yaml`](compose.yaml) and the images pinned in [`images.lock`](images.lock).
 Early development: use synthetic data only.
 

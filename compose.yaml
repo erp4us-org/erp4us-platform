@@ -1,4 +1,4 @@
-# NABS self-hosted stack. Start it with `nabsctl up`, which supplies the image digests
+# Self-hosted stack of Not Another Business System. Start it with `nabsctl up`, which supplies the image digests
 # from images.lock and the settings and secrets that `nabsctl init` generated.
 #
 # Services without a profile are the core: MongoDB, NATS, Keycloak, Master Data, the

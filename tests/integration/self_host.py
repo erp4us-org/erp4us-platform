@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install NABS with `nabsctl init` and `nabsctl up` and prove it end to end.
+"""Install Not Another Business System with `nabsctl init` and `nabsctl up` and prove it end to end.
 
 Usage:
   self_host.py --nabsctl PATH --check-config

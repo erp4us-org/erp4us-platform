@@ -1,4 +1,4 @@
-# NABS images for `nabsctl up`, pinned by digest: NAME=REGISTRY/REPOSITORY[:TAG]@sha256:DIGEST
+# Images for `nabsctl up`, pinned by digest: NAME=REGISTRY/REPOSITORY[:TAG]@sha256:DIGEST
 # Every entry must come from one tested set. An empty value means the image is not yet
 # published as part of such a set; `nabsctl up` then refuses unless the development
 # fallback builds it (--build-from / --ui-from). Third-party images are pinned in

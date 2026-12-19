@@ -1,4 +1,4 @@
-# Development fallback only: build the NABS images from source checkouts instead of
+# Development fallback only: build the images from source checkouts instead of
 # pulling the digests in images.lock. Selected by
 #   nabsctl up --build-from BACKEND_CHECKOUT --ui-from UI_CHECKOUT
 # which tags the results nabs-local/NAME:dev. Never use these images in production.

@@ -78,7 +78,7 @@ def user(username, required_actions=()):
 
 
 Path(sys.argv[1]).write_text(json.dumps({
-    "realm": "theme-check", "enabled": True, "displayName": "NABS",
+    "realm": "theme-check", "enabled": True, "displayName": "Not Another Business System",
     "registrationAllowed": False,
     "loginTheme": "nabs-v1", "internationalizationEnabled": True,
     "supportedLocales": ["en", "de"], "defaultLocale": "en", "resetPasswordAllowed": True,
