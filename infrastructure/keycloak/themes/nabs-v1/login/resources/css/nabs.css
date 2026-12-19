@@ -72,10 +72,6 @@
     #keycloak-bg #kc-header-wrapper::before {
         animation: nabs-rise .9s cubic-bezier(.2, .8, .2, 1) both;
     }
-
-    #keycloak-bg .pf-v5-c-login__main {
-        animation: nabs-rise .9s .15s cubic-bezier(.2, .8, .2, 1) both;
-    }
 }
 
 @keyframes nabs-rise {
