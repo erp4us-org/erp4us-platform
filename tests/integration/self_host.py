@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Install erp4us with `erpctl init` and `erpctl up` and prove it end to end.
+"""Install NABS with `nabsctl init` and `nabsctl up` and prove it end to end.
 
 Usage:
-  self_host.py --erpctl PATH --check-config
+  self_host.py --nabsctl PATH --check-config
       Generate a stack and check the Compose model (no containers).
-  self_host.py --erpctl PATH [--backend DIR] --ui DIR
+  self_host.py --nabsctl PATH [--backend DIR] --ui DIR
       On a disposable Docker host: start the core with the Backend images pinned in
       images.lock (or built from --backend) and the UI built from its checkout, then
         (a) find the Keycloak console only on the loopback admin port, sign in through
@@ -14,14 +14,14 @@ Usage:
         (b) ask the Registry assistant, answered through LiteLLM and the test model,
         (c) upload a document to Documents (Garage) and download it unchanged, then sign
             out with id_token_hint: no Keycloak confirmation, straight back to /local-access,
-        (d) `erpctl backup create` and `backup verify`, refuse a damaged copy, run
-            `erpctl update`, then `down` and `backup restore` into a new deployment and
+        (d) `nabsctl backup create` and `backup verify`, refuse a damaged copy, run
+            `nabsctl update`, then `down` and `backup restore` into a new deployment and
             find the administrator, the article and the document again.
         (f) after (a): add a warehouse user through the users API, sign in as that user,
             change its roles and see the change apply, refuse to disable the last
-            administrator, then remove the user; and the same with `erpctl user` and
-            `erpctl role`.
-        (e) before (d): with the diagnostics profile and `erpctl agent`, list the service
+            administrator, then remove the user; and the same with `nabsctl user` and
+            `nabsctl role`.
+        (e) before (d): with the diagnostics profile and `nabsctl agent`, list the service
             releases, restart Master Data and let an update to a broken image roll back,
             all through the admin API.
         (g) after (d), on the disposable deployment with Sales, Purchasing and Inventory:
@@ -53,15 +53,15 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from uuid import uuid4
 
 PLATFORM = Path(__file__).resolve().parents[2]
-HOST = "erp4us.localhost"
+HOST = "nabs.localhost"
 TENANT = "ddcae139-c1e8-47d2-8b48-349cb6f30ce5"
 ORGANIZATION = "3e793fb5-75a7-45f6-8f66-45a58fcec674"
 DEMO_SECOND_ORGANIZATION = "b7c41e2a-5d3f-4c8e-9a61-2f0d8e7c5b39"
-CLIENT = "erp4us-workspace"
+CLIENT = "nabs-workspace"
 # Counts objects per bucket with the Garage admin API from inside the private network.
 COUNT = """
 import json, urllib.request
-token = open("/run/erp4us/garage-admin-token").read().strip()
+token = open("/run/nabs/garage-admin-token").read().strip()
 counts = {}
 for bucket in ("documents", "article-images"):
     request = urllib.request.Request(f"http://object-storage:3903/v1/bucket?globalAlias={bucket}",
@@ -123,11 +123,11 @@ def sign_in(site, username, password, shows=None):
     query = urlencode({"client_id": CLIENT, "redirect_uri": redirect, "response_type": "code",
                        "scope": "openid", "state": state, "code_challenge": challenge,
                        "code_challenge_method": "S256"})
-    status, _, page = site.request("GET", f"/realms/erp4us/protocol/openid-connect/auth?{query}")
+    status, _, page = site.request("GET", f"/realms/nabs/protocol/openid-connect/auth?{query}")
     if status != 200 or b"kc-form-login" not in page:
         raise RuntimeError(f"Keycloak login page: HTTP {status}")
-    if b"erp4us" not in page:
-        raise RuntimeError("The login page does not use the erp4us theme")
+    if b"nabs" not in page:
+        raise RuntimeError("The login page does not use the nabs-v1 theme")
     if shows is not None and shows.encode() not in page:
         raise RuntimeError(f"The login page does not show {shows!r}")
     form_headers = {"Content-Type": "application/x-www-form-urlencoded"}
@@ -154,7 +154,7 @@ def sign_in(site, username, password, shows=None):
     if callback.path != "/auth/callback" or params.get("state") != [state]:
         raise RuntimeError(f"Keycloak redirected to an unexpected callback: {callback.path}")
     status, _, data = site.request(
-        "POST", "/realms/erp4us/protocol/openid-connect/token",
+        "POST", "/realms/nabs/protocol/openid-connect/token",
         urlencode({"grant_type": "authorization_code", "client_id": CLIENT, "code": params["code"][0],
                    "redirect_uri": redirect, "code_verifier": verifier}), form_headers)
     if status != 200:
@@ -165,14 +165,14 @@ def sign_in(site, username, password, shows=None):
 
 
 def sign_out(site):
-    """Sign out as the Workspace does (erp4us-ui#430): with id_token_hint Keycloak ends the
+    """Sign out as the Workspace does (ui#430): with id_token_hint Keycloak ends the
     session without its confirmation page and returns to /local-access."""
     if not getattr(site, "id_token", None):
         raise RuntimeError("Keycloak returned no ID token for the sign-out hint")
     back = f"https://{HOST}/local-access"
     query = urlencode({"client_id": CLIENT, "post_logout_redirect_uri": back,
                        "id_token_hint": site.id_token})
-    status, headers, page = site.request("GET", f"/realms/erp4us/protocol/openid-connect/logout?{query}")
+    status, headers, page = site.request("GET", f"/realms/nabs/protocol/openid-connect/logout?{query}")
     if status != 302 or headers.get("location") != back:
         raise RuntimeError(f"Sign-out did not return to the access page: HTTP {status} "
                            f"{headers.get('location')!r} {page[:200]!r}")
@@ -184,7 +184,7 @@ def sign_out(site):
                        "response_type": "code", "scope": "openid", "prompt": "none",
                        "state": secrets.token_urlsafe(16), "code_challenge_method": "S256",
                        "code_challenge": secrets.token_urlsafe(32)})
-    status, headers, _ = site.request("GET", f"/realms/erp4us/protocol/openid-connect/auth?{query}")
+    status, headers, _ = site.request("GET", f"/realms/nabs/protocol/openid-connect/auth?{query}")
     if status != 302 or "error=login_required" not in headers.get("location", ""):
         raise RuntimeError(f"The Keycloak session survived sign-out: HTTP {status}")
 
@@ -195,8 +195,8 @@ class Api:
         self.organization = organization or ORGANIZATION
 
     def __call__(self, method, path, body=None, *, content_type=None, token=True):
-        headers = {"Accept": "application/json", "X-Erp4us-Tenant": TENANT,
-                   "X-Erp4us-Organization": self.organization}
+        headers = {"Accept": "application/json", "X-Nabs-Tenant": TENANT,
+                   "X-Nabs-Organization": self.organization}
         if token:
             headers["Authorization"] = "Bearer " + self.token
         if isinstance(body, (dict, list)):
@@ -241,16 +241,16 @@ def req(path, data=None, token=None, host=None):
     try:
         with urllib.request.urlopen(r, timeout=10) as resp: return resp.status, resp.read()
     except urllib.error.HTTPError as e: return e.code, e.read()
-form = urllib.parse.urlencode({"grant_type": "client_credentials", "client_id": "erp4us-users",
+form = urllib.parse.urlencode({"grant_type": "client_credentials", "client_id": "nabs-users",
     "client_secret": os.environ["USERS_CLIENT_SECRET"].strip()}).encode()
 for host in (None, "127.0.0.1:8180"):
-    status, body = req("/realms/erp4us/protocol/openid-connect/token", form, host=host)
+    status, body = req("/realms/nabs/protocol/openid-connect/token", form, host=host)
     print("token", host, status)
     if status != 200: print(body[:300]); continue
     token = json.loads(body)["access_token"]
     claims = json.loads(base64.urlsafe_b64decode(token.split(".")[1] + "=="))
     print("iss", claims.get("iss"), "roles", claims.get("resource_access", {}).get("realm-management"))
-    for path in ("/admin/realms/erp4us/users?briefRepresentation=true&first=0&max=1000", "/admin/realms/erp4us/events?type=LOGIN&max=1"):
+    for path in ("/admin/realms/nabs/users?briefRepresentation=true&first=0&max=1000", "/admin/realms/nabs/events?type=LOGIN&max=1"):
         status, body = req(path, token=token, host=host)
         print(path.split("?")[0], host, status, body[:300])
 """
@@ -258,14 +258,14 @@ for host in (None, "127.0.0.1:8180"):
 
 def diagnose_users_client(stack):
     """Temporary: why Registry's Keycloak client is refused (status codes only, no secret)."""
-    subprocess.run([ERPCTL_FOR_DIAGNOSIS[0], "--root", stack.parent, "--platform-dir", PLATFORM,
+    subprocess.run([NABSCTL_FOR_DIAGNOSIS[0], "--root", stack.parent, "--platform-dir", PLATFORM,
                     "compose", "--", "run", "--rm", "--no-deps", "identity-setup",
                     "python", "-c", DIAGNOSE_USERS_CLIENT], timeout=120)
-    subprocess.run([ERPCTL_FOR_DIAGNOSIS[0], "--root", stack.parent, "--platform-dir", PLATFORM,
+    subprocess.run([NABSCTL_FOR_DIAGNOSIS[0], "--root", stack.parent, "--platform-dir", PLATFORM,
                     "compose", "--", "logs", "registry", "keycloak", "--tail", "40"], timeout=120)
 
 
-ERPCTL_FOR_DIAGNOSIS = []
+NABSCTL_FOR_DIAGNOSIS = []
 
 
 def users_and_roles(stack, call, article):
@@ -310,37 +310,37 @@ def users_and_roles(stack, call, article):
           "kept the last administrator, removed the user", flush=True)
 
 
-def command_line(erpctl, stack):
-    """`erpctl user` and `erpctl role` run Registry's own checks inside its container."""
-    base = [erpctl, "--root", stack.parent, "--platform-dir", PLATFORM, "--output", "json"]
+def command_line(nabsctl, stack):
+    """`nabsctl user` and `nabsctl role` run Registry's own checks inside its container."""
+    base = [nabsctl, "--root", stack.parent, "--platform-dir", PLATFORM, "--output", "json"]
     json_of = lambda *args: json.loads(subprocess.check_output([*base, *args], timeout=120))
     roles = {role["id"] for role in json_of("role", "list")["roles"]}
     if not {"administrator", "sales", "purchasing", "warehouse"} <= roles:
-        raise RuntimeError(f"erpctl role list misses predefined roles: {sorted(roles)}")
+        raise RuntimeError(f"nabsctl role list misses predefined roles: {sorted(roles)}")
     email = f"mia.muster.{uuid4().hex[:8]}@example.com"
     added = json_of("user", "add", "--email", email, "--first-name", "Mia", "--last-name", "Muster",
                     "--role", "purchasing")
     sign_in(Site(stack / "tls/ca.pem"), email, added["first_password"])
     listed = {user["username"]: user for user in json_of("user", "list")["users"]}
     if listed.get(email, {}).get("roles") != ["purchasing"]:
-        raise RuntimeError(f"erpctl user list does not show the new user: {sorted(listed)}")
+        raise RuntimeError(f"nabsctl user list does not show the new user: {sorted(listed)}")
     json_of("user", "remove", "--email", email)
     refused = subprocess.run([*base, "user", "remove", "--email", f"admin@{HOST}"],
                              capture_output=True, timeout=120)
     if refused.returncode != 10 or json.loads(refused.stderr)["code"] != "access_refused":
-        raise RuntimeError(f"erpctl must not remove the last administrator: {refused.stderr!r}")
-    print("    erpctl user add/list/remove and role list through Registry; the last administrator stays",
+        raise RuntimeError(f"nabsctl must not remove the last administrator: {refused.stderr!r}")
+    print("    nabsctl user add/list/remove and role list through Registry; the last administrator stays",
           flush=True)
 
 
-def prove(erpctl, stack):
-    ERPCTL_FOR_DIAGNOSIS[:] = [erpctl]
+def prove(nabsctl, stack):
+    NABSCTL_FOR_DIAGNOSIS[:] = [nabsctl]
     site = Site(stack / "tls/ca.pem")
     status, _, index = site.request("GET", "/")
     if status != 200 or b"<html" not in index.lower():
         raise RuntimeError(f"The Workspace UI did not answer: HTTP {status}")
     status, _, oidc = site.request("GET", "/demo-oidc.json")
-    if status != 200 or json.loads(oidc)["issuer"] != f"https://{HOST}/realms/erp4us":
+    if status != 200 or json.loads(oidc)["issuer"] != f"https://{HOST}/realms/nabs":
         raise RuntimeError("The Workspace does not offer the Keycloak sign-in")
     config = json.loads(oidc)
     if config.get("workspacePreferences") is not True or config.get("workspaceAttention"):
@@ -372,7 +372,7 @@ def prove(erpctl, stack):
     if call.ok(200, "GET", layout) != {"revision": 1, "columns": columns}:
         raise RuntimeError("A stale edit replaced the saved article columns")
     users_and_roles(stack, call, article["id"])
-    command_line(erpctl, stack)
+    command_line(nabsctl, stack)
 
     answer = call.ok(200, "POST", "/v1/workspace/goals",
                      {"text": "Which parts mention Servo motor?", "mode": "assistant_v1", "allow_model": True})
@@ -382,7 +382,7 @@ def prove(erpctl, stack):
     print(f"(b) Assistant answered via Registry -> LiteLLM -> test model: {answer['answer']!r}", flush=True)
 
     counts = lambda: json.loads(subprocess.check_output(
-        [erpctl, "--root", stack.parent, "--platform-dir", PLATFORM, "compose", "--", "run", "--rm",
+        [nabsctl, "--root", stack.parent, "--platform-dir", PLATFORM, "compose", "--", "run", "--rm",
          "--no-deps", "-T", "--entrypoint", "python", "object-storage-init", "-c", COUNT], timeout=300))
     before = counts()
     data = pdf("Servo motor datasheet")
@@ -418,9 +418,9 @@ def admin(site, token, method, path, body=None):
     return status, json.loads(data) if data else None
 
 
-def panel(erpctl, root, proof):
+def panel(nabsctl, root, proof):
     """Restart and update single services as the admin panel does, through the host agent."""
-    base = [erpctl, "--root", root, "--platform-dir", PLATFORM]
+    base = [nabsctl, "--root", root, "--platform-dir", PLATFORM]
     subprocess.run([*base, "up", "--profile", "diagnostics"], check=True, timeout=1800)
     # The agent reads a platform copy whose images.lock names a broken Master Data image.
     broken = root.parent / "broken-platform"
@@ -430,7 +430,7 @@ def panel(erpctl, root, proof):
     (broken / "images.lock").write_text("".join(
         f"master-data={registry}\n" if line.startswith("master-data=") else line
         for line in lock.splitlines(keepends=True)))
-    agent = subprocess.Popen([erpctl, "--root", root, "--platform-dir", broken, "agent"])
+    agent = subprocess.Popen([nabsctl, "--root", root, "--platform-dir", broken, "agent"])
     try:
         site = Site(root / "stack/tls/ca.pem")
         token, _ = sign_in(site, "admin", proof["password"])
@@ -475,9 +475,9 @@ def panel(erpctl, root, proof):
         agent.wait(timeout=30)
 
 
-def restored(erpctl, root, proof):
+def restored(nabsctl, root, proof):
     """Back up the running stack, update it, then restore the backup into a new deployment."""
-    base = [erpctl, "--root", root, "--platform-dir", PLATFORM, "--output", "json"]
+    base = [nabsctl, "--root", root, "--platform-dir", PLATFORM, "--output", "json"]
     bundle = Path(json.loads(subprocess.check_output([*base, "backup", "create"], timeout=1800))["bundle"])
     subprocess.run([*base, "backup", "verify", bundle], check=True, timeout=600)
     damaged = root.parent / "damaged-backup"
@@ -496,7 +496,7 @@ def restored(erpctl, root, proof):
 
     subprocess.run([*base, "down"], check=True, timeout=600)
     second = root.parent / "restored"
-    again = [erpctl, "--root", second, "--platform-dir", PLATFORM, "--output", "json"]
+    again = [nabsctl, "--root", second, "--platform-dir", PLATFORM, "--output", "json"]
     try:
         subprocess.run([*again, "backup", "restore", bundle], check=True, timeout=3600)
         site = Site(second / "stack/tls/ca.pem")
@@ -517,9 +517,9 @@ def restored(erpctl, root, proof):
         subprocess.run([*again, "down", "--volumes"], timeout=600)
 
 
-def demo(erpctl, root):
+def demo(nabsctl, root):
     """Demo data, a user from an operator file and one reset (the deployment is disposable)."""
-    base = [erpctl, "--root", root, "--platform-dir", PLATFORM, "--output", "json"]
+    base = [nabsctl, "--root", root, "--platform-dir", PLATFORM, "--output", "json"]
     subprocess.run([*base, "up", "--profile", "sales", "--profile", "purchasing", "--profile", "inventory"],
                    check=True, timeout=1800)
     refused = subprocess.run([*base, "demo-data"], capture_output=True, timeout=1800)
@@ -630,9 +630,9 @@ def demo(erpctl, root):
         print(f"    demo history: {json.dumps(loaded_history, sort_keys=True)[:800]}", flush=True)
 
 
-def check_config(erpctl, root):
+def check_config(nabsctl, root):
     stack = root / "stack"
-    compose = [erpctl, "--root", root, "--platform-dir", PLATFORM, "compose", "--"]
+    compose = [nabsctl, "--root", root, "--platform-dir", PLATFORM, "compose", "--"]
     model = json.loads(subprocess.check_output([*compose, "--profile", "*", "config", "--format", "json"],
                                                timeout=120))
     services, networks = model["services"], model["networks"]
@@ -643,7 +643,7 @@ def check_config(erpctl, root):
     for name in ("model", "objects", "identity-db", "model-egress"):
         if not networks[name].get("internal"):
             raise SystemExit(f"Network {name} must be internal by default")
-    erp4us = {"master-data", "registry", "documents", "documents-relay", "delivery-init", "article-relay", "article-receipts",
+    backend = {"master-data", "registry", "documents", "documents-relay", "delivery-init", "article-relay", "article-receipts",
               "article-replay", "article-config-reader", "registry-ledger", "ui", "sales", "sales-relay", "sales-shipments-init", "sales-shipments",
               "procurement", "procurement-consumer-init", "procurement-worker", "procurement-relay",
               "procurement-purchase-receipts", "inventory", "inventory-provision", "inventory-consumer-init", "inventory-worker",
@@ -651,12 +651,12 @@ def check_config(erpctl, root):
               "manufacturing", "diagnostics"}
     for name, service in services.items():
         image = service["image"]
-        if name in erp4us:
-            if not image.startswith("erp4us-local/") and "@sha256:" not in image:
+        if name in backend:
+            if not image.startswith("nabs-local/") and "@sha256:" not in image:
                 raise SystemExit(f"{name} must use images.lock or the development build: {image}")
         elif "@sha256:" not in image:
             raise SystemExit(f"{name} must pin its image by digest: {image}")
-    for name in erp4us | {"proxy", "registry-peer", "object-storage", "model-mock", "identity-keys"}:
+    for name in backend | {"proxy", "registry-peer", "object-storage", "model-mock", "identity-keys"}:
         service = services[name]
         if service.get("cap_drop") != ["ALL"] or not service.get("read_only"):
             raise SystemExit(f"{name} must run read-only without capabilities")
@@ -664,10 +664,10 @@ def check_config(erpctl, root):
         if services[name].get("cap_drop") != ["ALL"]:
             raise SystemExit(f"{name} must drop all capabilities")
     diagnostics = services["diagnostics"]
-    agent = [volume for volume in diagnostics["volumes"] if volume["target"] == "/run/erp4us-agent"]
+    agent = [volume for volume in diagnostics["volumes"] if volume["target"] == "/run/nabs-agent"]
     if (diagnostics.get("user") != "10001:10001" or len(agent) != 1
             or agent[0]["source"] != str(stack / "agent")
-            or diagnostics["environment"]["ERP4US_RESTART_AGENT_UID"] != str(os.geteuid())):
+            or diagnostics["environment"]["NABS_RESTART_AGENT_UID"] != str(os.geteuid())):
         raise SystemExit("Diagnostics must reach the host agent's socket as user 10001")
     if services["registry"].get("network_mode") != "service:registry-peer":
         raise SystemExit("Registry must stay in the bridge's loopback namespace")
@@ -680,7 +680,7 @@ def check_config(erpctl, root):
     lock = unpublished / "images.lock"
     lock.write_text("".join("ui=\n" if line.startswith("ui=") else line
                             for line in lock.read_text().splitlines(keepends=True)))
-    denied = subprocess.run([erpctl, "--root", root, "--platform-dir", unpublished, "--output", "json", "up"],
+    denied = subprocess.run([nabsctl, "--root", root, "--platform-dir", unpublished, "--output", "json", "up"],
                             capture_output=True, timeout=60)
     if denied.returncode != 5 or json.loads(denied.stderr)["code"] != "images_unpublished":
         raise SystemExit(f"up must refuse unpublished images without a build: {denied.stderr!r}")
@@ -690,19 +690,19 @@ def check_config(erpctl, root):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--erpctl", type=Path, required=True)
+    parser.add_argument("--nabsctl", type=Path, required=True)
     parser.add_argument("--check-config", action="store_true")
     parser.add_argument("--backend", type=Path)
     parser.add_argument("--ui", type=Path)
     args = parser.parse_args()
-    erpctl = args.erpctl.resolve()
-    with TemporaryDirectory(prefix="erp4us-self-host-") as directory:
+    nabsctl = args.nabsctl.resolve()
+    with TemporaryDirectory(prefix="nabs-self-host-") as directory:
         root = Path(directory) / "deployment"
-        subprocess.run([erpctl, "--root", root, "init", "--disposable"], check=True, timeout=120)
+        subprocess.run([nabsctl, "--root", root, "init", "--disposable"], check=True, timeout=120)
         if args.check_config:
-            check_config(erpctl, root)
+            check_config(nabsctl, root)
             return
-        base = [erpctl, "--root", root, "--platform-dir", PLATFORM]
+        base = [nabsctl, "--root", root, "--platform-dir", PLATFORM]
         started = monotonic()
         try:
             # Images come from images.lock unless --backend/--ui build them from a checkout.
@@ -711,11 +711,11 @@ def main():
                 build += ["--ui-from", args.ui.resolve()]
             subprocess.run([*base, "up", *build],
                            check=True, timeout=5400)
-            print(f"erpctl up finished in {monotonic() - started:.0f} s", flush=True)
-            proof = prove(erpctl, root / "stack")
-            panel(erpctl, root, proof)
-            restored(erpctl, root, proof)
-            demo(erpctl, root)
+            print(f"nabsctl up finished in {monotonic() - started:.0f} s", flush=True)
+            proof = prove(nabsctl, root / "stack")
+            panel(nabsctl, root, proof)
+            restored(nabsctl, root, proof)
+            demo(nabsctl, root)
         except (KeyError, RuntimeError, ValueError, OSError, subprocess.CalledProcessError,
                 subprocess.TimeoutExpired):
             subprocess.run([*base, "compose", "--", "ps", "-a"], timeout=120)

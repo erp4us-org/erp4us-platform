@@ -1,6 +1,6 @@
 """Give Registry its Keycloak client for user management, on every start.
 
-Creates or updates the confidential client `erp4us-users` in the erp4us realm with the
+Creates or updates the confidential client `nabs-users` in the `nabs` realm with the
 secret from compose.env and the `kc-admin-api` client scope, gives its service account
 only the realm-management roles that user management needs (view-users, manage-users,
 view-events), records sign-in events for "last sign-in" and sets the sign-in session times
@@ -8,11 +8,11 @@ view-events), records sign-in events for "last sign-in" and sets the sign-in ses
 again changes nothing. Signs in with the bootstrap Keycloak administrator.
 Environment: KEYCLOAK_URL, KEYCLOAK_ADMIN_PASSWORD, USERS_CLIENT_SECRET. Prints no secret.
 
-With `--public-demo` (from `erpctl demo-data`, only on a disposable deployment) it instead
+With `--public-demo` (from `nabsctl demo-data`, only on a disposable deployment) it instead
 reads {"username", "password", "policy"} or {"username": null} from standard input. With a
-user it sets the realm's password policy to `policy`, selects the login theme erp4us-demo-v1,
+user it sets the realm's password policy to `policy`, selects the login theme nabs-demo-v1,
 records the account in the realm attributes that theme shows, and sets the account's
-password. Without one it undoes that, if it was done: the standard policy, erp4us-v1 and no
+password. Without one it undoes that, if it was done: the standard policy, nabs-v1 and no
 demo attributes. Running it again changes nothing.
 """
 
@@ -25,16 +25,16 @@ import urllib.parse
 import urllib.request
 
 BASE = os.environ["KEYCLOAK_URL"].rstrip("/")
-REALM = "erp4us"
-CLIENT = "erp4us-users"
+REALM = "nabs"
+CLIENT = "nabs-users"
 ROLES = ("view-users", "manage-users", "view-events")
 ADMIN_API_SCOPE = "kc-admin-api"
 SECRET = os.environ["USERS_CLIENT_SECRET"].strip()
 DEADLINE = time.monotonic() + int(os.environ.get("WAIT_SECONDS", "300"))
 EVENTS_KEPT_SECONDS = 365 * 24 * 60 * 60
-STANDARD = {"passwordPolicy": "length(12) and notUsername", "loginTheme": "erp4us-v1"}
-DEMO_THEME = "erp4us-demo-v1"
-DEMO_ATTRIBUTES = ("erp4usPublicDemoUsername", "erp4usPublicDemoPassword")
+STANDARD = {"passwordPolicy": "length(12) and notUsername", "loginTheme": "nabs-v1"}
+DEMO_THEME = "nabs-demo-v1"
+DEMO_ATTRIBUTES = ("nabsPublicDemoUsername", "nabsPublicDemoPassword")
 SESSION = {"ssoSessionIdleTimeout": 2 * 60 * 60, "ssoSessionMaxLifespan": 12 * 60 * 60}
 
 
@@ -62,7 +62,7 @@ def admin_token():
 
 def setup(token):
     admin = f"/admin/realms/{REALM}"
-    wanted = {"clientId": CLIENT, "name": "erp4us user management", "protocol": "openid-connect",
+    wanted = {"clientId": CLIENT, "name": "NABS user management", "protocol": "openid-connect",
               "enabled": True, "publicClient": False, "serviceAccountsEnabled": True,
               "standardFlowEnabled": False, "implicitFlowEnabled": False,
               "directAccessGrantsEnabled": False, "clientAuthenticatorType": "client-secret",
@@ -135,7 +135,7 @@ def public_demo(token, demo):
 
 demo = json.loads(sys.stdin.readline()) if sys.argv[1:] == ["--public-demo"] else None
 if not SECRET:
-    sys.exit("USERS_CLIENT_SECRET is empty; run erpctl update")
+    sys.exit("USERS_CLIENT_SECRET is empty; run nabsctl update")
 while True:
     try:
         if demo is not None:

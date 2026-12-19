@@ -1,6 +1,6 @@
-"""Run the Backend's synthetic seed for `erpctl demo-data` on the stack's private network.
+"""Run the Backend's synthetic seed for `nabsctl demo-data` on the stack's private network.
 
-erpctl copies the seed out of the Master Data image to /opt/erp4us/seed and creates a
+nabsctl copies the seed out of the Master Data image to /opt/nabs/seed and creates a
 temporary administrator in Registry; this runner adds a temporary Keycloak client that may
 sign that user in, takes one access token, runs the seed against Master Data, Inventory and
 Sales (and Procurement, Documents and Manufacturing when they run and the seed can fill
@@ -24,11 +24,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-sys.path.insert(0, "/opt/erp4us/seed")
+sys.path.insert(0, "/opt/nabs/seed")
 import seed_master_data  # noqa: E402
 
 KEYCLOAK = os.environ["KEYCLOAK_URL"].rstrip("/")
-REALM = "erp4us"
+REALM = "nabs"
 MASTER_DATA = "http://master-data:8080"
 INVENTORY = "http://inventory:8093"
 SALES = "http://sales:8092"
@@ -72,16 +72,16 @@ def main():
         "grant_type": "password", "client_id": "admin-cli", "username": "admin",
         "password": os.environ["KEYCLOAK_ADMIN_PASSWORD"]}), "Keycloak sign-in")["access_token"]
     clients = f"{KEYCLOAK}/admin/realms/{REALM}/clients"
-    client_id = "erpctl-seed-" + secrets.token_hex(4)
+    client_id = "nabsctl-seed-" + secrets.token_hex(4)
     ok(call("POST", clients, admin, {
-        "clientId": client_id, "name": "erpctl demo-data (temporary)", "protocol": "openid-connect",
+        "clientId": client_id, "name": "nabsctl demo-data (temporary)", "protocol": "openid-connect",
         "enabled": True, "publicClient": True, "standardFlowEnabled": False,
         "implicitFlowEnabled": False, "directAccessGrantsEnabled": True,
         "attributes": {"access.token.lifespan": "3600"},
         "protocolMappers": [{
-            "name": "erp4us audience", "protocol": "openid-connect",
+            "name": "NABS audience", "protocol": "openid-connect",
             "protocolMapper": "oidc-audience-mapper",
-            "config": {"included.custom.audience": "erp4us", "access.token.claim": "true",
+            "config": {"included.custom.audience": "nabs", "access.token.claim": "true",
                        "id.token.claim": "false"}}],
     }), "creating the temporary client")
     created = ok(call("GET", f"{clients}?clientId={client_id}", admin), "finding the temporary client")
@@ -105,12 +105,12 @@ def main():
                 continue
             optional.append(url + reader)
             extra += [f"--{name}-url", url]
-        os.environ["ERP4US_SEED_TOKEN"] = token
+        os.environ["NABS_SEED_TOKEN"] = token
         loaded = []
         for profile, organization in zip(profiles, organizations):
             # Registry's role assignment reaches every owner within seconds, but each owner
             # reloads it on its own: wait until all that the seed writes accept the token.
-            scope = {"X-Erp4us-Tenant": config["tenant"], "X-Erp4us-Organization": organization}
+            scope = {"X-Nabs-Tenant": config["tenant"], "X-Nabs-Organization": organization}
             readers = [(f"{MASTER_DATA}/v1/company-profile", (200, 404)),
                        (f"{INVENTORY}/v1/inventory/warehouses?limit=1", (200,)),
                        (f"{SALES}/v1/sales/quotations", (200,))] + [(url, (200,)) for url in optional]

@@ -1,5 +1,5 @@
 {
-  "_comment": "Permissions of the first administrator that erpctl init creates. Collected from the erp4us owners; fixture-only permissions are excluded.",
+  "_comment": "Permissions of the first administrator that nabsctl init creates. Collected from the NABS owners; fixture-only permissions are excluded.",
   "permissions": [
     "documents.audit.read",
     "documents.category.manage",

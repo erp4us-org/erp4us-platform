@@ -40,8 +40,8 @@ quarantined.
 With the stack running, read and change the heartbeat setting:
 
 ```sh
-erpctl compose -- --profile operator run --rm --no-deps article-config-reader
-erpctl compose -- run --rm --no-deps article-relay set-heartbeat 0 30
+nabsctl compose -- --profile operator run --rm --no-deps article-config-reader
+nabsctl compose -- run --rm --no-deps article-relay set-heartbeat 0 30
 ```
 
 The first argument is the expected revision (use the one returned by the

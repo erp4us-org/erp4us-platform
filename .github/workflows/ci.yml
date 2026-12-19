@@ -30,14 +30,14 @@ jobs:
             compose.build.yaml images.lock infrastructure/local-services/ infrastructure/proxy/ \
             infrastructure/identity/ infrastructure/keycloak/ infrastructure/compose/init-databases.sh \
             infrastructure/compose/start-mongo.sh infrastructure/compose/init-replica-set.sh \
-            infrastructure/compose/article-nats.conf crates/erpctl/src/stack.rs crates/erpctl/src/stack/ \
-            crates/erpctl/src/main.rs crates/erpctl/src/backup.rs crates/erpctl/src/agent.rs \
-            crates/erpctl/src/agent/ infrastructure/seed/ tests/integration/self_host.py \
+            infrastructure/compose/article-nats.conf crates/nabsctl/src/stack.rs crates/nabsctl/src/stack/ \
+            crates/nabsctl/src/main.rs crates/nabsctl/src/backup.rs crates/nabsctl/src/agent.rs \
+            crates/nabsctl/src/agent/ infrastructure/seed/ tests/integration/self_host.py \
             > "$RUNNER_TEMP/local-changes"
           selected=false
           if test -s "$RUNNER_TEMP/local-changes"; then selected=true; fi
           printf 'local=%s\n' "$selected" >> "$GITHUB_OUTPUT"
-  erpctl:
+  nabsctl:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -50,9 +50,9 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
-      - run: cargo build --locked -p erpctl
+      - run: cargo build --locked -p nabsctl
       - name: Generate a self-hosted stack and check its Compose model
-        run: python3 -B tests/integration/self_host.py --erpctl target/debug/erpctl --check-config
+        run: python3 -B tests/integration/self_host.py --nabsctl target/debug/nabsctl --check-config
       - name: Require committed standalone lock (no implicit lock changes)
         if: always()
         run: git diff --exit-code -- Cargo.lock
@@ -67,13 +67,13 @@ jobs:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       # Backend and UI images come from images.lock.
-      - run: cargo build --locked -p erpctl
-      - name: erpctl init and up; Keycloak login, assistant answer, document upload, panel restart and update, backup, update and restore
+      - run: cargo build --locked -p nabsctl
+      - name: nabsctl init and up; Keycloak login, assistant answer, document upload, panel restart and update, backup, update and restore
         env:
           TMPDIR: ${{ runner.temp }}
-        run: python3 -B tests/integration/self_host.py --erpctl target/debug/erpctl
+        run: python3 -B tests/integration/self_host.py --nabsctl target/debug/nabsctl
   quality-gate:
-    needs: [impact, erpctl, local-stack]
+    needs: [impact, nabsctl, local-stack]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -91,7 +91,7 @@ jobs:
           event = os.environ["EVENT"]
           pr = event == "pull_request"
           full = event in ("schedule", "workflow_dispatch")
-          expected = {"erpctl": "success",
+          expected = {"nabsctl": "success",
                       "impact": "success" if pr else "skipped"}
           selected = os.environ["LOCAL"]
           if pr and selected not in ("true", "false"):

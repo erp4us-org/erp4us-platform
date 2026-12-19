@@ -1,7 +1,7 @@
 # Copy outside Git, set your OpenAI-compatible provider and model IDs, then point
-# ERP4US_MODEL_GATEWAY_CONFIG at the copy (see docs/operations.md). The key is read from
-# ERP4US_MODEL_PROVIDER_KEY_FILE; never put it in this file.
-# Set matching prices in .erp4us/stack/workspace-models.json ("cost").
+# NABS_MODEL_GATEWAY_CONFIG at the copy (see docs/operations.md). The key is read from
+# NABS_MODEL_PROVIDER_KEY_FILE; never put it in this file.
+# Set matching prices in .nabs/stack/workspace-models.json ("cost").
 model_list:
   - model_name: erp-assistant
     litellm_params:
