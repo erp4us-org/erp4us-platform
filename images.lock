@@ -1,20 +1,20 @@
-# erp4us images for `erpctl up`, pinned by digest: NAME=REGISTRY/REPOSITORY[:TAG]@sha256:DIGEST
+# NABS images for `nabsctl up`, pinned by digest: NAME=REGISTRY/REPOSITORY[:TAG]@sha256:DIGEST
 # Every entry must come from one tested set. An empty value means the image is not yet
-# published as part of such a set; `erpctl up` then refuses unless the development
+# published as part of such a set; `nabsctl up` then refuses unless the development
 # fallback builds it (--build-from / --ui-from). Third-party images are pinned in
 # compose.yaml itself.
 #
-# Backend images: ghcr.io/erp4us-org/erp4us-runtime-NAME, one set from erp4us 8003834 (publish-runtime-images)
-master-data=ghcr.io/erp4us-org/erp4us-runtime-master-data:80038348d5e8a3d97abf9f2f8cbe0b3b3b7113b8@sha256:9807678637603301dd632ca698e8f61b6760f6bd4012d2ffb16d08afba8145c4
-registry=ghcr.io/erp4us-org/erp4us-runtime-registry:80038348d5e8a3d97abf9f2f8cbe0b3b3b7113b8@sha256:195bbb1d7f629f70f0feb7bd9f96fa6ac044722c0589cd777a087eb4735bf2be
-documents=ghcr.io/erp4us-org/erp4us-runtime-documents:80038348d5e8a3d97abf9f2f8cbe0b3b3b7113b8@sha256:0743c3404ae19020fd249f8db9a945ef8f4dc3834e42774a0fde188c621a25a9
-article-delivery=ghcr.io/erp4us-org/erp4us-runtime-article-delivery:80038348d5e8a3d97abf9f2f8cbe0b3b3b7113b8@sha256:b14085260e062beb2a820ebd8a9c42f87ead22254384e9cc149cc876723fed29
-sales=ghcr.io/erp4us-org/erp4us-runtime-sales:80038348d5e8a3d97abf9f2f8cbe0b3b3b7113b8@sha256:b2efa020ac6a6def73657407f67d3c238990d66462d584a8a3319cf3b8c4eaa7
-procurement=ghcr.io/erp4us-org/erp4us-runtime-procurement:80038348d5e8a3d97abf9f2f8cbe0b3b3b7113b8@sha256:fc40136bba67ac66d6034fedb81c4edbb94968d7ba6db27387d3de162c90cb2c
-inventory=ghcr.io/erp4us-org/erp4us-runtime-inventory:80038348d5e8a3d97abf9f2f8cbe0b3b3b7113b8@sha256:f9408af57bf4ec538681bffa3dc062dad45300986bf6e285dabb2c2b5e26cb16
-manufacturing=ghcr.io/erp4us-org/erp4us-runtime-manufacturing:80038348d5e8a3d97abf9f2f8cbe0b3b3b7113b8@sha256:b10b27a879ed6fbc685bdb81b2fb48337f60ebbfae2bedbeb52e547617fa23aa
-diagnostics=ghcr.io/erp4us-org/erp4us-runtime-diagnostics:80038348d5e8a3d97abf9f2f8cbe0b3b3b7113b8@sha256:e29e3c10eb87f05e8210d87155f1e792d126a3b6b438df6f3c3d69075e95903b
-# Workspace UI: ghcr.io/erp4us-org/workspace-ui from erp4us-ui 6108784 (publish-workspace-ui)
-ui=ghcr.io/erp4us-org/workspace-ui:610878483ed06cc1836e08bd72e71cc6fca38d5d@sha256:c1299e5de8ef551c62b3ae34a3e503e7897b050fe37c1978e3e567997402a3e2
+# Backend images: ghcr.io/notbs-org/runtime-NAME, one set from core 219057a (publish-runtime-images)
+master-data=ghcr.io/notbs-org/runtime-master-data:219057a371c2756c1d6dd978f0fbe35036d5c780@sha256:f961754e8e37125c31b26c9818f46f7f389042b5e1c2f4350e693d60fab3d662
+registry=ghcr.io/notbs-org/runtime-registry:219057a371c2756c1d6dd978f0fbe35036d5c780@sha256:d5521b6d8f00a75ce3269b86a2cedf6f53eaef77e7b59fc47e53817618a3703c
+documents=ghcr.io/notbs-org/runtime-documents:219057a371c2756c1d6dd978f0fbe35036d5c780@sha256:6ec60b2eee8a9635264e2fd940eb7bcd0a8b90df9821eeb2b35f13123e6e39bd
+article-delivery=ghcr.io/notbs-org/runtime-article-delivery:219057a371c2756c1d6dd978f0fbe35036d5c780@sha256:6b845e371be8f840a6cb30e6c57c177d03103f56c1a08f23388de4f1832fe179
+sales=ghcr.io/notbs-org/runtime-sales:219057a371c2756c1d6dd978f0fbe35036d5c780@sha256:1b2d7377a9f0a92728204b5819e0fe1d6fc0f2c6a83bf65f8c43b9a05aee6993
+procurement=ghcr.io/notbs-org/runtime-procurement:219057a371c2756c1d6dd978f0fbe35036d5c780@sha256:63ea070dadfbb65763c97729592f686d92e4aa0ffe895f1bffd946fa53374a4c
+inventory=ghcr.io/notbs-org/runtime-inventory:219057a371c2756c1d6dd978f0fbe35036d5c780@sha256:743912dbce8e89cfe4ebe639b0b4af9b9226bcad2c0b748ccf1b0dc7e3615537
+manufacturing=ghcr.io/notbs-org/runtime-manufacturing:219057a371c2756c1d6dd978f0fbe35036d5c780@sha256:066805608a5fe959bb9cfc076cc96dce99e977fdd679fd33e7015900a38d2960
+diagnostics=ghcr.io/notbs-org/runtime-diagnostics:219057a371c2756c1d6dd978f0fbe35036d5c780@sha256:1ee9f6313a081f5276a47d4d8a9d6344fcd956f2c089dedcde5f7623a6fb8dd5
+# Workspace UI: ghcr.io/notbs-org/workspace-ui from ui b4bf13e (publish-workspace-ui)
+ui=ghcr.io/notbs-org/workspace-ui:b4bf13e17396ead7c23324ef5237f22660d259c0@sha256:ebcb92fe45cddbfd55456cabd54b048536331472c4e1defbc8ca4e19e6fb3b29
 # Keycloak 26.8.2 with the reviewed Guava patch, built by .github/workflows/preview-identity-image.yml.
-keycloak=ghcr.io/erp4us-org/erp4us-preview-keycloak:src-9957a6df26f0e9b9@sha256:830c857e6c8d15279d585575129ae73f922d4d1cacf6355c6fa1802fc95c4f1a
+keycloak=ghcr.io/notbs-org/preview-keycloak:src-c5c063b781caa933@sha256:341249183013f4d163b63526afdee3e9e569352b3aa7ceafa18e6f171308ec5e
