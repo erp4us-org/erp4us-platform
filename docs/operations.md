@@ -81,6 +81,17 @@ On a disposable deployment the users file may mark one user as the public demo a
 
 (`echo -n demo > demo.pw; chmod 600 demo.pw` next to the file.) The login name is the email. `demo-data` then sets the realm's password policy to `length(N) and notUsername` for a password of N < 12 characters, selects the login theme `erp4us-demo-v1`, stores the account in the realm attributes that theme reads and sets the account's password from the file on every run, also for an existing account; its role comes from the file as for any user. Without `public_demo` in the file it puts back `length(12) and notUsername` and `erp4us-v1`. `demo-data` refuses `public_demo` on a deployment that is not disposable, and more than one such user; those keep the standard policy. `erpctl reset` starts with the standard realm again; run `demo-data --users` afterwards.
 
+Open tasks ("Meine Aufgaben") belong to an area: the predefined roles `sales`, `purchasing` and `warehouse`, plus own roles that may do the step (such as `Visitor` above). With one person in an area everything is theirs; with two or more the tasks are shared, one person can take a task over and the others' tasks open again while that person is absent. To show this in the demo, give the file two people in purchasing, each with a password file:
+
+```json
+{"users": [{"email": "paula.purchase@demo.example.com", "first_name": "Paula", "last_name": "Purchase",
+            "roles": ["purchasing"], "password_file": "paula.pw"},
+           {"email": "ben.buyer@demo.example.com", "first_name": "Ben", "last_name": "Buyer",
+            "roles": ["purchasing"], "password_file": "ben.pw"}]}
+```
+
+Roles are given by name or ID. The seed loads the open work (blocked and overdue purchase orders, unconfirmed ones, supplier invoices to check); a take-over or an absence is made by the people themselves in the Workspace (or an administrator sets an absence through `PUT /v1/admin/users/{id}/absence`), so `demo-data` loads none.
+
 The assistant uses a deterministic test model until a provider is configured: copy
 `infrastructure/local-services/models.provider.example.yaml` outside Git, then set
 `ERP4US_MODEL_GATEWAY_CONFIG` (the copy), `ERP4US_MODEL_PROVIDER_KEY_FILE` (a file with
