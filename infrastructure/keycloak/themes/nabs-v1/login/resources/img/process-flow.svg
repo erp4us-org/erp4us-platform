@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 480" fill="none">
-<!-- NABS sign-in panel: the mark assembles from its two halves; quotation, order, purchase, goods receipt,
+<!-- Sign-in panel: the mark assembles from its two halves; quotation, order, purchase, goods receipt,
      shipment and invoice (Lucide icons, ISC) circle it and feed it, one step after another. -->
 <defs><style>.dot{fill:#9bb8bc}.line{stroke:#7fb3b8}.flow{stroke:#11777e}.tile{fill:#fff;stroke:#7fb3b8}.icon{stroke:#216f76}.ink{fill:#182230}.accent{fill:#11777e}.glow{stop-color:#11777e}@media (prefers-color-scheme:dark){.dot{fill:#44606c}.line{stroke:#4f7f87}.flow{stroke:#62b5ba}.tile{fill:#22313c;stroke:#4f8f96}.icon{stroke:#83c8cc}.ink{fill:#f4f7f8}.accent{fill:#62b5ba}.glow{stop-color:#62b5ba}}</style>
 <pattern id="dots" width="28" height="28" patternUnits="userSpaceOnUse"><circle class="dot" cx="1" cy="1" r="1"/></pattern>

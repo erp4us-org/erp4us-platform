@@ -1,6 +1,6 @@
 # Keycloak login theme
 
-`themes/nabs-v1` is the Keycloak login theme with the NABS mark, a link to
+`themes/nabs-v1` is the Keycloak login theme with the logo, a link to
 the documentation below the form and, on wide screens, a decorative process
 panel: quotation, order, purchase, goods receipt, shipment and invoice as
 [Lucide](https://lucide.dev) icons (ISC) whose lines slowly move between three

@@ -62,7 +62,8 @@ def admin_token():
 
 def setup(token):
     admin = f"/admin/realms/{REALM}"
-    wanted = {"clientId": CLIENT, "name": "NABS user management", "protocol": "openid-connect",
+    wanted = {"clientId": CLIENT, "name": "Not Another Business System user management",
+              "protocol": "openid-connect",
               "enabled": True, "publicClient": False, "serviceAccountsEnabled": True,
               "standardFlowEnabled": False, "implicitFlowEnabled": False,
               "directAccessGrantsEnabled": False, "clientAuthenticatorType": "client-secret",

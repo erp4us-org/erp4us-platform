@@ -411,7 +411,7 @@ fn certificates(secrets: &Path, tls: &Path, host: &str) -> Result<(), StackError
 fn realm(install: &Install, origin: &str, password: &str) -> Value {
     json!({
         "realm": REALM,
-        "displayName": "NABS",
+        "displayName": "Not Another Business System",
         "enabled": true,
         "sslRequired": "external",
         "registrationAllowed": false,
@@ -425,7 +425,7 @@ fn realm(install: &Install, origin: &str, password: &str) -> Value {
         "passwordPolicy": "length(12) and notUsername",
         "clients": [{
             "clientId": CLIENT,
-            "name": "NABS Workspace",
+            "name": "Not Another Business System Workspace",
             "protocol": "openid-connect",
             "publicClient": true,
             "standardFlowEnabled": true,
@@ -452,7 +452,7 @@ fn realm(install: &Install, origin: &str, password: &str) -> Value {
             "id": install.admin_subject,
             "username": "admin",
             "enabled": true,
-            "firstName": "NABS",
+            "firstName": "System",
             "lastName": "Administrator",
             "email": format!("admin@{}", install.host),
             "emailVerified": true,

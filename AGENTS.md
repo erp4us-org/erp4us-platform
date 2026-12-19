@@ -1,6 +1,6 @@
 # Working in platform
 
-Installation and operations for NABS. Business logic belongs to the services in
+Installation and operations for Not Another Business System. Business logic belongs to the services in
 [core](https://github.com/notbs-org/core), shared technical libraries to
 [sdk](https://github.com/notbs-org/sdk). Follow the
 [project rules](https://github.com/notbs-org/core/blob/main/AGENTS.md).
